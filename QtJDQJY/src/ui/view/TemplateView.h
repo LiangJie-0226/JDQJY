@@ -27,31 +27,44 @@ class TemplateView : public QWidget
 {
     Q_OBJECT
 public:
+    /**
+     * @brief 构造继电器型号库管理视图。
+     * @param svc    型号业务服务（非空）
+     * @param parent 父窗口指针
+     */
     explicit TemplateView(TemplateService *svc, QWidget *parent = nullptr);
 
 public slots:
+    /// 重新拉取并刷新表格（按当前搜索/筛选/分页条件）
     void reload();
 
 private slots:
+    /// 新增型号：弹出编辑对话框并写入 DB
     void onAddClicked();
+    /// 编辑指定型号：加载后回填并落库
     void onEditClicked(int templateId);
+    /// 删除指定型号：二次确认后删除
     void onDeleteClicked(int templateId);
+    /// 搜索框回车或清空：回到第 1 页并刷新
     void onSearchEdited();
+    /// 电压/触点筛选变更：回到第 1 页并刷新
     void onFilterChanged();
+    /// 分页切换：刷新当前页
     void onPageChanged(int page);
 
 private:
+    /// 构建标题行 + 玻璃面板 + 工具栏 + 分页表格
     void buildUi();
 
-    TemplateService *m_svc = nullptr;
+    TemplateService *m_svc = nullptr;        ///< 型号业务服务
 
-    QLineEdit   *m_searchEdit     = nullptr;
-    QComboBox   *m_voltageFilter  = nullptr;
-    QComboBox   *m_pairFilter     = nullptr;
-    QPushButton *m_btnAdd         = nullptr;
-    QPushButton *m_btnReload      = nullptr;
-    QTableWidget *m_table         = nullptr;
-    PaginationBar *m_pager        = nullptr;
+    QLineEdit   *m_searchEdit     = nullptr;  ///< 关键字搜索输入框
+    QComboBox   *m_voltageFilter  = nullptr;  ///< 电压类型筛选下拉
+    QComboBox   *m_pairFilter     = nullptr;  ///< 触点对数筛选下拉
+    QPushButton *m_btnAdd         = nullptr;  ///< 新增型号按钮
+    QPushButton *m_btnReload      = nullptr;  ///< 刷新按钮
+    QTableWidget *m_table         = nullptr;  ///< 型号列表表格
+    PaginationBar *m_pager        = nullptr;  ///< 底部分页栏
 };
 
 #endif // TEMPLATEVIEW_H

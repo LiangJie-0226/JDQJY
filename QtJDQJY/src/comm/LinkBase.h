@@ -51,10 +51,10 @@ public:
     virtual bool write(const QByteArray &data) = 0;
 
 signals:
-    void connected();                        // 链路已连接信号
-    void disconnected();                     // 链路已断开信号
-    void errorOccurred(const QString &message); // 错误发生信号，携带错误描述
-    void dataReceived(const QByteArray &data);  // 收到数据信号
+    void connected();                           ///< 链路已连接信号
+    void disconnected();                        ///< 链路已断开信号
+    void errorOccurred(const QString &message); ///< 错误发生信号，携带错误描述
+    void dataReceived(const QByteArray &data);  ///< 收到数据信号
 };
 
 #endif // LINKBASE_H

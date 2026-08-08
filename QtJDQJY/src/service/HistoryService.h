@@ -15,15 +15,22 @@ class Measurement;
 
 /// 搜索条件结构（避免参数列表过长）
 struct HistoryQuery {
-    QString dutSn;
-    QString dutLot;
-    QDateTime from;
-    QDateTime to;
+    QString dutSn;         ///< 被测品 SN（空 = 不过滤）
+    QString dutLot;        ///< 批次号（空 = 不过滤）
+    QDateTime from;        ///< 开始时间下限（无效 = 不限）
+    QDateTime to;          ///< 开始时间上限（无效 = 不限）
     QString result;        ///< "PASS" / "FAIL" / 空 = 全部
-    int page = 1;          ///< 1 基
-    int pageSize = 20;
+    int page = 1;          ///< 页码（1 基）
+    int pageSize = 20;     ///< 每页条数
 };
 
+/**
+ * @class HistoryService
+ * @brief 历史记录业务服务（分页 + 多条件搜索）。
+ *
+ * 面向历史查询页，统一转发 SessionRepo / ResultRepo，
+ * UI 不直接访问持久层。
+ */
 class HistoryService : public QObject
 {
     Q_OBJECT

@@ -1,3 +1,7 @@
+/**
+ * @file SystemConfigRepo.cpp
+ * @brief SystemConfigRepo 实现：system_config 键值表读写，批量写入用事务合并 fsync。
+ */
 #include "SystemConfigRepo.h"
 #include "persist/Database.h"
 #include <QSqlQuery>
@@ -39,10 +43,12 @@ bool SystemConfigRepo::setValue(const QString &key, const QString &value)
     return q.exec();
 }
 
+/** @brief 事务内批量写入配置：任一 key 失败则整体回滚，全部成功才提交。 */
 bool SystemConfigRepo::setValues(const QHash<QString, QString> &values)
 {
     if (values.isEmpty()) return true;
 
+    // ===== 事务批量写入 =====
     // P10：N 个 key 一次性写入，把 N 次 fsync 合并为 1 次
     auto *db = Database::instance();
     const bool inTx = db->transaction();

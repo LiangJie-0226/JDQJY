@@ -1,3 +1,8 @@
+/**
+ * @file TcpLink.cpp
+ * @brief TcpLink 实现：单连接 TCP 服务端的监听、收发与客户端生命周期管理。
+ */
+
 /* 引入Qt侧TCP服务端链路声明。 */
 #include "TcpLink.h"
 

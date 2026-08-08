@@ -9,7 +9,7 @@
 #include <memory>
 
 /**
- * @class Database
+ * @file Database.h
  * @brief 应用程序 SQLite 数据库连接管理类（单例模式）。
  *
  * 封装 Qt SQL 模块的数据库操作，提供数据库打开、关闭、SQL 执行

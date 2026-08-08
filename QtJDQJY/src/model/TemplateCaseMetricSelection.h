@@ -15,9 +15,9 @@
  */
 struct TemplateCaseMetricSelection
 {
-    int itemBit = -1;
-    QString name;
-    QString channel;
+    int itemBit = -1;   ///< 测试位编号（来自 template_item）
+    QString name;       ///< 指标名称
+    QString channel;    ///< 通道："NC" / "NO" / 空
 };
 
 #endif // TEMPLATECASEMETRICSELECTION_H

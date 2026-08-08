@@ -17,9 +17,16 @@
 #include <QObject>
 #include <QString>
 
+/**
+ * @brief 型号测试指标配置模型（template_item_link 中间表）。
+ *
+ * 将 RelayTemplate 关联到 TemplateItem，并保存型号特定的
+ * 阈值、启用与必测状态。
+ */
 class TemplateItemConfig : public QObject
 {
 public:
+    /// 构造空指标配置对象。
     explicit TemplateItemConfig(QObject *parent = nullptr) : QObject(parent) {}
 
     // 中间表主键（link_id）
@@ -62,26 +69,28 @@ public:
     void   setStdMax(double v) { m_stdMax = v; m_hasMax = true; }
     void   clearStdMax() { m_stdMax = 0.0; m_hasMax = false; }
 
+    /// 该指标是否在此型号下启用。
     bool enabled() const { return m_enabled; }
     void setEnabled(bool v) { m_enabled = v; }
 
+    /// 该指标是否为必测项。
     bool required() const { return m_required; }
     void setRequired(bool v) { m_required = v; }
 
 private:
-    int     m_linkId          = -1;
-    int     m_relayTemplateId = -1;
-    int     m_defId           = -1;
-    int     m_itemBit         = 0;
-    QString m_itemName;
-    QString m_channel;
-    QString m_unit;
-    double  m_stdMin          = 0.0;
-    double  m_stdMax          = 0.0;
-    bool    m_hasMin          = false;
-    bool    m_hasMax          = false;
-    bool    m_enabled         = true;
-    bool    m_required        = false;
+    int     m_linkId          = -1;   ///< 中间表主键（link_id）
+    int     m_relayTemplateId = -1;   ///< 关联型号 ID（relay_template_id）
+    int     m_defId           = -1;   ///< 关联指标定义 ID（template_item_id）
+    int     m_itemBit         = 0;    ///< 测试位编号（冗余缓存）
+    QString m_itemName;               ///< 指标名称（冗余缓存）
+    QString m_channel;                ///< 通道："NC" / "NO" / ""
+    QString m_unit;                   ///< 计量单位（冗余缓存）
+    double  m_stdMin          = 0.0;  ///< 型号特定标准下限
+    double  m_stdMax          = 0.0;  ///< 型号特定标准上限
+    bool    m_hasMin          = false; ///< 是否存在下限要求
+    bool    m_hasMax          = false; ///< 是否存在上限要求
+    bool    m_enabled         = true;  ///< 是否启用
+    bool    m_required        = false; ///< 是否必测
 };
 
 #endif // TEMPLATEITEMCONFIG_H

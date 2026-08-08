@@ -13,6 +13,7 @@
  * 程序启动时幂等执行，无版本迁移逻辑。
  */
 
+/** @brief 从 Qt 资源文件加载 SQL 脚本：先去除 -- 注释，再按分号切分为独立语句。 */
 static QStringList loadSqlResource(const QString &path)
 {
     QFile f(path);
@@ -58,6 +59,7 @@ QStringList Schema::seedStatements()
 // 旧结构迁移说明（DROP 的表均由下方 create/seed 重建，内容均为种子数据，可安全重建）：
 //   ① system_config 缺少 editable 列        → 旧配置表，删表重建
 //   ② template_item 仍含 relay_template_id 列 → 旧指标结构，删关联 4 表重建
+/** @brief 打开数据库并按顺序执行：旧结构迁移 → 幂等建表 → 种子数据插入。 */
 bool Schema::ensureInitialized(const QString &dbPath, QString *error)
 {
     auto *db = Database::instance();

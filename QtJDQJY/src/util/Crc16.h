@@ -14,10 +14,8 @@
 
 namespace Crc16 {
 
-// CRC-CCITT 多项式
-constexpr uint16_t POLY = 0x1021;
-// CRC 初始值
-constexpr uint16_t INIT = 0xFFFF;
+constexpr uint16_t POLY = 0x1021; ///< CRC-CCITT 多项式
+constexpr uint16_t INIT = 0xFFFF; ///< CRC 初始值
 
 /**
  * @brief 计算字节数组的 CRC16 校验值

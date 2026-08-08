@@ -25,6 +25,7 @@ Database::~Database()
     close();
 }
 
+/** @brief 打开数据库连接：已打开则直接复用，否则解析路径、确保目录存在后打开 SQLite。 */
 bool Database::open(const QString &path)
 {
     // 若数据库已打开，直接返回成功，避免重复初始化

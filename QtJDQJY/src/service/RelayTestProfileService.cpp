@@ -1,3 +1,10 @@
+/**
+ * @file RelayTestProfileService.cpp
+ * @brief RelayTestProfileService 实现：目录组装、配置快照解析与 TCGL XML 严格校验。
+ *
+ * 校验策略为严格模式：未登记属性、未知动作、owner 不匹配、
+ * 步骤号不连续、参数引用越界等均视为案例配置错误并给出中文提示。
+ */
 #include "RelayTestProfileService.h"
 
 #include "model/RelayTemplate.h"
@@ -114,6 +121,7 @@ bool parseWorkflowStep(const QDomElement &element,
         {QStringLiteral("SAFE_FINISH"), QStringLiteral("Qt+MCU")}
     };
 
+    // ===== 属性白名单与步骤号连续性校验 =====
     if (!step || !validateAttributes(element, allowedAttributes, QStringLiteral("Workflow/Step"), error))
         return false;
 
@@ -126,6 +134,7 @@ bool parseWorkflowStep(const QDomElement &element,
         return false;
     }
 
+    // ===== 解析基本字段，校验动作已登记且 owner 匹配 =====
     RelayWorkflowStep parsed;
     parsed.order = order;
     parsed.code = element.attribute(QStringLiteral("code")).trimmed().toUpper();
@@ -146,6 +155,7 @@ bool parseWorkflowStep(const QDomElement &element,
         return false;
     }
 
+    // ===== 开关类动作的 state 校验（仅 SET_K0/SET_NMOS 允许且必填 0/1） =====
     const bool switchAction = parsed.code == QStringLiteral("SET_K0")
                               || parsed.code == QStringLiteral("SET_NMOS");
     if (switchAction) {
@@ -163,6 +173,7 @@ bool parseWorkflowStep(const QDomElement &element,
         return false;
     }
 
+    // ===== 收集附加参数，*Source 引用必须存在于当前模式的规则参数集中 =====
     const QStringList parameterNames {
         QStringLiteral("timestamp"), QStringLiteral("targetSource"),
         QStringLiteral("voltageSource"), QStringLiteral("startSource"),
@@ -187,6 +198,7 @@ bool parseWorkflowStep(const QDomElement &element,
         parsed.parameters.insert(name, value);
     }
 
+    // ===== 动作特定的必填参数约束（电压源 / 循环三要素 / 保持电压公式） =====
     if (parsed.code == QStringLiteral("SET_POWER")
         && !parsed.parameters.contains(QStringLiteral("targetSource"))
         && !parsed.parameters.contains(QStringLiteral("voltageSource"))) {
@@ -223,6 +235,9 @@ RelayTestProfileService::RelayTestProfileService(QObject *parent)
 {
 }
 
+/**
+ * @brief 组装工作台型号目录：遍历启用型号，收集其已关联的启用案例；无可用型号时填写 error。
+ */
 QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
 {
     QList<RelayModelOption> result;
@@ -240,6 +255,7 @@ QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
         option.coilText = coilText(relay);
         option.contactGroups = relay->contactGroups();
 
+        // ===== 收集该型号已关联的启用案例 =====
         const QList<int> linkedIds = TemplateRepo::caseLinkIds(relay->id());
         for (int caseId : linkedIds) {
             TestCase *testCase = TestCaseRepo::getById(caseId);
@@ -265,11 +281,16 @@ QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
     return result;
 }
 
+/**
+ * @brief 解析任务配置快照：校验型号/案例状态与关联关系，解析案例 XML，
+ *        并将关联案例选择的指标与型号指标配置逐项匹配，全部通过后输出快照。
+ */
 bool RelayTestProfileService::resolve(int templateId,
                                       int testCaseId,
                                       RelayTestProfile *profile,
                                       QString *error) const
 {
+    // ===== 入参与型号有效性校验 =====
     if (!profile) {
         if (error)
             *error = QStringLiteral("任务配置输出对象为空");
@@ -285,6 +306,7 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
 
+    // ===== 案例关联关系与案例状态校验 =====
     const QList<int> linkedCaseIds = TemplateRepo::caseLinkIds(templateId);
     const QSet<int> linkedCases(linkedCaseIds.cbegin(), linkedCaseIds.cend());
     if (!linkedCases.contains(testCaseId)) {
@@ -303,6 +325,7 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
 
+    // ===== 解析案例 XML（TCGL）并核对 scope 与型号编码一致 =====
     QString caseScope;
     RelayCaseRule caseRule;
     RelayWorkflow workflow;
@@ -324,6 +347,7 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
 
+    // ===== 读取关联案例选择的指标（为空说明尚未配置） =====
     const auto caseMetrics = TemplateRepo::caseMetricSelections(templateId, testCaseId);
     if (caseMetrics.isEmpty()) {
         delete testCase;
@@ -344,6 +368,7 @@ bool RelayTestProfileService::resolve(int templateId,
     resolved.caseRule = caseRule;
     resolved.workflow = workflow;
 
+    // ===== 汇总请求指标（key = itemBit:channel），同步累积案例指标掩码 =====
     QMap<QString, TemplateCaseMetricSelection> requestedMetrics;
     for (const auto &selection : caseMetrics) {
         const QString channel = selection.channel.trimmed().toUpper();
@@ -353,6 +378,7 @@ bool RelayTestProfileService::resolve(int templateId,
     }
     QSet<QString> matchedMetrics;
 
+    // ===== 遍历型号指标配置，与请求指标逐项匹配并校验（位号/启用/名称/上下限） =====
     const auto itemConfigs = TemplateRepo::listItemConfigs(templateId);
     for (TemplateItemConfig *item : itemConfigs) {
         if (!item)
@@ -427,6 +453,7 @@ bool RelayTestProfileService::resolve(int templateId,
     delete testCase;
     delete relay;
 
+    // ===== 完整性与内置参数最终校验：缺失指标、掩码一致性、保护电流、步进电压 =====
     if (matchedMetrics.size() != requestedMetrics.size()) {
         QStringList missing;
         for (auto it = requestedMetrics.cbegin(); it != requestedMetrics.cend(); ++it) {
@@ -465,6 +492,10 @@ bool RelayTestProfileService::resolve(int templateId,
     return true;
 }
 
+/**
+ * @brief 解析并严格校验案例 TCGL XML：根节点/版本、Header.scope、RelayTestRule
+ *        模式与电压参数、Workflow 执行计划（含 AGING Cycle）、SafetyFinalize 安全顺序。
+ */
 bool RelayTestProfileService::parseCaseDefinition(
     const QString &xml,
     QString *scope,
@@ -472,6 +503,7 @@ bool RelayTestProfileService::parseCaseDefinition(
     RelayWorkflow *workflow,
     QString *error)
 {
+    // ===== 入参校验与输出复位 =====
     if (error)
         error->clear();
     if (!scope || !rule || !workflow || xml.trimmed().isEmpty()) {
@@ -484,6 +516,7 @@ bool RelayTestProfileService::parseCaseDefinition(
     *rule = RelayCaseRule{};
     *workflow = RelayWorkflow{};
 
+    // ===== XML 语法解析与根节点/schemaVersion 校验（不再支持旧 Metrics 节点） =====
     QDomDocument document;
     QString parseError;
     int errorLine = 0;
@@ -518,6 +551,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         return false;
     }
 
+    // ===== Header：提取 scope 型号编码 =====
     const QDomElement headerElement = root.firstChildElement(QStringLiteral("Header"));
     *scope = headerElement.attribute(QStringLiteral("scope")).trimmed();
     if (headerElement.isNull() || scope->isEmpty()) {
@@ -526,6 +560,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         return false;
     }
 
+    // ===== RelayTestRule：识别模式并确定各模式允许的属性和可引用参数源 =====
     const QDomElement ruleElement = root.firstChildElement(QStringLiteral("RelayTestRule"));
     if (ruleElement.isNull()) {
         if (error)
@@ -574,6 +609,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         return false;
     }
 
+    // ===== 按模式读取并校验电压参数（步进三要素 / 额定电压） =====
     if (parsed.mode == RelayCaseRule::Mode::StepUp) {
         if (!readInt32(ruleElement, QStringLiteral("startVoltageMv"), &parsed.startVoltageMv, error)
             || !readInt32(ruleElement, QStringLiteral("maxVoltageMv"), &parsed.maxVoltageMv, error)
@@ -599,6 +635,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         }
     }
 
+    // ===== 老化模式：cycleCount 必须为 1~65535 =====
     if (parsed.mode == RelayCaseRule::Mode::Aging) {
         quint32 cycleCount = 0;
         if (!readUInt32(ruleElement, QStringLiteral("cycleCount"), &cycleCount, error)
@@ -610,6 +647,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         parsed.cycleCount = static_cast<quint16>(cycleCount);
     }
 
+    // ===== Workflow：mode 须与规则一致，逐步解析 Step/Cycle 执行计划 =====
     const QDomElement workflowElement = root.firstChildElement(QStringLiteral("Workflow"));
     if (workflowElement.isNull()
         || workflowElement.attribute(QStringLiteral("mode")).trimmed().toUpper() != mode) {
@@ -650,6 +688,7 @@ bool RelayTestProfileService::parseCaseDefinition(
                 *error = QStringLiteral("Workflow只允许Step或Cycle节点");
             return false;
         }
+        // ===== Cycle 节点：仅 AGING 允许且唯一，循环体禁止嵌套 =====
         if (parsed.mode != RelayCaseRule::Mode::Aging || parsedWorkflow.hasCycle) {
             if (error)
                 *error = QStringLiteral("只有AGING允许且只允许一个Cycle节点");
@@ -704,6 +743,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         return false;
     }
 
+    // ===== AGING 循环结构校验：必须为 SET_NMOS(1)/MEASURE_METRICS/SET_NMOS(0) 三步 =====
     if (parsed.mode == RelayCaseRule::Mode::Aging) {
         if (!parsedWorkflow.hasCycle
             || parsedWorkflow.cycleLastOrder - parsedWorkflow.cycleFirstOrder + 1 != 3) {
@@ -728,6 +768,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         return false;
     }
 
+    // ===== SafetyFinalize：安全收尾顺序必须与当前模式匹配 =====
     const QDomElement safetyElement = root.firstChildElement(QStringLiteral("SafetyFinalize"));
     const QString expectedSafety = parsed.mode == RelayCaseRule::Mode::StepUp
                                        ? QStringLiteral("NMOS_OFF,POWER_ZERO,K0_OFF")

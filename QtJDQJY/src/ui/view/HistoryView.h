@@ -19,40 +19,64 @@ class QPushButton;
 class QTableWidget;
 class PaginationBar;
 
+/**
+ * @class HistoryView
+ * @brief 历史记录视图：筛选查询、分页表格、详情与 PDF 导出。
+ *
+ * 依赖 HistoryService 做分页查询、ReportService 做报告导出；
+ * 双击行或点「查看详情」弹出 SessionDetailDialog。
+ */
 class HistoryView : public QWidget
 {
     Q_OBJECT
 public:
+    /**
+     * @brief 构造历史记录视图。
+     * @param hist 历史会话查询服务（不接管所有权）
+     * @param rep  报告导出服务（不接管所有权）
+     * @param parent 父窗口指针
+     */
     HistoryView(HistoryService *hist, ReportService *rep, QWidget *parent = nullptr);
 
 public slots:
+    /// 按当前筛选条件重新查询并刷新表格与分页栏。
     void reload();
 
 private slots:
-    void onSearchClicked();
-    void onResetClicked();
-    void onDetailClicked();
-    void onExportSelectedClicked();
-    void onPageChanged(int);
+    void onSearchClicked();         ///< 「查询」：回到第 1 页并刷新
+    void onResetClicked();          ///< 「重置」：清空筛选条件并刷新
+    void onDetailClicked();         ///< 「查看详情」：打开选中会话的详情对话框
+    void onExportSelectedClicked(); ///< 「导出选中」：将选中会话导出为 PDF
+    void onPageChanged(int);        ///< 分页栏翻页后刷新表格
 
 private:
+    /// 构建视图 UI：筛选条 + 表格 + 分页栏。
     void buildUi();
+
+    /**
+     * @brief 取当前选中行的会话 ID。
+     * @return 会话 ID；未选中时返回 -1
+     */
     int  selectedSessionId() const;
 
-    HistoryService *m_hist = nullptr;
-    ReportService  *m_rep = nullptr;
+    HistoryService *m_hist = nullptr; ///< 历史会话查询服务
+    ReportService  *m_rep = nullptr;  ///< 报告导出服务
 
-    QLineEdit *m_dutSn = nullptr;
-    QLineEdit *m_dutLot = nullptr;
-    QDateTimeEdit *m_from = nullptr;
-    QDateTimeEdit *m_to = nullptr;
-    QComboBox *m_result = nullptr;
-    QPushButton *m_btnSearch = nullptr;
-    QPushButton *m_btnReset = nullptr;
-    QPushButton *m_btnDetail = nullptr;
-    QPushButton *m_btnExport = nullptr;
-    QTableWidget *m_table = nullptr;
-    PaginationBar *m_pager = nullptr;
+    // ===== 筛选区 =====
+    QLineEdit *m_dutSn = nullptr;     ///< DUT 序列号筛选框
+    QLineEdit *m_dutLot = nullptr;    ///< 批次号筛选框
+    QDateTimeEdit *m_from = nullptr;  ///< 起始时间筛选
+    QDateTimeEdit *m_to = nullptr;    ///< 结束时间筛选
+    QComboBox *m_result = nullptr;    ///< 结果筛选（全部/PASS/FAIL）
+
+    // ===== 操作按钮 =====
+    QPushButton *m_btnSearch = nullptr; ///< 「查询」按钮
+    QPushButton *m_btnReset = nullptr;  ///< 「重置」按钮
+    QPushButton *m_btnDetail = nullptr; ///< 「查看详情」按钮
+    QPushButton *m_btnExport = nullptr; ///< 「导出选中 (PDF)」按钮
+
+    QTableWidget *m_table = nullptr;    ///< 会话列表表格
+    PaginationBar *m_pager = nullptr;   ///< 底部分页栏
 };
 
 #endif // HISTORYVIEW_H

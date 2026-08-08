@@ -12,6 +12,12 @@
 #include <QSet>
 #include <QString>
 
+/**
+ * @brief system_config_audit 表数据访问对象。
+ *
+ * 提供关键配置项变更的审计记录写入接口；
+ * 审计范围由 criticalKeys() 决定，仅影响显示或路径的 key 默认不审计。
+ */
 class SystemConfigAuditRepo
 {
 public:
@@ -22,7 +28,7 @@ public:
                        const QString &changedBy);
 
     /**
-     * 关键 key 集合（决策 3B）。变更时写入 system_config_audit。
+     * @brief 关键 key 集合（决策 3B）。变更时写入 system_config_audit。
      *
      * TODO（LiangJie 决策 5–10 行）：
      *   下面的列表是默认建议；请按你们的合规/运维场景调整。

@@ -1,5 +1,6 @@
 /**
  * @file SystemConfigAuditRepo.cpp
+ * @brief SystemConfigAuditRepo 实现：审计记录插入与关键 key 集合定义。
  *
  * 作者：LiangJie
  * 创建时间：2026-04-29
@@ -9,6 +10,7 @@
 #include "persist/Database.h"
 #include <QSqlQuery>
 
+/** @brief 插入一条审计记录；oldValue 为 QString()（null）时写入数据库 NULL。 */
 bool SystemConfigAuditRepo::append(const QString &key,
                                    const QString &oldValue,
                                    const QString &newValue,

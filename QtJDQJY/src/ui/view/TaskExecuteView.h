@@ -29,6 +29,11 @@ class TaskExecuteView : public QWidget
 {
     Q_OBJECT
 public:
+    /**
+     * @brief 构造实验工作台视图。
+     * @param profileService 型号/案例/指标配置服务（不接管所有权）
+     * @param parent 父窗口指针
+     */
     explicit TaskExecuteView(RelayTestProfileService *profileService,
                              QWidget *parent = nullptr);
 

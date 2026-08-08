@@ -14,6 +14,12 @@
 class TestCase;
 class QObject;
 
+/**
+ * @brief 测试案例数据访问对象。
+ *
+ * 提供 test_case 表 CRUD 与分页/搜索查询；列表查询不含 xml_content 大字段，
+ * 需要时通过 getXmlContent() 单独获取。所有方法均为静态。
+ */
 class TestCaseRepo
 {
 public:

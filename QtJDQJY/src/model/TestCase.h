@@ -10,53 +10,70 @@
 #include <QObject>
 #include <QDateTime>
 
+/**
+ * @brief 测试案例模型。
+ *
+ * 对应 test_case 表，保存 TCGL XML 案例的元数据与原始内容，
+ * 全部为内联 setter/getter。
+ */
 class TestCase : public QObject
 {
     Q_OBJECT
 public:
+    /// 构造空测试案例对象。
     explicit TestCase(QObject *parent = nullptr) : QObject(parent) {}
 
+    /// 主键 ID，-1 表示未持久化。
     int id() const { return m_id; }
     void setId(int v) { m_id = v; }
 
+    /// 案例名称。
     QString name() const { return m_name; }
     void setName(const QString &v) { m_name = v; }
 
+    /// 案例版本号。
     QString version() const { return m_version; }
     void setVersion(const QString &v) { m_version = v; }
 
+    /// 案例描述。
     QString description() const { return m_description; }
     void setDescription(const QString &v) { m_description = v; }
 
+    /// 适用范围说明。
     QString scope() const { return m_scope; }
     void setScope(const QString &v) { m_scope = v; }
 
+    /// TCGL XML 原始内容。
     QString xmlContent() const { return m_xmlContent; }
     void setXmlContent(const QString &v) { m_xmlContent = v; }
 
+    /// 来源 XML 文件名。
     QString fileName() const { return m_fileName; }
     void setFileName(const QString &v) { m_fileName = v; }
 
+    /// 启用状态：1=启用，0=禁用。
     int status() const { return m_status; }
     void setStatus(int v) { m_status = v; }
 
+    /// 创建时间。
     QDateTime createdAt() const { return m_createdAt; }
     void setCreatedAt(const QDateTime &v) { m_createdAt = v; }
 
+    /// 最后更新时间。
     QDateTime updatedAt() const { return m_updatedAt; }
     void setUpdatedAt(const QDateTime &v) { m_updatedAt = v; }
 
 private:
-    int m_id = -1;
-    QString m_name;
-    QString m_version = QStringLiteral("1.0");
-    QString m_description;
-    QString m_scope;
-    QString m_xmlContent;
-    QString m_fileName;
-    int m_status = 1;               ///< 1=启用，0=禁用
-    QDateTime m_createdAt;
-    QDateTime m_updatedAt;
+    int m_id = -1;                          ///< 主键 ID，-1 表示未持久化
+    QString m_name;                         ///< 案例名称
+    QString m_version = QStringLiteral("1.0"); ///< 案例版本号
+    QString m_description;                  ///< 案例描述
+    QString m_scope;                        ///< 适用范围说明
+    QString m_xmlContent;                   ///< TCGL XML 原始内容
+    QString m_fileName;                     ///< 来源 XML 文件名
+    int m_status = 1;                       ///< 1=启用，0=禁用
+    QDateTime m_createdAt;                  ///< 创建时间
+    QDateTime m_updatedAt;                  ///< 最后更新时间
 };
 
 #endif // TESTCASE_H

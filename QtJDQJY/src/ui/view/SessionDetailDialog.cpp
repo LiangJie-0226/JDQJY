@@ -18,6 +18,13 @@
 #include <QFile>
 #include <QTextStream>
 
+/**
+ * @brief 构造函数：设置标题/模态/尺寸，构建 UI 并加载报告内容。
+ * @param session 目标会话
+ * @param hist 历史会话服务
+ * @param rep  报告服务
+ * @param parent 父窗口指针
+ */
 SessionDetailDialog::SessionDetailDialog(TestSession *session, HistoryService *hist,
                                          ReportService *rep, QWidget *parent)
     : QDialog(parent), m_session(session), m_hist(hist), m_rep(rep)
@@ -29,13 +36,16 @@ SessionDetailDialog::SessionDetailDialog(TestSession *session, HistoryService *h
     load();
 }
 
+/**
+ * @brief 构建对话框 UI：顶部标题与导出/关闭按钮栏 + QTextBrowser 报告浏览区。
+ */
 void SessionDetailDialog::buildUi()
 {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(16, 12, 16, 12);
     root->setSpacing(10);
 
-    // 顶部：标题 + 导出按钮
+    // ===== 顶部栏：标题 + 导出/关闭按钮 =====
     auto *bar = new QHBoxLayout();
     auto *title = new QLabel("测试报告", this);
     title->setStyleSheet("color:#ebf3ff; font-size:16px; font-weight:700;");
@@ -51,7 +61,7 @@ void SessionDetailDialog::buildUi()
     bar->addWidget(btnClose);
     root->addLayout(bar);
 
-    // 浏览区
+    // ===== 报告浏览区 =====
     m_view = new QTextBrowser(this);
     m_view->setOpenExternalLinks(false);
     root->addWidget(m_view, 1);
@@ -61,12 +71,14 @@ void SessionDetailDialog::buildUi()
     connect(btnClose, &QPushButton::clicked, this, &QDialog::accept);
 }
 
+/// 加载报告：经 ReportService 生成 HTML 并显示到浏览区。
 void SessionDetailDialog::load()
 {
     if (!m_session || !m_rep) return;
     m_view->setHtml(m_rep->generateHtml(m_session->id()));
 }
 
+/// 导出 HTML：弹保存对话框，将生成的报告以 UTF-8 写入目标文件。
 void SessionDetailDialog::exportHtml()
 {
     if (!m_session) return;
@@ -95,6 +107,7 @@ void SessionDetailDialog::exportHtml()
     QMessageBox::information(this, "导出成功", "已保存到\n" + path);
 }
 
+/// 导出 PDF：弹保存对话框，经 ReportService 渲染并导出 PDF。
 void SessionDetailDialog::exportPdf()
 {
     if (!m_session) return;

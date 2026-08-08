@@ -134,6 +134,10 @@ QString ReportService::renderTemplate(const QString &tmpl, const QVariantMap &da
 // ------------------------------------------------------------------
 // 生成 HTML
 // ------------------------------------------------------------------
+/**
+ * @brief 取数（会话 + 测量记录）、按阈值判定、组装模板数据并渲染完整 HTML。
+ *        阈值与 StandardCompareWidget 保持一致，缺失数据显示 "--"。
+ */
 QString ReportService::generateHtml(int sessionId)
 {
     TestSession *session = SessionRepo::getById(sessionId, nullptr);
@@ -321,6 +325,9 @@ QString ReportService::generateHtml(int sessionId)
 // ------------------------------------------------------------------
 // 导出 PDF
 // ------------------------------------------------------------------
+/**
+ * @brief 生成 HTML 后经 QTextDocument + QPrinter 输出 A4 PDF，自动创建目标目录。
+ */
 bool ReportService::exportPdf(int sessionId, const QString &outputPath)
 {
     QString html = generateHtml(sessionId);

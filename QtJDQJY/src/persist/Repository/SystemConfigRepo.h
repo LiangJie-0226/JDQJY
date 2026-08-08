@@ -6,7 +6,7 @@
 #include <QString>
 
 /**
- * @class SystemConfigRepo
+ * @file SystemConfigRepo.h
  * @brief system_config 表数据访问对象（单例）。
  *
  * 提供对键值对配置表的读写接口，
@@ -15,6 +15,7 @@
 class SystemConfigRepo
 {
 public:
+    /// 获取单例实例。
     static SystemConfigRepo *instance();
 
     /** @brief 读取表中所有配置。 */

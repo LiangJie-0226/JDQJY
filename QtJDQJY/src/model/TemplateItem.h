@@ -15,9 +15,16 @@
 #include <QObject>
 #include <QString>
 
+/**
+ * @brief 测试指标基础定义模型（字典表）。
+ *
+ * 对应 template_item 表，每行对应一个测试位；
+ * 型号具体阈值由 TemplateItemConfig 维护。
+ */
 class TemplateItem : public QObject
 {
 public:
+    /// 构造空指标定义对象。
     explicit TemplateItem(QObject *parent = nullptr) : QObject(parent) {}
 
     // 主键（template_item_id）
@@ -57,16 +64,16 @@ public:
     void setStatus(bool v) { m_status = v; }
 
 private:
-    int     m_id          = -1;
-    int     m_itemBit     = 0;
-    QString m_itemName;
-    QString m_unit;
-    double  m_stdMin      = 0.0;
-    double  m_stdMax      = 0.0;
-    bool    m_hasMin      = false;
-    bool    m_hasMax      = false;
-    QString m_description;
-    bool    m_status      = true;
+    int     m_id          = -1;     ///< 主键（template_item_id），-1 表示未持久化
+    int     m_itemBit     = 0;      ///< 测试位编号 0~11
+    QString m_itemName;             ///< 指标名称
+    QString m_unit;                 ///< 计量单位
+    double  m_stdMin      = 0.0;    ///< 默认标准下限
+    double  m_stdMax      = 0.0;    ///< 默认标准上限
+    bool    m_hasMin      = false;  ///< 是否存在下限要求
+    bool    m_hasMax      = false;  ///< 是否存在上限要求
+    QString m_description;          ///< 描述/备注
+    bool    m_status      = true;   ///< 启用状态：true=启用，false=禁用
 };
 
 #endif // TEMPLATEITEM_H

@@ -23,6 +23,12 @@
 #include <QMessageBox>
 #include <QFileDialog>
 
+/**
+ * @brief 构造函数：保存服务指针、构建 UI 并加载首屏数据。
+ * @param hist 历史会话查询服务
+ * @param rep  报告导出服务
+ * @param parent 父窗口指针
+ */
 HistoryView::HistoryView(HistoryService *hist, ReportService *rep, QWidget *parent)
     : QWidget(parent), m_hist(hist), m_rep(rep)
 {
@@ -30,7 +36,17 @@ HistoryView::HistoryView(HistoryService *hist, ReportService *rep, QWidget *pare
     reload();
 }
 
-// 当前 UI 收集到的搜索条件 → HistoryQuery
+/**
+ * @brief 把筛选区当前输入收集为 HistoryQuery。
+ * @param sn DUT 序列号输入框
+ * @param lot 批次号输入框
+ * @param from 起始时间
+ * @param to 结束时间
+ * @param result 结果筛选下拉框（userData 为实际值）
+ * @param page 页码（从 1 开始）
+ * @param size 每页条数
+ * @return 组装好的查询条件
+ */
 static HistoryQuery makeQuery(QLineEdit *sn, QLineEdit *lot, QDateTimeEdit *from,
                               QDateTimeEdit *to, QComboBox *result, int page, int size)
 {
@@ -45,6 +61,9 @@ static HistoryQuery makeQuery(QLineEdit *sn, QLineEdit *lot, QDateTimeEdit *from
     return q;
 }
 
+/**
+ * @brief 构建视图 UI：GlassPanel 卡片内依次放筛选条、表格、分页栏，并连接信号。
+ */
 void HistoryView::buildUi()
 {
     auto *root = new QVBoxLayout(this);
@@ -56,7 +75,7 @@ void HistoryView::buildUi()
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(8);
 
-    // 筛选条
+    // ===== 筛选条：两行网格 + 按钮行 =====
     auto *grid = new QGridLayout();
     grid->setHorizontalSpacing(8);
     grid->setVerticalSpacing(8);
@@ -101,7 +120,7 @@ void HistoryView::buildUi()
     grid->addLayout(btnRow, 1, 4, 1, 2);
     body->addLayout(grid);
 
-    // 表格
+    // ===== 会话表格 =====
     m_table = new QTableWidget(panel->body());
     QStringList headers = {"ID", "DUT 序列号", "批次", "开始时间", "结束时间", "判定", "备注"};
     m_table->setColumnCount(headers.size());
@@ -116,7 +135,7 @@ void HistoryView::buildUi()
     m_table->horizontalHeader()->setStretchLastSection(true);
     body->addWidget(m_table, 1);
 
-    // 分页
+    // ===== 底部分页栏 =====
     m_pager = new PaginationBar(panel->body());
     m_pager->setPageSize(15);
     body->addWidget(m_pager);
@@ -131,6 +150,9 @@ void HistoryView::buildUi()
     connect(m_table,     &QTableWidget::doubleClicked, this, [this](const QModelIndex &) { onDetailClicked(); });
 }
 
+/**
+ * @brief 按当前筛选条件重新查询，刷新分页栏与表格内容（PASS/FAIL 判定列着色）。
+ */
 void HistoryView::reload()
 {
     if (!m_hist) return;
@@ -165,6 +187,10 @@ void HistoryView::reload()
     qDeleteAll(sessions);
 }
 
+/**
+ * @brief 取当前选中行的会话 ID（存于第 0 列 Qt::UserRole）。
+ * @return 会话 ID；未选中时返回 -1
+ */
 int HistoryView::selectedSessionId() const
 {
     auto sel = m_table->selectionModel()->selectedRows();
@@ -173,12 +199,14 @@ int HistoryView::selectedSessionId() const
     return it ? it->data(Qt::UserRole).toInt() : -1;
 }
 
+/// 「查询」槽：回到第 1 页并重新加载。
 void HistoryView::onSearchClicked()
 {
     m_pager->goToPage(1);
     reload();
 }
 
+/// 「重置」槽：恢复默认筛选条件（近 30 天 / 全部结果）并重新加载。
 void HistoryView::onResetClicked()
 {
     m_dutSn->clear();
@@ -190,6 +218,7 @@ void HistoryView::onResetClicked()
     reload();
 }
 
+/// 「查看详情」槽：校验选中行后加载会话并弹出 SessionDetailDialog。
 void HistoryView::onDetailClicked()
 {
     int id = selectedSessionId();
@@ -207,6 +236,7 @@ void HistoryView::onDetailClicked()
     picked->deleteLater();
 }
 
+/// 「导出选中」槽：弹保存对话框，将选中会话经 ReportService 导出为 PDF。
 void HistoryView::onExportSelectedClicked()
 {
     int id = selectedSessionId();
@@ -226,4 +256,5 @@ void HistoryView::onExportSelectedClicked()
     picked->deleteLater();
 }
 
+/// 翻页槽：分页栏页码变化后重新加载当前页。
 void HistoryView::onPageChanged(int) { reload(); }

@@ -5,17 +5,17 @@
 #include <QCoreApplication>
 #include <QDir>
 
-// ──────────────────────────────────────────────────
-// Settings — 应用配置管理（便携 INI 模式）
-//
-// 存储策略：
-//   <exe 所在目录>/config/settings.ini
-//
-// 便携模式的好处：
-//   - 配置随程序目录一起移动或备份
-//   - 更新程序（替换 exe）不会丢失用户设置
-//   - 无需 Windows 注册表或 %AppData%，方便离线部署
-// ──────────────────────────────────────────────────
+/**
+ * @file Settings.cpp
+ * @brief 应用配置管理实现（便携 INI 模式）。
+ *
+ * 存储策略：<exe 所在目录>/config/settings.ini
+ *
+ * 便携模式的好处：
+ *   - 配置随程序目录一起移动或备份
+ *   - 更新程序（替换 exe）不会丢失用户设置
+ *   - 无需 Windows 注册表或 %AppData%，方便离线部署
+ */
 
 Settings *Settings::instance()
 {
@@ -65,9 +65,13 @@ void Settings::setLastSerialPort(const QString &port)
     setValue("lastSerialPort", port);
 }
 
-// 决策 4C：按 SettingMeta::storage 路由真相源
-//   Db 项：DB 是真相源，启动时从 DB 灌进 INI 作 cache；保存时 INI -> DB
-//   Ini 项：INI 是真相源，DB 不参与
+/**
+ * @brief 启动时把 DB 中的 Db 类配置灌进 INI（DB 是真相源，INI 作缓存）。
+ *
+ * 决策 4C：按 SettingMeta::storage 路由真相源
+ *   Db 项：DB 是真相源，启动时从 DB 灌进 INI 作 cache；保存时 INI -> DB
+ *   Ini 项：INI 是真相源，DB 不参与
+ */
 void Settings::syncSystemConfigFromDb()
 {
     auto *repo = SystemConfigRepo::instance();
@@ -82,6 +86,9 @@ void Settings::syncSystemConfigFromDb()
     }
 }
 
+/**
+ * @brief 保存时把 INI 中的 Db 类配置写回 DB，关键项（决策 3B）变更时追加审计记录。
+ */
 void Settings::syncSystemConfigToDb()
 {
     auto *repo = SystemConfigRepo::instance();

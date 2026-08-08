@@ -13,6 +13,13 @@
 #include <QString>
 #include <QVariantMap>
 
+/**
+ * @class ReportService
+ * @brief 测试报告生成服务（HTML/PDF 导出）。
+ *
+ * 把一次 TestSession 与其全部 Measurement 渲染为带工业风样式的 HTML，
+ * 可直接落盘或通过 QPrinter 导出为 PDF（无需第三方依赖）。
+ */
 class ReportService : public QObject
 {
     Q_OBJECT

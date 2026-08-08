@@ -7,7 +7,7 @@
 class Measurement;
 
 /**
- * @class ResultRepo
+ * @file ResultRepo.h
  * @brief 测试结果（TestResult）数据访问对象（Repository）。
  *
  * 提供测试结果的持久化操作，包括插入新记录、按会话删除记录

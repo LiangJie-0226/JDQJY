@@ -1,3 +1,19 @@
+/**
+ * @file main.cpp
+ * @brief RelayTesterHost 程序入口。
+ *
+ * 启动顺序（顺序不可调换）：
+ *   1. 创建运行时目录   —— QDir::mkpath 幂等，重复调用无副作用
+ *   2. 初始化日志       —— 越早越好，后续所有模块的错误都能被记录
+ *   3. 打开数据库       —— DDL + 种子数据幂等执行（CREATE IF NOT EXISTS / INSERT OR IGNORE）
+ *   4. 登录对话框       —— 认证通过才进入主窗口，拒绝/关闭直接退出
+ *   5. 主窗口事件循环
+ *
+ * 便携目录结构（均位于 exe 同级）：
+ *   data/relay.db          —— SQLite 数据库，用户数据
+ *   logs/yyyyMMdd.log      —— 按日期分片的运行日志
+ *   config/settings.ini    —— 用户配置（IP、主题、参数等）
+ */
 #include "Application.h"
 #include "persist/Schema.h"
 #include "persist/Repository/UserRepo.h"
@@ -10,20 +26,12 @@
 #include <QCoreApplication>
 #include <QDir>
 
-// ──────────────────────────────────────────────────
-// 启动顺序（顺序不可调换）：
-//   1. 创建运行时目录   —— QDir::mkpath 幂等，重复调用无副作用
-//   2. 初始化日志       —— 越早越好，后续所有模块的错误都能被记录
-//   3. 打开数据库       —— DDL + 种子数据幂等执行（CREATE IF NOT EXISTS / INSERT OR IGNORE）
-//   4. 登录对话框       —— 认证通过才进入主窗口，拒绝/关闭直接退出
-//   5. 主窗口事件循环
-//
-// 便携目录结构（均位于 exe 同级）：
-//   data/relay.db          —— SQLite 数据库，用户数据
-//   logs/yyyyMMdd.log      —— 按日期分片的运行日志
-//   config/settings.ini    —— 用户配置（IP、主题、参数等）
-// ──────────────────────────────────────────────────
-
+/**
+ * @brief 程序入口：按序完成运行时目录创建、日志初始化、数据库初始化、登录认证与主窗口启动。
+ * @param argc 命令行参数个数
+ * @param argv 命令行参数数组
+ * @return 用户取消登录时直接返回 0；否则返回 Qt 事件循环退出码
+ */
 int main(int argc, char *argv[])
 {
     // Qt6 默认已启用高 DPI 缩放，显式设置策略确保 Windows 125%/150% 缩放下界面清晰

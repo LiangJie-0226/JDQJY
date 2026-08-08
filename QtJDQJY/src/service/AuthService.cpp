@@ -1,3 +1,7 @@
+/**
+ * @file AuthService.cpp
+ * @brief AuthService 实现：认证逻辑 + UserRepo 转发。
+ */
 #include "AuthService.h"
 #include "persist/Repository/UserRepo.h"
 #include <QCryptographicHash>
@@ -15,6 +19,9 @@ QString AuthService::hashPassword(const QString &plaintext)
     return QCryptographicHash::hash(plaintext.toUtf8(), QCryptographicHash::Sha256).toHex();
 }
 
+/**
+ * @brief 登录验证：依次校验非空、账号存在、密码哈希，成功后更新最后登录时间并发射 loginSucceeded。
+ */
 User AuthService::login(const QString &username, const QString &password)
 {
     if (username.isEmpty() || password.isEmpty()) {

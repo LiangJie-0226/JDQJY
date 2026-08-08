@@ -5,6 +5,13 @@
 #include "PaginationBar.h"
 #include <QHBoxLayout>
 
+/**
+ * @brief 构造函数：搭建分页栏布局并连接翻页信号。
+ * @param parent 父窗口指针
+ *
+ * 布局：总数标签（左）+ 弹簧 + 上一页 / 页码框 / 总页数 / 下一页（右）。
+ * 上一页/下一页与页码框的变更都会先更新 m_page、refresh()，再发出 pageChanged。
+ */
 PaginationBar::PaginationBar(QWidget *parent) : QWidget(parent)
 {
     auto *h = new QHBoxLayout(this);
@@ -53,6 +60,10 @@ PaginationBar::PaginationBar(QWidget *parent) : QWidget(parent)
     refresh();
 }
 
+/**
+ * @brief 计算总页数。
+ * @return 向上取整的总页数；无数据或 pageSize 非法时返回 1
+ */
 int PaginationBar::totalPages() const
 {
     if (m_pageSize <= 0) return 1;
@@ -60,6 +71,10 @@ int PaginationBar::totalPages() const
     return n < 1 ? 1 : n;
 }
 
+/**
+ * @brief 设置每页条数并刷新显示。
+ * @param n 每页条数，小于 1 时按 1 处理
+ */
 void PaginationBar::setPageSize(int n)
 {
     if (n < 1) n = 1;
@@ -67,6 +82,12 @@ void PaginationBar::setPageSize(int n)
     refresh();
 }
 
+/**
+ * @brief 设置总记录数并刷新显示。
+ * @param total 总记录数，负数按 0 处理
+ *
+ * 若当前页超出新的总页数，会被钳制到末页（不发出 pageChanged）。
+ */
 void PaginationBar::setTotalCount(int total)
 {
     m_total = total < 0 ? 0 : total;
@@ -74,6 +95,12 @@ void PaginationBar::setTotalCount(int total)
     refresh();
 }
 
+/**
+ * @brief 静默切到指定页。
+ * @param page 目标页码，会被钳制到 [1, totalPages]
+ *
+ * 不发出 pageChanged 信号，用于视图查询完成后回填页码，避免信号回环。
+ */
 void PaginationBar::goToPage(int page)
 {
     int p = qBound(1, page, totalPages());
@@ -82,6 +109,12 @@ void PaginationBar::goToPage(int page)
     refresh();
 }
 
+/**
+ * @brief 刷新全部控件显示。
+ *
+ * 更新总数/总页数文本，重设页码框范围与值（blockSignals 防止触发翻页），
+ * 并按当前页位置切换上一页/下一页按钮使能。
+ */
 void PaginationBar::refresh()
 {
     m_lblTotal->setText(QString("共 %1 条").arg(m_total));

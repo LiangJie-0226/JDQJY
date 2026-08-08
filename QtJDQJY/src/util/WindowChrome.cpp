@@ -1,3 +1,7 @@
+/**
+ * @file WindowChrome.cpp
+ * @brief 窗口装饰跨平台工具实现：Windows 通过 DWM API 启用深色标题栏，其他平台空实现。
+ */
 #include "WindowChrome.h"
 
 #include <QWidget>
@@ -9,6 +13,9 @@
 
 namespace WindowChrome {
 
+/**
+ * @brief 让窗口系统标题栏使用深色：依次尝试 DWM 属性值 20（Win11/10 新 build）与 19（旧 build）。
+ */
 void applyDarkTitleBar(QWidget *w)
 {
     if (!w) return;

@@ -9,6 +9,7 @@
 #include <QTcpSocket>
 
 /**
+ * @file TcpLink.h
  * @brief Qt侧单连接TCP服务端链路。
  *
  * 本类只负责监听、接受一个嵌入式客户端以及传输原始字节，不解析BACP，

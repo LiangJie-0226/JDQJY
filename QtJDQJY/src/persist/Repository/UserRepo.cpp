@@ -1,3 +1,7 @@
+/**
+ * @file UserRepo.cpp
+ * @brief UserRepo 实现：user 表读写、SHA-256 密码散列与默认账号种子。
+ */
 #include "UserRepo.h"
 #include "persist/Database.h"
 #include <QCryptographicHash>
@@ -5,6 +9,7 @@
 #include <QSqlQuery>
 
 namespace {
+/// 将查询当前行按固定列序映射为 User 结构（列序见各 SELECT 语句）。
 User userFromQuery(const QSqlQuery &q)
 {
     User u;
@@ -20,6 +25,7 @@ User userFromQuery(const QSqlQuery &q)
 }
 }
 
+/// 计算字符串的 SHA-256 十六进制散列（用于密码存储）。
 static QString sha256(const QString &text)
 {
     return QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex();
@@ -85,6 +91,7 @@ bool UserRepo::updateUser(int userId,
 {
     const QString now = QDateTime::currentDateTime().toString(Qt::ISODate);
     if (password.isEmpty()) {
+        // 不重置密码的分支；WHERE 排除内置 admin，防止默认管理员被改名或降权
         auto q = Database::instance()->prepare(
             "UPDATE user "
             "SET display_name=?, role=?, updated_at=? "
@@ -96,6 +103,7 @@ bool UserRepo::updateUser(int userId,
         return q.exec() && q.numRowsAffected() > 0;
     }
 
+    // password 非空：同时重置密码散列；同样保护内置 admin
     auto q = Database::instance()->prepare(
         "UPDATE user "
         "SET display_name=?, role=?, password_hash=?, updated_at=? "
@@ -110,6 +118,7 @@ bool UserRepo::updateUser(int userId,
 
 bool UserRepo::deleteUser(int userId)
 {
+    // WHERE 排除内置 admin，保证默认管理员账号不可删除
     auto q = Database::instance()->prepare(
         "DELETE FROM user WHERE user_id=? AND username<>'admin'");
     q.addBindValue(userId);

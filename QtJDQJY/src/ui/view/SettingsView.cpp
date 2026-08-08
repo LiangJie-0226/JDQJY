@@ -38,6 +38,12 @@
 #endif
 
 namespace {
+/**
+ * @brief 加载导航 SVG 并按图标状态重着色（Normal/Active/Disabled 各一套）。
+ * @param path SVG 资源路径
+ * @param size 输出图标尺寸
+ * @return 多状态 QIcon；文件不可读时返回空图标
+ */
 QIcon makeSettingsNavIcon(const QString &path, const QSize &size = QSize(18, 18))
 {
     auto loadWithColor = [&](const QColor &color) -> QPixmap {
@@ -66,6 +72,7 @@ QIcon makeSettingsNavIcon(const QString &path, const QSize &size = QSize(18, 18)
     return icon;
 }
 
+/// 创建分组标题标签（objectName=SettingsSectionTitle）。
 QLabel *makeSectionTitle(const QString &text, QWidget *parent)
 {
     auto *label = new QLabel(text, parent);
@@ -73,6 +80,7 @@ QLabel *makeSectionTitle(const QString &text, QWidget *parent)
     return label;
 }
 
+/// 创建弱化说明文本标签（自动换行）。
 QLabel *makeSubtleText(const QString &text, QWidget *parent)
 {
     auto *label = new QLabel(text, parent);
@@ -81,6 +89,7 @@ QLabel *makeSubtleText(const QString &text, QWidget *parent)
     return label;
 }
 
+/// 创建徽标标签（kind 属性驱动配色，如 online/info）。
 QLabel *makeBadge(const QString &text, const QString &kind, QWidget *parent)
 {
     auto *badge = new QLabel(text, parent);
@@ -89,6 +98,7 @@ QLabel *makeBadge(const QString &text, const QString &kind, QWidget *parent)
     return badge;
 }
 
+/// 创建无边框卡片容器（默认 objectName=SettingsCard）。
 QFrame *makeCard(QWidget *parent, const QString &objectName = QStringLiteral("SettingsCard"))
 {
     auto *card = new QFrame(parent);
@@ -97,23 +107,30 @@ QFrame *makeCard(QWidget *parent, const QString &objectName = QStringLiteral("Se
     return card;
 }
 
+/// 角色键 → 中文显示文本（admin→管理员，其他→操作员）。
 QString roleText(const QString &role)
 {
     return role == "admin" ? QStringLiteral("管理员") : QStringLiteral("操作员");
 }
 
+/// 取用户头像首字符（显示名优先，退化为账号首字母大写）。
 QString userInitial(const User &user)
 {
     const QString source = !user.displayName.isEmpty() ? user.displayName : user.username;
     return source.left(1).toUpper();
 }
 
+/// 当前登录用户是否为 admin（决定「系统设置」页是否可见）。
 bool canViewSystemSettings()
 {
     return AuthService::instance()->currentUser().role == QStringLiteral("admin");
 }
 }
 
+/**
+ * @brief 构造函数：构建 UI 并加载设置值与用户列表。
+ * @param parent 父窗口指针
+ */
 SettingsView::SettingsView(QWidget *parent)
     : QWidget(parent)
 {
@@ -122,12 +139,17 @@ SettingsView::SettingsView(QWidget *parent)
     refreshUsers();
 }
 
+/// 重新加载设置值与用户列表（切回本页时由主窗口调用）。
 void SettingsView::reload()
 {
     loadValues();
     refreshUsers();
 }
 
+/**
+ * @brief 构建整体 UI：左侧固定宽导航面板 + 右侧 QStackedWidget，
+ *        按角色决定是否追加「系统设置」页，默认选中第一项。
+ */
 void SettingsView::buildUi()
 {
     auto *root = new QVBoxLayout(this);
@@ -171,6 +193,13 @@ void SettingsView::buildUi()
         m_navButtons.first()->setChecked(true);
 }
 
+/**
+ * @brief 创建导航按钮：多状态图标、互斥勾选，点击切换到对应内容页。
+ * @param iconPath SVG 图标资源路径
+ * @param text 按钮文本
+ * @param index 内容页索引
+ * @return 创建好的按钮
+ */
 QPushButton *SettingsView::createNavButton(const QString &iconPath, const QString &text, int index)
 {
     auto *button = new QPushButton(text, this);
@@ -188,6 +217,7 @@ QPushButton *SettingsView::createNavButton(const QString &iconPath, const QStrin
     return button;
 }
 
+/// 构建「系统设置」页：竖向滚动区内嵌动态设置表单。
 QWidget *SettingsView::buildConfigPage()
 {
     auto *page = new QWidget(this);
@@ -213,6 +243,13 @@ QWidget *SettingsView::buildConfigPage()
     return page;
 }
 
+/**
+ * @brief 按 SettingMeta 元数据分组生成「运行配置」表单：
+ *        每组一个标题 + 两列网格，按 type 创建对应编辑器并登记到 m_editors；
+ *        末尾追加「重置/保存设置」按钮，主题下拉接即时预览。
+ * @param parentLayout 表单挂入的布局
+ * @param parent 表单控件的父对象
+ */
 void SettingsView::buildSettingForm(QVBoxLayout *parentLayout, QWidget *parent)
 {
     auto *panel = new GlassPanel(QStringLiteral("运行配置"), QString(), parent);
@@ -312,6 +349,7 @@ void SettingsView::buildSettingForm(QVBoxLayout *parentLayout, QWidget *parent)
     parentLayout->addWidget(panel);
 }
 
+/// 构建「用户管理」页：右上「+ 添加用户」按钮 + 用户行列表容器。
 QWidget *SettingsView::buildUserPage()
 {
     auto *page = new QWidget(this);
@@ -344,6 +382,7 @@ QWidget *SettingsView::buildUserPage()
     return page;
 }
 
+/// 构建「关于」页：从 system_config 表「关于」分类读静态项，两列卡片网格展示。
 QWidget *SettingsView::buildAboutPage()
 {
     auto *page = new QWidget(this);
@@ -380,6 +419,7 @@ QWidget *SettingsView::buildAboutPage()
     return page;
 }
 
+/// 从 Settings 读取各设置项（缺省用 meta.defaultValue）并按类型回填编辑器。
 void SettingsView::loadValues()
 {
     auto *s = Settings::instance();
@@ -402,6 +442,7 @@ void SettingsView::loadValues()
     }
 }
 
+/// 把各编辑器当前值写回 Settings；随后发 themeChanged 并同步 system_config 到数据库。
 void SettingsView::saveValues()
 {
     auto *s = Settings::instance();
@@ -428,6 +469,11 @@ void SettingsView::saveValues()
     Settings::instance()->syncSystemConfigToDb();
 }
 
+/**
+ * @brief 重建用户列表：清空旧行后按 AuthService::allUsers() 逐行生成
+ *        （头像/名称/角色徽标/编辑/删除），内置 admin 禁编辑删除，
+ *        删除前校验当前用户与末位管理员保护。
+ */
 void SettingsView::refreshUsers()
 {
     if (!m_userListLayout) return;
@@ -530,6 +576,7 @@ void SettingsView::refreshUsers()
     m_userListLayout->addStretch();
 }
 
+/// 「保存设置」槽：落盘所有设置项，发 settingsChanged 并提示成功。
 void SettingsView::onSave()
 {
     saveValues();
@@ -537,12 +584,14 @@ void SettingsView::onSave()
     notifyInfo(QStringLiteral("设置已保存。"));
 }
 
+/// 「重置」槽：从 INI 重新加载当前值并提示。
 void SettingsView::onReset()
 {
     loadValues();
     notifyInfo(QStringLiteral("已从配置文件重新加载。"));
 }
 
+/// 「浏览」槽：按按钮携带的 settingKey 找到对应输入框，键名含 Dir/dir 选目录否则选文件。
 void SettingsView::onBrowsePath()
 {
     auto *btn = qobject_cast<QPushButton *>(sender());
@@ -558,6 +607,7 @@ void SettingsView::onBrowsePath()
         edit->setText(path);
 }
 
+/// 主题预览槽：下拉变化时立即经 ThemeManager 应用主题（不写配置）。
 void SettingsView::onThemePreview(int)
 {
     auto *themeCombo = qobject_cast<QComboBox *>(m_editors.value("system_config/theme"));
@@ -565,6 +615,7 @@ void SettingsView::onThemePreview(int)
     ThemeManager::instance()->loadTheme(themeCombo->currentData().toString());
 }
 
+/// 导航切换槽：切到对应内容页并顺带刷新用户列表。
 void SettingsView::onSectionChanged(int index)
 {
     if (!m_contentStack) return;
@@ -572,6 +623,11 @@ void SettingsView::onSectionChanged(int index)
     refreshUsers();
 }
 
+/**
+ * @brief 弹出「编辑用户」对话框：账号只读，可改显示名/新密码（留空不改）/角色；
+ *        内置 admin 拒绝编辑，保存后刷新列表。
+ * @param user 待编辑用户
+ */
 void SettingsView::editUser(const User &user)
 {
     if (user.username == QStringLiteral("admin")) {
@@ -641,6 +697,7 @@ void SettingsView::editUser(const User &user)
     notifyInfo(QStringLiteral("用户已更新。"));
 }
 
+/// 「+ 添加用户」槽：弹对话框录入账号/显示名/初始密码/角色，校验后创建并刷新列表。
 void SettingsView::onAddUser()
 {
     QDialog dialog(this);
@@ -694,11 +751,13 @@ void SettingsView::onAddUser()
     notifyInfo(QStringLiteral("用户已添加。"));
 }
 
+/// 弹出信息提示框（标题「系统设置」）。
 void SettingsView::notifyInfo(const QString &text)
 {
     QMessageBox::information(this, QStringLiteral("系统设置"), text);
 }
 
+/// 弹出警告提示框（标题「系统设置」）。
 void SettingsView::notifyWarn(const QString &text)
 {
     QMessageBox::warning(this, QStringLiteral("系统设置"), text);

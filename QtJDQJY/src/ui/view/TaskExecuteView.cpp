@@ -1,3 +1,7 @@
+/**
+ * @file TaskExecuteView.cpp
+ * @brief TaskExecuteView 实现：8 工位卡片工作台、型号目录加载、自动校验节拍与执行状态推进。
+ */
 #include "TaskExecuteView.h"
 
 #include "service/RelayTestProfileService.h"

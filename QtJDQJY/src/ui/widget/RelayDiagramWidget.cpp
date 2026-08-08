@@ -50,9 +50,15 @@ void RelayDiagramWidget::setEnergized(bool on)
     update();
 }
 
-// 绘制流程：① 外壳/底座 ② 左侧线圈块（橙色 + 绕组 zigzag） ③ 中部铁芯/磁轭/衔铁
-//          ④ 右侧 N 对触点（NC红/COM青/NO绿，呼吸 halo） ⑤ 底部端子排
-// 内部以 760×360 逻辑画布作图，再按宽高比等比缩放到当前组件尺寸。
+/**
+ * @brief 自绘事件：绘制 4PDT 继电器物理结构示意图。
+ *
+ * 绘制流程（分节见函数内 // ===== 标记）：
+ * ① 外壳/底座  ② 左侧线圈块（橙色 + 绕组 zigzag）  ③ 中部铁芯/磁轭/衔铁
+ * ④ 右侧 N 对触点（NC红/COM青/NO绿，呼吸 halo）  ⑤ 底部端子排
+ *
+ * 内部以 760×360 逻辑画布作图，再按宽高比等比缩放到当前组件尺寸。
+ */
 void RelayDiagramWidget::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -65,7 +71,8 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.translate((width() - 760 * s) / 2.0, (height() - 360 * s) / 2.0);
     p.scale(s, s);
 
-    // Outer cover
+    // ===== ① 外壳 / 底座 =====
+    // 透明外壳：纵向淡蓝渐变 + 圆角描边
     QLinearGradient cover(0, 18, 0, 350);
     cover.setColorAt(0, QColor(180, 220, 255, 30));
     cover.setColorAt(1, QColor(180, 220, 255, 6));
@@ -73,7 +80,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.setBrush(cover);
     p.drawRoundedRect(QRectF(22, 18, 716, 332), 24, 24);
 
-    // Base / terminal block
+    // 底部端子排底座：深色渐变圆角矩形
     QLinearGradient base(0, 290, 0, 338);
     base.setColorAt(0, QColor("#182842"));
     base.setColorAt(1, QColor("#0E1726"));
@@ -81,7 +88,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.setBrush(base);
     p.drawRoundedRect(QRectF(38, 290, 684, 48), 10, 10);
 
-    // ===== Coil block (left) =====
+    // ===== ② 左侧线圈块（橙色） =====
     p.setPen(QPen(QColor(255, 142, 60, 115), 2));
     p.setBrush(QColor(255, 142, 60, 20));
     p.drawRoundedRect(QRectF(78, 116, 120, 96), 18, 18);
@@ -90,7 +97,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.setBrush(QColor(255, 142, 60, 26));
     p.drawRoundedRect(QRectF(102, 106, 72, 116), 12, 12);
 
-    // Coil winding zigzag
+    // 线圈绕组 zigzag：6 段三次贝塞尔曲线串联
     QPainterPath wind;
     wind.moveTo(106, 146);
     for (int i = 0; i < 6; ++i) {
@@ -100,7 +107,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.setPen(QPen(QColor("#FFB87A"), 7, Qt::SolidLine, Qt::RoundCap));
     p.drawPath(wind);
 
-    // Iron core (vertical bar)
+    // 铁芯（竖直金属条，金属渐变）
     QLinearGradient metal(0, 0, 1, 1);
     metal.setColorAt(0, Theme::MetalGray);
     metal.setColorAt(0.5, QColor("#5D7594"));
@@ -109,12 +116,12 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.setBrush(metal);
     p.drawRoundedRect(QRectF(136, 86, 12, 156), 6, 6);
 
-    // Coil tap lines
+    // 线圈抽头引线（A1/A2 方向）
     p.setPen(QPen(Theme::Coil, 3));
     p.drawLine(QPointF(66, 164), QPointF(102, 164));
     p.drawLine(QPointF(174, 164), QPointF(250, 164));
 
-    // Labels
+    // 线圈区文字标签（等宽字体）
     p.setPen(QColor("#FFC89B"));
     QFont f = p.font();
     f.setFamily("JetBrains Mono");
@@ -123,13 +130,13 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.drawText(QPointF(88, 96), "线圈绕组");
     p.drawText(QPointF(116, 260), "A1 / A2");
 
-    // ===== Yoke / armature =====
+    // ===== ③ 磁轭 / 衔铁 =====
     p.setPen(Qt::NoPen);
     p.setBrush(metal);
     p.drawRoundedRect(QRectF(246, 152, 166, 24), 10, 10);  // yoke
     p.drawRoundedRect(QRectF(396, 84, 18, 140), 8, 8);     // vertical post
 
-    // Armature lever (tilts a few degrees when energized)
+    // 衔铁连杆：通电时绕支点倾斜 4° 以表现吸合
     qreal tilt = m_energized ? 4.0 : 0.0;
     p.save();
     p.translate(412, 92);
@@ -154,11 +161,11 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     p.drawText(QPointF(280, 144), "铁芯 / 磁轭");
     p.drawText(QPointF(466, 64), "衔铁 + 回位弹片");
 
-    // ===== Contact pairs (right) =====
+    // ===== ④ 右侧触点对（NC红 / COM青 / NO绿，呼吸 halo） =====
     for (int i = 0; i < m_pairs; ++i) {
         qreal cy = 88 + i * 50;
 
-        // Halo (pulse)
+        // 呼吸 halo：按动画相位正弦脉动，各对相位错开
         qreal pulse = 0.5 + 0.4 * qSin(m_phase + i * 0.6);
         QColor halo = Theme::Lime;
         halo.setAlphaF(0.18 * pulse);
@@ -166,7 +173,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
         p.setBrush(halo);
         p.drawRoundedRect(QRectF(540, cy, 118, 38), 12, 12);
 
-        // NC pin (red), COM (cyan), NO (lime)
+        // 三根接线柱：NC（红）、COM（青）、NO（青柠）
         p.setPen(QPen(Theme::NcRed, 4, Qt::SolidLine, Qt::RoundCap));
         p.drawLine(QPointF(566, cy + 10), QPointF(566, cy + 30));
         p.setPen(QPen(Theme::Cyan, 4, Qt::SolidLine, Qt::RoundCap));
@@ -174,7 +181,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
         p.setPen(QPen(Theme::NoLime, 4, Qt::SolidLine, Qt::RoundCap));
         p.drawLine(QPointF(634, cy + 10), QPointF(634, cy + 30));
 
-        // Movable contact lever (line from COM to NC when de-energized, NO when energized)
+        // 动触点连杆：断电时 COM→NC，通电时 COM→NO
         qreal toX = m_energized ? 634 : 566;
         p.setPen(QPen(QColor("#C7D6E8"), 4, Qt::SolidLine, Qt::RoundCap));
         p.drawLine(QPointF(600, cy + 30), QPointF(toX, cy + 18));
@@ -182,7 +189,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
         p.setBrush(QColor("#C7D6E8"));
         p.drawEllipse(QPointF(600, cy + 30), 5, 5);
 
-        // Labels
+        // 触点对编号标签（NCn / COMn / NOn）
         f.setPointSizeF(7.5);
         p.setFont(f);
         p.setPen(Theme::NcRed);
@@ -192,12 +199,12 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
         p.setPen(Theme::NoLime);
         p.drawText(QPointF(625, cy - 2), QString("NO%1").arg(i + 1));
 
-        // Yoke→pair connecting dashes
+        // 磁轭 → 触点对的虚线联动线
         p.setPen(QPen(QColor(85, 216, 255, 56), 1.5, Qt::DashLine));
         p.drawLine(QPointF(414, 102 + i * 28), QPointF(566, cy + 10));
     }
 
-    // Bottom terminal pin numbers
+    // ===== ⑤ 底部端子排引脚编号 =====
     p.setPen(QColor("#B4C7DD"));
     f.setPointSizeF(8.0);
     p.setFont(f);
@@ -207,7 +214,7 @@ void RelayDiagramWidget::paintEvent(QPaintEvent *)
     }
     p.drawText(QPointF(500, 322), "底部端子排 / 引脚编号");
 
-    // A1 / A2 labels
+    // A1 / A2 线圈端子标签块
     p.setPen(QPen(QColor(255, 142, 60, 70), 1));
     p.setBrush(QColor(255, 142, 60, 26));
     p.drawRoundedRect(QRectF(56, 332, 58, 30), 8, 8);

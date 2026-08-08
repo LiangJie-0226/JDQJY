@@ -1,3 +1,7 @@
+/**
+ * @file LoginDialog.cpp
+ * @brief LoginDialog 实现：登录卡片 UI、密码显隐、认证与记住账号。
+ */
 #include "LoginDialog.h"
 #include "service/AuthService.h"
 #include "model/User.h"
@@ -67,6 +71,10 @@ inline QIcon eyeIcon(bool open)
 }
 } // namespace
 
+/**
+ * @brief 构造函数：设置窗口属性、连接认证失败信号、构建登录卡片 UI 并居中显示。
+ * @param parent 父窗口指针
+ */
 LoginDialog::LoginDialog(QWidget *parent) : QDialog(parent)
 {
     setWindowTitle("登录 — 继电器智能校验装置");
@@ -82,12 +90,12 @@ LoginDialog::LoginDialog(QWidget *parent) : QDialog(parent)
         m_editPassword->setFocus();
     });
 
-    // ---- 外层布局 ----
+    // ===== 外层布局 =====
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(24, 32, 24, 24);
     outer->setSpacing(0);
 
-    // ---- 登录卡片 ----
+    // ===== 登录卡片（GlassPanel） =====
     auto *card = new QFrame(this);
     card->setObjectName("GlassPanel");
     auto *cl = new QVBoxLayout(card);
@@ -200,6 +208,10 @@ LoginDialog::LoginDialog(QWidget *parent) : QDialog(parent)
     }
 }
 
+/**
+ * @brief 首次显示时应用深色标题栏（必须在窗口原生化后调用，否则 winId() 为空）。
+ * @param e 显示事件
+ */
 void LoginDialog::showEvent(QShowEvent *e)
 {
     QDialog::showEvent(e);
@@ -207,6 +219,10 @@ void LoginDialog::showEvent(QShowEvent *e)
     WindowChrome::applyDarkTitleBar(this);
 }
 
+/**
+ * @brief 执行登录：禁用按钮防重复提交，认证成功后按「记住登录状态」写 QSettings 并 accept()；
+ *        失败原因由 AuthService::loginFailed 信号回填到错误标签。
+ */
 void LoginDialog::doLogin()
 {
     m_labelError->hide();

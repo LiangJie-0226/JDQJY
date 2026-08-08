@@ -38,12 +38,13 @@ public:
     }
 
 protected:
-    /** @brief 绘制线圈和4组转换触点。 */
+    /** @brief 绘制线圈和4组转换触点（自绘）。 */
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
 
+        // ===== 左侧线圈区 =====
         const QRectF canvas = rect().adjusted(8, 8, -8, -8);
         const qreal coilWidth = qMin<qreal>(70.0, canvas.width() * 0.22);
         const QRectF coilRect(canvas.left(), canvas.center().y() - 28.0, coilWidth, 56.0);
@@ -56,6 +57,7 @@ protected:
         painter.setPen(Theme::Amber);
         painter.drawText(coilRect.adjusted(0, 26, 0, -7), Qt::AlignCenter, m_coilText);
 
+        // ===== 右侧 4 组 COM/NC/NO 转换触点 =====
         const qreal contactsLeft = coilRect.right() + 28.0;
         const qreal available = qMax<qreal>(80.0, canvas.right() - contactsLeft);
         const qreal spacing = available / 4.0;
@@ -99,6 +101,15 @@ private:
     QString m_coilText = QStringLiteral("—"); ///< 线圈电阻文本
 };
 
+/**
+ * @brief 构造函数：搭建工位卡片的完整 UI。
+ * @param slotIndex 0基工位编号
+ * @param parent    父窗口指针
+ *
+ * 布局自上而下：头部（工位号 + 状态标签）→ QStackedWidget 主体
+ * （未识别占位页 / 已识别详情页：型号栏 + 示意图 + 任务快照 + 型号/方案下拉框）。
+ * 初始状态为未识别。
+ */
 RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     : QFrame(parent), m_slotIndex(slotIndex)
 {
@@ -208,6 +219,10 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     setRecognized(false);
 }
 
+/**
+ * @brief 切换已识别/未识别状态。
+ * @param recognized true 显示详情页，false 显示占位页并复位状态为 Idle
+ */
 void RelayWorkstationCard::setRecognized(bool recognized)
 {
     m_recognized = recognized;
@@ -218,12 +233,26 @@ void RelayWorkstationCard::setRecognized(bool recognized)
     refreshStyle();
 }
 
+/**
+ * @brief 设置卡片选中态（更新 QSS 动态属性并重绘边框高亮）。
+ * @param selected 是否选中
+ */
 void RelayWorkstationCard::setSelected(bool selected)
 {
     setProperty("selected", selected);
     refreshStyle();
 }
 
+/**
+ * @brief 写入扫码匹配后的继电器与方案信息，并切到已识别页。
+ * @param model          继电器型号
+ * @param voltage        额定线圈电压
+ * @param coilResistance 线圈电阻显示文本
+ * @param sampleCode     样品编号
+ * @param plans          当前型号可用的测试方案列表
+ *
+ * 更新下拉框时用 QSignalBlocker 屏蔽信号，避免回灌 relayTypeChanged/testPlanChanged。
+ */
 void RelayWorkstationCard::setRelay(const QString &model,
                                     const QString &voltage,
                                     const QString &coilResistance,
@@ -256,6 +285,11 @@ void RelayWorkstationCard::setRelay(const QString &model,
     setState(State::Idle, QStringLiteral("已匹配 · 方案已加载"));
 }
 
+/**
+ * @brief 设置卡片顶部状态文字与颜色。
+ * @param state 语义状态枚举，映射为 QSS 动态属性值
+ * @param text  状态显示文本
+ */
 void RelayWorkstationCard::setState(State state, const QString &text)
 {
     QString propertyValue = QStringLiteral("idle");
@@ -274,6 +308,12 @@ void RelayWorkstationCard::setState(State state, const QString &text)
     refreshStyle();
 }
 
+/**
+ * @brief 更新任务快照区三行摘要（空文本回落为占位符）。
+ * @param modeText      测试模式文本
+ * @param parameterText 模式参数文本
+ * @param metricText    指标摘要文本（同时写入 ToolTip）
+ */
 void RelayWorkstationCard::setProfileSummary(const QString &modeText,
                                              const QString &parameterText,
                                              const QString &metricText)
@@ -285,6 +325,10 @@ void RelayWorkstationCard::setProfileSummary(const QString &modeText,
     m_profileMetricLabel->setToolTip(metrics);
 }
 
+/**
+ * @brief 用型号目录刷新型号下拉框，尽量保留当前选中项。
+ * @param models 数据库中的型号列表
+ */
 void RelayWorkstationCard::setRelayTypes(const QStringList &models)
 {
     const QString previous = m_typeCombo->currentText();
@@ -295,21 +339,31 @@ void RelayWorkstationCard::setRelayTypes(const QStringList &models)
         m_typeCombo->setCurrentText(previous);
 }
 
+/**
+ * @brief 透传吸合状态给内部示意图。
+ * @param energized true 吸合，false 释放
+ */
 void RelayWorkstationCard::setEnergized(bool energized)
 {
     m_sketch->setEnergized(energized);
 }
 
+/** @brief 返回当前选中的测试方案文本。 */
 QString RelayWorkstationCard::selectedPlan() const
 {
     return m_planCombo->currentText();
 }
 
+/** @brief 返回当前选中的继电器型号文本。 */
 QString RelayWorkstationCard::selectedModel() const
 {
     return m_typeCombo->currentText();
 }
 
+/**
+ * @brief 鼠标点击：仅已识别卡片响应左键并发出 selected 信号。
+ * @param event 鼠标事件
+ */
 void RelayWorkstationCard::mousePressEvent(QMouseEvent *event)
 {
     if (m_recognized && event->button() == Qt::LeftButton)
@@ -317,6 +371,12 @@ void RelayWorkstationCard::mousePressEvent(QMouseEvent *event)
     QFrame::mousePressEvent(event);
 }
 
+/**
+ * @brief 动态属性变更后重刷 QSS。
+ *
+ * 对卡片本体与状态标签执行 unpolish/polish，使 selected/state/recognized
+ * 等动态属性对应的新样式立即生效。
+ */
 void RelayWorkstationCard::refreshStyle()
 {
     style()->unpolish(this);

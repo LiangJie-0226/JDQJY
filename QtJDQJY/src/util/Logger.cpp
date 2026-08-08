@@ -7,20 +7,24 @@
 #include <QMutex>
 #include <QMutexLocker>
 
-// ──────────────────────────────────────────────────
-// Logger — 轻量级日志工具（控制台 + 文件双路输出）
-//
-// 日志文件路径：<exe 目录>/logs/yyyyMMdd.log
-//   - 按日期自动分片，每天一个文件
-//   - 程序重启后追加写入同一天的文件
-//   - 使用互斥锁保证多线程安全
-//
-// 日志格式：[yyyy-MM-dd hh:mm:ss.zzz][级别][标签] 消息
-// ──────────────────────────────────────────────────
+/**
+ * @file Logger.cpp
+ * @brief 轻量级日志工具实现（控制台 + 文件双路输出）。
+ *
+ * 日志文件路径：<exe 目录>/logs/yyyyMMdd.log
+ *   - 按日期自动分片，每天一个文件
+ *   - 程序重启后追加写入同一天的文件
+ *   - 使用互斥锁保证多线程安全
+ *
+ * 日志格式：[yyyy-MM-dd hh:mm:ss.zzz][级别][标签] 消息
+ */
 
 static QMutex   s_mutex;       // 保护 s_logFilePath 及文件写入
 static QString  s_logFilePath; // 当前日志文件完整路径（init 后有效）
 
+/**
+ * @brief 初始化日志系统：确定日志目录并生成当日日志文件路径。
+ */
 void Logger::init(const QString &logDir)
 {
     QMutexLocker lock(&s_mutex);
@@ -37,6 +41,9 @@ void Logger::init(const QString &logDir)
     s_logFilePath = dir + "/" + QDateTime::currentDateTime().toString("yyyyMMdd") + ".log";
 }
 
+/**
+ * @brief 格式化并输出一条日志（控制台 + 文件双写，互斥锁保护）。
+ */
 void Logger::log(LogLevel level, const QString &tag, const QString &msg)
 {
     const QString line = QString("[%1][%2][%3] %4")

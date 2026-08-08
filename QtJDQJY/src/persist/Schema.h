@@ -4,7 +4,7 @@
 #include <QStringList>
 
 /**
- * @class Schema
+ * @file Schema.h
  * @brief 数据库结构定义类。
  *
  * 集中管理所有建表语句（CREATE TABLE / INDEX）和种子数据，

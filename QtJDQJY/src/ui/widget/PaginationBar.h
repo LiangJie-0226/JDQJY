@@ -13,17 +13,32 @@
 #include <QPushButton>
 #include <QSpinBox>
 
+/**
+ * @brief 通用分页栏组件。
+ *
+ * 布局：左侧「共 N 条」总数标签，右侧 上一页 / 页码编辑框 / 总页数 / 下一页。
+ * 页码变化通过 pageChanged() 信号外发；goToPage() 为静默切页，不发信号，
+ * 供视图在查询完成后回填当前页，避免信号回环。
+ */
 class PaginationBar : public QWidget
 {
     Q_OBJECT
 public:
     explicit PaginationBar(QWidget *parent = nullptr);
 
+    /// 当前页码（1-based）。
     int currentPage() const { return m_page; }
+    /// 每页条数。
     int pageSize() const { return m_pageSize; }
+    /// 总记录数。
     int totalCount() const { return m_total; }
+    /// 总页数（至少为 1）。
     int totalPages() const;
 
+    /**
+     * @brief 设置每页条数并刷新显示。
+     * @param n 每页条数，小于 1 时按 1 处理
+     */
     void setPageSize(int n);
 
 public slots:
@@ -34,20 +49,23 @@ public slots:
     void goToPage(int page);
 
 signals:
+    /** @brief 用户翻页时发出。
+     *  @param page 新的页码（1-based） */
     void pageChanged(int page);
 
 private:
+    /** @brief 刷新全部控件显示：总数、总页数、页码范围与按钮使能。 */
     void refresh();
 
-    int m_page = 1;
-    int m_pageSize = 20;
-    int m_total = 0;
+    int m_page = 1;      ///< 当前页码（1-based）
+    int m_pageSize = 20; ///< 每页条数
+    int m_total = 0;     ///< 总记录数
 
-    QPushButton *m_btnPrev = nullptr;
-    QPushButton *m_btnNext = nullptr;
-    QSpinBox *m_pageEdit = nullptr;
-    QLabel *m_lblTotalPages = nullptr;
-    QLabel *m_lblTotal = nullptr;
+    QPushButton *m_btnPrev = nullptr;     ///< 「上一页」按钮
+    QPushButton *m_btnNext = nullptr;     ///< 「下一页」按钮
+    QSpinBox *m_pageEdit = nullptr;       ///< 当前页码编辑框
+    QLabel *m_lblTotalPages = nullptr;    ///< 总页数标签
+    QLabel *m_lblTotal = nullptr;         ///< 总记录数标签
 };
 
 #endif // PAGINATIONBAR_H

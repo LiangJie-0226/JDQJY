@@ -60,18 +60,18 @@ struct RelayCaseRule
         Aging = 3             ///< 老化测试
     };
 
-    Mode mode = Mode::Rated;
-    qint32 startVoltageMv = 0;
-    qint32 maxVoltageMv = 24000;
-    qint32 stepVoltageMv = 100;
-    qint32 ratedVoltageMv = 24000;
-    qint32 currentLimitUa = 1200000;
-    quint32 stableTimeMs = 500;
-    quint32 holdTimeMs = 1000;
-    quint32 energizeTimeMs = 1000;
-    quint32 deenergizeTimeMs = 500;
-    quint32 actionTimeoutMs = 3000;
-    quint16 cycleCount = 1;
+    Mode mode = Mode::Rated;          ///< 执行模式，默认额定电压综合测试
+    qint32 startVoltageMv = 0;        ///< 步进起始电压（mV）
+    qint32 maxVoltageMv = 24000;      ///< 步进最高电压（mV）
+    qint32 stepVoltageMv = 100;       ///< 步进电压增量（mV）
+    qint32 ratedVoltageMv = 24000;    ///< 额定电压（mV）
+    qint32 currentLimitUa = 1200000;  ///< 保护电流上限（uA）
+    quint32 stableTimeMs = 500;       ///< 每步稳定等待时间（ms）
+    quint32 holdTimeMs = 1000;        ///< 保持时间（ms）
+    quint32 energizeTimeMs = 1000;    ///< 线圈通电时间（ms）
+    quint32 deenergizeTimeMs = 500;   ///< 线圈断电时间（ms）
+    quint32 actionTimeoutMs = 3000;   ///< 单动作超时时间（ms）
+    quint16 cycleCount = 1;           ///< 老化循环次数
     quint16 metricMask = 0xFFFFU; ///< 当前案例参与计算和判定的型号指标位图
 };
 
@@ -101,18 +101,18 @@ struct RelayWorkflow
 /** @brief 型号、案例、执行规则和判定指标合并后的任务配置快照。 */
 struct RelayTestProfile
 {
-    int templateId = -1;
-    QString templateCode;
-    QString templateName;
-    int testCaseId = -1;
-    QString testCaseName;
-    QString testCaseVersion;
-    int contactGroups = 0;
-    quint16 enabledMetricMask = 0;
-    quint16 requiredMetricMask = 0;
-    RelayCaseRule caseRule;
-    RelayWorkflow workflow;
-    QList<RelayMetricRule> metrics;
+    int templateId = -1;              ///< 型号主键（relay_template_id）
+    QString templateCode;             ///< 型号业务编码
+    QString templateName;             ///< 型号全称
+    int testCaseId = -1;              ///< 测试案例主键（test_case_id）
+    QString testCaseName;             ///< 测试案例名称
+    QString testCaseVersion;          ///< 测试案例版本
+    int contactGroups = 0;            ///< 触点组数
+    quint16 enabledMetricMask = 0;    ///< 启用指标位图
+    quint16 requiredMetricMask = 0;   ///< 必测指标位图（须为启用位图的子集）
+    RelayCaseRule caseRule;           ///< 案例执行规则
+    RelayWorkflow workflow;           ///< XML 解析后的执行计划
+    QList<RelayMetricRule> metrics;   ///< 参与判定的指标阈值列表
 
     /** @brief 判断快照是否具备启动测试所需的基本关联。 */
     bool isValid() const

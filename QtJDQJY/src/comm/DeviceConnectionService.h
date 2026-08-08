@@ -14,9 +14,11 @@ class LinkBase;
 class QThread;
 
 /**
+ * @file DeviceConnectionService.h
  * @brief Qt服务端连接管理服务。
  *
  * 本类只负责创建TCP服务端链路、管理通信线程以及报告监听和连接状态；
+ * 内置 BacpHeartbeatCodec 自动应答嵌入式BACP心跳，不解析业务协议。
  */
 class DeviceConnectionService final : public QObject
 {

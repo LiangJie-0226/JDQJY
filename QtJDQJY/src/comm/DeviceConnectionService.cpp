@@ -1,3 +1,8 @@
+/**
+ * @file DeviceConnectionService.cpp
+ * @brief DeviceConnectionService 实现：TCP 服务端生命周期管理、跨线程收发与 BACP 心跳自动应答。
+ */
+
 /* 引入连接管理服务声明。 */
 #include "DeviceConnectionService.h"
 /* 引入统一链路接口，用于信号连接和安全关闭。 */

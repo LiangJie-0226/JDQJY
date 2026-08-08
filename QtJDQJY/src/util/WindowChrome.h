@@ -1,6 +1,11 @@
 #ifndef WINDOWCHROME_H
 #define WINDOWCHROME_H
 
+/**
+ * @file WindowChrome.h
+ * @brief 窗口装饰（标题栏外观）跨平台工具头文件。
+ */
+
 class QWidget;
 
 /**

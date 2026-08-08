@@ -9,6 +9,9 @@
 
 namespace Crc16 {
 
+/**
+ * @brief 逐位计算原始字节数组的 CRC16（CRC-CCITT：多项式 0x1021，初值 0xFFFF）。
+ */
 uint16_t calc(const uint8_t *data, int len)
 {
     // 初始化 CRC 寄存器
@@ -28,6 +31,7 @@ uint16_t calc(const uint8_t *data, int len)
     return crc;
 }
 
+/// QByteArray 重载：转为原始字节指针后复用底层计算函数。
 uint16_t calc(const QByteArray &data)
 {
     // 将 QByteArray 转换为原始字节指针后复用底层计算函数

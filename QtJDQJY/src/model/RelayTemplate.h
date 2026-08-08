@@ -29,10 +29,17 @@
 #include <QObject>
 #include <QDateTime>
 
+/**
+ * @brief 继电器型号库模板模型。
+ *
+ * 对应 relay_template 表，全部为内联 setter/getter；
+ * 各字段含义见成员变量行尾注释。
+ */
 class RelayTemplate : public QObject
 {
     Q_OBJECT
 public:
+    /// 构造空模板对象。
     explicit RelayTemplate(QObject *parent = nullptr) : QObject(parent) {}
 
     // ===== 主键与时间戳 =====
@@ -65,6 +72,7 @@ public:
     int contactGroups() const { return m_contactGroups; }   ///< 触点组数 (1/2/4)
     void setContactGroups(int v) { m_contactGroups = v; }
 
+    /// 生产厂商。
     QString manufacturer() const { return m_manufacturer; }
     void setManufacturer(const QString &v) { m_manufacturer = v; }
 
@@ -123,35 +131,36 @@ public:
     QString status() const { return m_status; }
     void setStatus(const QString &v) { m_status = v; }
 
+    /// 备注信息。
     QString notes() const { return m_notes; }
     void setNotes(const QString &v) { m_notes = v; }
 
 private:
-    int m_id = -1;
-    QDateTime m_createdAt;
-    QDateTime m_updatedAt;
-    QString m_code;
-    QString m_modelName;
-    QString m_voltageType = "DC24V";
-    QString m_coilVoltage = "DC 24V";
-    int m_contactGroups = 4;
-    QString m_manufacturer;
-    double m_ratedVoltage = 24.0;
-    double m_ratedCurrent = 0.0;
-    double m_holdVoltage = 0.0;
-    double m_powerMax = 6.0;
-    double m_coilRMin = 70.0;
-    double m_coilRMax = 100.0;
-    double m_contactRMaxNc = 100.0;
-    double m_contactRMaxNo = 100.0;
-    double m_pickupVMax = 3.75;
-    double m_returnVMin = 0.50;
-    double m_pickupTimeMaxMs = 10.0;
-    double m_returnTimeMaxMs = 5.0;
-    int m_enabledItems = 0x1FF;   // 9 bits all set
-    int m_requiredItems = 0x35;   // bits 0,2,4,5
-    QString m_status = "ACTIVE";
-    QString m_notes;
+    int m_id = -1;                    ///< 主键 ID，-1 表示未持久化
+    QDateTime m_createdAt;            ///< 创建时间
+    QDateTime m_updatedAt;            ///< 最后更新时间
+    QString m_code;                   ///< 型号编码（唯一业务键）
+    QString m_modelName;              ///< 型号全称
+    QString m_voltageType = "DC24V";  ///< 结构化电压类型
+    QString m_coilVoltage = "DC 24V"; ///< 兼容旧字段的自由文本电压描述
+    int m_contactGroups = 4;          ///< 触点组数（1/2/4）
+    QString m_manufacturer;           ///< 生产厂商
+    double m_ratedVoltage = 24.0;     ///< 额定电压（V）
+    double m_ratedCurrent = 0.0;      ///< 额定电流（A）
+    double m_holdVoltage = 0.0;       ///< 保持电压（V）
+    double m_powerMax = 6.0;          ///< 功率上限（W）
+    double m_coilRMin = 70.0;         ///< 线圈电阻下限（Ω）
+    double m_coilRMax = 100.0;        ///< 线圈电阻上限（Ω）
+    double m_contactRMaxNc = 100.0;   ///< NC 触点接触电阻上限（mΩ）
+    double m_contactRMaxNo = 100.0;   ///< NO 触点接触电阻上限（mΩ）
+    double m_pickupVMax = 3.75;       ///< 吸合电压上限（V）
+    double m_returnVMin = 0.50;       ///< 释放电压下限（V）
+    double m_pickupTimeMaxMs = 10.0;  ///< 吸合时间上限（ms）
+    double m_returnTimeMaxMs = 5.0;   ///< 释放时间上限（ms）
+    int m_enabledItems = 0x1FF;       ///< 启用测试项目位掩码（默认 9 bit 全置位）
+    int m_requiredItems = 0x35;       ///< 必测项目位掩码（默认 bit0,2,4,5）
+    QString m_status = "ACTIVE";      ///< 启用状态："ACTIVE" / "INACTIVE"
+    QString m_notes;                  ///< 备注
 };
 
 #endif // RELAYTEMPLATE_H

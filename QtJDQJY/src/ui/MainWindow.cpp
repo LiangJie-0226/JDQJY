@@ -1,3 +1,11 @@
+/**
+ * @file MainWindow.cpp
+ * @brief MainWindow 实现：界面框架搭建、服务装配与信号接线。
+ *
+ * 构造顺序：setupServices → setupTopBar → setupViews → setupCommunicationLog
+ * → setupStatusBar → setupConnections，随后加载主题、按屏幕尺寸自适应窗口，
+ * 并同步启动 TCP 服务端监听 6000 端口。
+ */
 #include "MainWindow.h"
 #include "ui/view/TaskExecuteView.h"
 #include "ui/view/CreateTaskDialog.h"
@@ -45,6 +53,14 @@
 // UIv3 logo-dot: 32×32 圆角方块，青色渐变 + 'R' 字母 + 1px 描边
 namespace {
 
+/**
+ * @brief 加载 SVG 导航图标并按状态着色。
+ * @param path SVG 资源路径
+ * @param size 输出图标尺寸（默认 18×18）
+ * @return 含 Normal/Active、On/Off 四态的 QIcon
+ *
+ * 将 SVG 内的占位色替换为目标色后渲染，为不同交互状态生成独立 pixmap。
+ */
 QIcon makeNavIcon(const QString &path, const QSize &size = QSize(18, 18))
 {
     auto loadWithColor = [&](const QColor &color) -> QPixmap {
@@ -66,6 +82,11 @@ QIcon makeNavIcon(const QString &path, const QSize &size = QSize(18, 18))
     return icon;
 }
 
+/**
+ * @brief 取用户菜单显示名。
+ * @param user 当前用户
+ * @return 用户名，缺省时依次回退 displayName / "未登录"
+ */
 QString userMenuName(const User &user)
 {
     if (!user.username.trimmed().isEmpty())
@@ -75,6 +96,11 @@ QString userMenuName(const User &user)
     return QStringLiteral("未登录");
 }
 
+/**
+ * @brief 取用户角色的中文显示文本。
+ * @param user 当前用户
+ * @return "管理员"/"操作员"，缺省时回退 displayName / "访客"
+ */
 QString userMenuRole(const User &user)
 {
     if (user.role == QStringLiteral("admin"))
@@ -86,11 +112,20 @@ QString userMenuRole(const User &user)
     return QStringLiteral("访客");
 }
 
+/**
+ * @brief 判断当前登录用户是否有权访问系统设置页。
+ * @return 仅 admin 角色返回 true
+ */
 bool canOpenSystemSettings()
 {
     return AuthService::instance()->currentUser().role == QStringLiteral("admin");
 }
 
+/**
+ * @brief 生成圆形用户头像图标（青色底 + 首字母）。
+ * @param name 用户名，取首字符大写；为空显示 "?"
+ * @return 24×24 自绘头像 QIcon
+ */
 QIcon makeUserAvatarIcon(const QString &name)
 {
     QPixmap pixmap(24, 24);
@@ -116,10 +151,12 @@ QIcon makeUserAvatarIcon(const QString &name)
     return QIcon(pixmap);
 }
 
+/** @brief 顶栏品牌图标：32×32 圆角方块，青色渐变底 + "R" 字母（自绘）。 */
 class BrandMark : public QWidget {
 public:
     explicit BrandMark(QWidget *parent = nullptr) : QWidget(parent) { setFixedSize(32, 32); }
 protected:
+    /** @brief 绘制渐变圆角底、描边与居中 "R" 字母。 */
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
@@ -141,6 +178,10 @@ protected:
 };
 }
 
+/**
+ * @brief 构造函数：装配服务与 UI、启动 TCP 服务端并自适应屏幕尺寸。
+ * @param parent 父窗口指针
+ */
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
@@ -215,16 +256,23 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow() = default;
 
+/**
+ * @brief 窗口首次显示时应用深色标题栏。
+ * @param e 显示事件
+ */
 void MainWindow::showEvent(QShowEvent *e)
 {
     QMainWindow::showEvent(e);
     WindowChrome::applyDarkTitleBar(this);
 }
 
-// 初始化业务服务：设备连接、模板/报表/历史/案例/配置解析。
-// 数据库已在 main() 中由 Schema::ensureInitialized() 完成打开/迁移/建表/种子，
-// 日志也已在 main() 初始化，此处不再重复。
-// 全部 parent=this，依赖 QObject 父子销毁机制自动释放。
+/**
+ * @brief 初始化业务服务：设备连接、模板/报表/历史/案例/配置解析。
+ *
+ * 数据库已在 main() 中由 Schema::ensureInitialized() 完成打开/迁移/建表/种子，
+ * 日志也已在 main() 初始化，此处不再重复。
+ * 全部 parent=this，依赖 QObject 父子销毁机制自动释放。
+ */
 void MainWindow::setupServices()
 {
     /* 当前阶段只创建TCP连接服务，不创建任何BACP或继电器测试业务对象。 */
@@ -236,10 +284,13 @@ void MainWindow::setupServices()
     m_profileSvc = new RelayTestProfileService(this);
 }
 
-// UIv3 顶栏：高度 56px
-//   左：32×32 logo-dot（青色渐变 + 'R'）+ 单行标题
-//   中：5 个 nav-tab（SVG 图标 + 文字，互斥可勾选）
-//   右：当前登录用户 + 退出登录
+/**
+ * @brief 构建顶部导航栏（UIv3，高 56px）。
+ *
+ * 左：32×32 logo-dot（青色渐变 + 'R'）+ 单行标题；
+ * 中：5 个互斥 nav-tab（SVG 图标 + 文字）；
+ * 右：当前登录用户菜单（含退出登录与重新登录流程）。
+ */
 void MainWindow::setupTopBar()
 {
     m_topBar = new QWidget(this);
@@ -398,6 +449,11 @@ void MainWindow::setupTopBar()
     });
 }
 
+/**
+ * @brief 创建五个功能子视图并装入中央 QStackedWidget。
+ *
+ * 索引约定：0=任务执行 1=校验报告 2=型号管理 3=测试案例 4=系统设置。
+ */
 void MainWindow::setupViews()
 {
     // 创建五个功能子视图，注入所需服务
@@ -426,6 +482,12 @@ void MainWindow::setupViews()
     setCentralWidget(central);
 }
 
+/**
+ * @brief 构建底部状态栏。
+ *
+ * 依次排布会话、型号、批次、电压、轮次标签，时间标签固定在右侧，
+ * 由 1 秒定时器刷新。
+ */
 void MainWindow::setupStatusBar()
 {
     auto *sb = statusBar();
@@ -549,7 +611,12 @@ void MainWindow::onRawDataSent(const QByteArray &data)
     appendCommunicationLog(QStringLiteral("服务端 → 客户端"), data);
 }
 
-// 信号连接：当前阶段只接入TCP连接状态，不发送任何测试业务命令。
+/**
+ * @brief 集中连接各控件与业务对象之间的 Qt 信号/槽。
+ *
+ * 当前阶段只接入 TCP 连接状态与原始数据日志，不发送任何测试业务命令；
+ * 型号/案例变更信号转发给工作台以触发目录重载。
+ */
 void MainWindow::setupConnections()
 {
     // 任务执行视图的三大请求信号转接到主窗口槽
@@ -581,6 +648,13 @@ void MainWindow::setupConnections()
             m_taskExec, &TaskExecuteView::reloadCatalog);
 }
 
+/**
+ * @brief 切换中央堆叠视图的当前页面。
+ * @param index 目标视图索引（0=任务执行 … 4=系统设置）
+ *
+ * 非 admin 访问系统设置时强制回落到任务执行页并提示；
+ * 切到系统设置时调用 reload() 避免显示旧值。
+ */
 void MainWindow::switchView(int index)
 {
     if (index == 4 && !canOpenSystemSettings()) {
@@ -596,6 +670,9 @@ void MainWindow::switchView(int index)
     for (int i = 0; i < 5; ++i) btns[i]->setChecked(i == index);
 }
 
+/**
+ * @brief 响应「创建任务」：弹出 CreateTaskDialog，确认后回写计划并刷新状态栏。
+ */
 void MainWindow::onCreateTaskRequested()
 {
     // 弹出「创建任务」对话框，传入当前计划作为初始值
@@ -610,6 +687,11 @@ void MainWindow::onCreateTaskRequested()
     }
 }
 
+/**
+ * @brief 响应「开始执行」：检查设备连接状态。
+ *
+ * 当前阶段只验证 TCP 连接，不读取配置、不编码协议，也不发送测试命令。
+ */
 void MainWindow::onStartExecutionRequested()
 {
     // 先检查设备连接状态
@@ -623,11 +705,16 @@ void MainWindow::onStartExecutionRequested()
         tr("服务端与客户端连接正常；当前版本尚未接入测试业务。"));
 }
 
+/** @brief 响应「导出结果」（当前为占位提示，功能未上线）。 */
 void MainWindow::onExportResultsRequested()
 {
     QMessageBox::information(this, tr("导出"), tr("导出功能即将上线。"));
 }
 
+/**
+ * @brief 设备连接状态变化：记录链路日志并在状态栏提示。
+ * @param connected true 已连接，false 已断开
+ */
 void MainWindow::onConnectionStateChanged(bool connected)
 {
     appendConnectionLog(QStringLiteral("CLIENT"),
@@ -639,6 +726,10 @@ void MainWindow::onConnectionStateChanged(bool connected)
                              3000);
 }
 
+/**
+ * @brief 处理网络错误：写日志、记链路日志并在状态栏提示 5 秒。
+ * @param msg 错误描述文本
+ */
 void MainWindow::onErrorOccurred(const QString &msg)
 {
     Logger::error("MainWindow", msg);

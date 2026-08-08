@@ -26,6 +26,9 @@
 
 using S = SettingStorage;
 
+/**
+ * @brief 集中定义全部默认配置项元数据（外观 / 导出 / 系统）。
+ */
 const QList<SettingMeta> &defaultSettingMetas()
 {
     // P9：静态局部变量，C++11 起线程安全初始化；多次调用零分配

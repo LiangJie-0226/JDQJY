@@ -8,7 +8,7 @@
 class TestSession;
 
 /**
- * @class SessionRepo
+ * @file SessionRepo.h
  * @brief 测试会话（TestSession）数据访问对象（Repository）。
  *
  * 提供测试会话的完整持久化操作，包括插入、更新、删除、按 ID 获取、

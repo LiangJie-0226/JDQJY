@@ -28,10 +28,6 @@ public:
     /// 单独取 xml_content（决策 2A：列表不带 xml_content，下载时按需查询）
     QString getXmlContent(int id);
 
-    // 分页查询：keyword 同时匹配 name/description/scope；page 从 1 开始
-    QList<TestCase *> page(const QString &keyword, int page, int pageSize, QObject *parent = nullptr);
-    int totalCount(const QString &keyword);
-
     // 带过滤器的分页查询：statusFilter=-1 全部，0 禁用，1 启用
     QList<TestCase *> pageFiltered(const QString &keyword, int statusFilter,
         int page, int pageSize, QObject *parent = nullptr);

@@ -41,10 +41,7 @@ public:
     bool deleteTemplate(int id);
     RelayTemplate *getTemplate(int id, QObject *parent = nullptr);
 
-    // ===== 分页查询（keyword 匹配编码/名称；page 从 1 开始） =====
-    QList<RelayTemplate *> page(const QString &keyword, int page, int pageSize, QObject *parent = nullptr);
-    int totalCount(const QString &keyword);
-
+    // ===== 分页查询（带过滤器；page 从 1 开始） =====
     QList<RelayTemplate *> pageFiltered(const QString &keyword,
         const QString &voltageType, int contactGroups,
         int page, int pageSize, QObject *parent = nullptr);

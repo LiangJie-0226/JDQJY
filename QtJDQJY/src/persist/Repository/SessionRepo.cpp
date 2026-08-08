@@ -97,38 +97,6 @@ TestSession *SessionRepo::getById(int id, QObject *parent)
     return s;
 }
 
-QList<TestSession *> SessionRepo::queryByDutSn(const QString &dutSn, QObject *parent)
-{
-    QList<TestSession *> list;
-    auto db = Database::instance();
-    // 按 dut_sn 精确匹配，并按开始时间降序排列，最新记录在前
-    QSqlQuery q = db->prepare("SELECT * FROM test_session WHERE dut_sn=? ORDER BY started_at DESC");
-    q.addBindValue(dutSn);
-    if (!q.exec()) return list;
-    while (q.next()) {
-        // 复用 getById 将单条记录转换为对象，简化代码并保证字段映射一致
-        TestSession *s = getById(q.value("id").toInt(), parent);
-        if (s) list.append(s);
-    }
-    return list;
-}
-
-QList<TestSession *> SessionRepo::queryRecent(int limit, QObject *parent)
-{
-    QList<TestSession *> list;
-    auto db = Database::instance();
-    // 仅查询 id 并按开始时间降序分页，减少单次传输数据量
-    QSqlQuery q = db->prepare("SELECT id FROM test_session ORDER BY started_at DESC LIMIT ?");
-    q.addBindValue(limit);
-    if (!q.exec()) return list;
-    while (q.next()) {
-        // 通过 id 复用 getById 加载完整会话数据
-        TestSession *s = getById(q.value("id").toInt(), parent);
-        if (s) list.append(s);
-    }
-    return list;
-}
-
 // 构建动态 WHERE 子句（带绑定值列表），供 search/countSearch 复用
 static QString buildSearchWhere(const QString &dutSn, const QString &dutLot,
                                 const QDateTime &from, const QDateTime &to,

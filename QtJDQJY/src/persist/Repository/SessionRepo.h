@@ -47,22 +47,6 @@ public:
     static TestSession *getById(int id, QObject *parent = nullptr);
 
     /**
-     * @brief 按 DUT 序列号查询历史测试会话（按开始时间降序）。
-     * @param dutSn DUT（被测器件）序列号。
-     * @param parent 用于设置 TestSession 对象父对象的 QObject 指针（可选）。
-     * @return TestSession 对象指针列表；若无记录则返回空列表。
-     */
-    static QList<TestSession *> queryByDutSn(const QString &dutSn, QObject *parent = nullptr);
-
-    /**
-     * @brief 查询最近的测试会话列表。
-     * @param limit 返回记录数量上限，默认 100 条。
-     * @param parent 用于设置 TestSession 对象父对象的 QObject 指针（可选）。
-     * @return TestSession 对象指针列表；按开始时间降序排列。
-     */
-    static QList<TestSession *> queryRecent(int limit = 100, QObject *parent = nullptr);
-
-    /**
      * @brief 历史记录页面专用筛选 + 分页查询。
      * @param dutSn   按 DUT 序列号模糊匹配（空字符串忽略）
      * @param dutLot  按批次号模糊匹配（空字符串忽略）

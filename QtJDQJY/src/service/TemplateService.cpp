@@ -41,18 +41,6 @@ RelayTemplate *TemplateService::getTemplate(int id, QObject *parent)
     return TemplateRepo::getById(id, parent);
 }
 
-QList<RelayTemplate *> TemplateService::page(const QString &keyword, int page, int pageSize, QObject *parent)
-{
-    if (page < 1) page = 1;
-    int offset = (page - 1) * pageSize;
-    return TemplateRepo::list(keyword, offset, pageSize, parent);
-}
-
-int TemplateService::totalCount(const QString &keyword)
-{
-    return TemplateRepo::count(keyword);
-}
-
 QList<RelayTemplate *> TemplateService::pageFiltered(
     const QString &keyword, const QString &voltageType, int contactGroups,
     int page, int pageSize, QObject *parent)

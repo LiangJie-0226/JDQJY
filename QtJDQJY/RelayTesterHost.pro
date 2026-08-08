@@ -30,7 +30,6 @@ SOURCES += \
     src/comm/DeviceConnectionService.cpp \
     src/comm/TcpLink.cpp \
     src/model/Measurement.cpp \
-    src/model/RelayTemplate.cpp \
     src/model/TestSession.cpp \
     src/persist/Database.cpp \
     src/persist/Schema.cpp \

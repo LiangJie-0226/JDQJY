@@ -40,18 +40,6 @@ QString TestCaseService::getXmlContent(int id)
     return TestCaseRepo::getXmlContent(id);
 }
 
-QList<TestCase *> TestCaseService::page(const QString &keyword, int page, int pageSize, QObject *parent)
-{
-    if (page < 1) page = 1;
-    int offset = (page - 1) * pageSize;
-    return TestCaseRepo::list(keyword, offset, pageSize, parent);
-}
-
-int TestCaseService::totalCount(const QString &keyword)
-{
-    return TestCaseRepo::count(keyword);
-}
-
 QList<TestCase *> TestCaseService::pageFiltered(
     const QString &keyword, int statusFilter,
     int page, int pageSize, QObject *parent)

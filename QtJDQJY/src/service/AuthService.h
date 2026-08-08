@@ -37,8 +37,6 @@ public:
 
     /// 当前登录用户（未登录时返回无效 User）。
     const User &currentUser() const { return m_currentUser; }
-    /// 是否已登录。
-    bool isLoggedIn() const { return m_currentUser.isValid(); }
 
     /// 计算明文密码的 SHA-256 哈希（小写十六进制）。
     static QString hashPassword(const QString &plaintext);

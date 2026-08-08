@@ -22,19 +22,26 @@ class TemplateItem;
 class TemplateItemConfig;
 class TestCase;
 
+/**
+ * @class TemplateService
+ * @brief 型号库业务服务。
+ *
+ * 在 TemplateRepo 之上做一层薄封装：分页查询、指标配置中间表、
+ * 关联案例管理，并在增删改成功后发射 templatesChanged 通知 UI 刷新。
+ */
 class TemplateService : public QObject
 {
     Q_OBJECT
 public:
     explicit TemplateService(QObject *parent = nullptr);
 
-    // ===== 主表 CRUD（直接转发到 Repo）=====
+    // ===== 主表 CRUD（直接转发到 Repo，成功后发 templatesChanged） =====
     bool addTemplate(RelayTemplate *t);
     bool updateTemplate(RelayTemplate *t);
     bool deleteTemplate(int id);
     RelayTemplate *getTemplate(int id, QObject *parent = nullptr);
 
-    // ===== 分页查询 =====
+    // ===== 分页查询（keyword 匹配编码/名称；page 从 1 开始） =====
     QList<RelayTemplate *> page(const QString &keyword, int page, int pageSize, QObject *parent = nullptr);
     int totalCount(const QString &keyword);
 

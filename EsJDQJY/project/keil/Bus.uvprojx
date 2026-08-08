@@ -415,6 +415,11 @@
               <FilePath>..\\..\app\src\app_net.c</FilePath>
             </File>
             <File>
+              <FileName>bus_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\\..\app\src\bus_protocol.c</FilePath>
+            </File>
+            <File>
               <FileName>test.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\\..\app\src\test.c</FilePath>

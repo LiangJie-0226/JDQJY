@@ -83,7 +83,7 @@ static app_net_port_t s_default_port = APP_NET_PORT_RMII;
 
 /*
  * TCP客户端运行时开关，默认启动。
- * 当前基础联调只建立并维护到Qt服务端的TCP连接，不主动发送心跳或测试命令。
+ * TCP连接建立后由app_net主动发送BACP心跳；继电器测试业务命令仍由独立业务层处理。
  */
 volatile uint8_t g_app_net_tcp_client_enable = 1U;
 

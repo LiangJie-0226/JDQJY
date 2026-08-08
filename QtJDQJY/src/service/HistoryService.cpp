@@ -25,3 +25,8 @@ QList<Measurement *> HistoryService::resultsOf(int sessionId, QObject *parent)
 {
     return ResultRepo::queryBySession(sessionId, parent);
 }
+
+TestSession *HistoryService::sessionById(int id, QObject *parent)
+{
+    return SessionRepo::getById(id, parent);
+}

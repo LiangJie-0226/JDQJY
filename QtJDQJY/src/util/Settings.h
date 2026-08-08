@@ -11,6 +11,9 @@
 #include <QSettings>
 #include <QVariant>
 #include <QString>
+#include <QList>
+#include <QPair>
+#include <functional>
 
 /**
  * @brief 配置管理单例类
@@ -102,9 +105,17 @@ public:
     /** @brief 保存时将 INI 中 system_config 相关项写回数据库 */
     void syncSystemConfigToDb();
 
+    /** @brief 按分类读取 system_config 静态配置（每项为 label/value），供「关于」页展示 */
+    QList<QPair<QString, QString>> systemConfigByCategory(const QString &category) const;
+
+    // ===== 审计操作人注入（依赖倒置：util 不反向依赖 service） =====
+    /** @brief 设置审计操作人提供者，由应用装配层（main.cpp）在启动时注入 */
+    void setAuditActorProvider(std::function<QString()> provider);
+
 private:
     Settings(); // 私有构造，单例模式
     QSettings m_settings;
+    std::function<QString()> m_auditActorProvider; ///< 审计操作人提供者（未注入时审计 actor 为空）
 };
 
 #endif // SETTINGS_H

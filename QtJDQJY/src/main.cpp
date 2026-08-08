@@ -1,8 +1,8 @@
 #include "Application.h"
-#include "persist/Database.h"
 #include "persist/Schema.h"
 #include "persist/Repository/UserRepo.h"
 #include "persist/Repository/SystemConfigRepo.h"
+#include "service/AuthService.h"
 #include "util/Settings.h"
 #include "util/Logger.h"
 #include "ui/view/LoginDialog.h"
@@ -43,22 +43,15 @@ int main(int argc, char *argv[])
     Logger::init(base + "/logs");
     Logger::info("Main", QString("RelayTesterHost %1 启动").arg(APP_VERSION));
 
-    // ③ 初始化数据库
-    //    createStatements()：建表（IF NOT EXISTS，升级时幂等）
-    //    seedStatements()  ：种子数据（INSERT OR IGNORE，重复启动安全）
-    if (Database::instance()->open(Settings::instance()->dbPath())) {
-        // 表结构迁移：若 system_config 缺少新字段，删除重建（数据为种子数据，可重建）
-        auto migration = Database::instance()->exec(
-            "SELECT COUNT(*) FROM pragma_table_info('system_config') WHERE name='editable'");
-        if (migration.next() && migration.value(0).toInt() == 0) {
-            Database::instance()->exec("DROP TABLE system_config");
-            Logger::info("Main", "system_config 表结构已升级，旧表已删除");
-        }
+    // 依赖注入：Settings 写配置审计时通过该回调取当前登录用户，
+    // 避免 util/Settings 反向依赖 service/AuthService（S1-3）
+    Settings::instance()->setAuditActorProvider([] {
+        return AuthService::instance()->currentUser().username;
+    });
 
-        for (const QString &sql : Schema::createStatements())
-            Database::instance()->exec(sql);
-        for (const QString &sql : Schema::seedStatements())
-            Database::instance()->exec(sql);
+    // ③ 初始化数据库（唯一入口：打开 + 旧结构迁移 + 幂等建表 + 种子数据）
+    QString dbError;
+    if (Schema::ensureInitialized(Settings::instance()->dbPath(), &dbError)) {
         Logger::info("Main", "数据库就绪：" + Settings::instance()->dbPath());
 
         // 补充运行时才能确定的静态配置（editable=0，只读）
@@ -73,7 +66,7 @@ int main(int argc, char *argv[])
         Settings::instance()->syncSystemConfigFromDb();
         Logger::info("Main", "system_config 已同步到 INI");
     } else {
-        Logger::error("Main", "数据库打开失败：" + Settings::instance()->dbPath());
+        Logger::error("Main", "数据库初始化失败：" + dbError);
         // 数据库失败时仍继续启动，登录界面会因查询失败给出提示
     }
 

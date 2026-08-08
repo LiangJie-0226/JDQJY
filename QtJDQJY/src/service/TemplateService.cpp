@@ -8,6 +8,7 @@
  */
 #include "TemplateService.h"
 #include "persist/Repository/TemplateRepo.h"
+#include "persist/Repository/TestCaseRepo.h"
 #include "model/RelayTemplate.h"
 #include "model/TemplateItemConfig.h"
 
@@ -105,4 +106,14 @@ bool TemplateService::saveCaseMetricSelections(
         templateId, caseId, selections);
     if (ok) emit templatesChanged();
     return ok;
+}
+
+QList<TemplateItem *> TemplateService::itemDefs(QObject *parent)
+{
+    return TemplateRepo::listItemDefs(parent);
+}
+
+QList<TestCase *> TemplateService::allTestCases(QObject *parent)
+{
+    return TestCaseRepo::all(parent);
 }

@@ -2,7 +2,6 @@
 #include "SettingMeta.h"
 #include "persist/Repository/SystemConfigRepo.h"
 #include "persist/Repository/SystemConfigAuditRepo.h"
-#include "service/AuthService.h"
 #include <QCoreApplication>
 #include <QDir>
 
@@ -87,7 +86,8 @@ void Settings::syncSystemConfigToDb()
 {
     auto *repo = SystemConfigRepo::instance();
     const auto &critical = SystemConfigAuditRepo::criticalKeys();
-    const QString actor = AuthService::instance()->currentUser().username;
+    // 审计操作人由装配层注入（main.cpp → AuthService），未注入时为空
+    const QString actor = m_auditActorProvider ? m_auditActorProvider() : QString();
 
     QHash<QString, QString> values;
     for (const auto &meta : defaultSettingMetas()) {
@@ -105,4 +105,14 @@ void Settings::syncSystemConfigToDb()
     }
     if (!values.isEmpty())
         repo->setValues(values);
+}
+
+QList<QPair<QString, QString>> Settings::systemConfigByCategory(const QString &category) const
+{
+    return SystemConfigRepo::instance()->findByCategory(category);
+}
+
+void Settings::setAuditActorProvider(std::function<QString()> provider)
+{
+    m_auditActorProvider = std::move(provider);
 }

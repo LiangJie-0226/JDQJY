@@ -3,8 +3,6 @@
  * @brief UIv3 风格系统管理页：系统配置、用户管理与系统信息。
  */
 #include "SettingsView.h"
-#include "persist/Repository/UserRepo.h"
-#include "persist/Repository/SystemConfigRepo.h"
 #include "service/AuthService.h"
 #include "ui/widget/GlassPanel.h"
 #include "util/SettingMeta.h"
@@ -361,7 +359,7 @@ QWidget *SettingsView::buildAboutPage()
     grid->setVerticalSpacing(12);
 
     // 从数据库 system_config 表读取 category='关于' 的静态配置
-    const QList<QPair<QString, QString>> items = SystemConfigRepo::instance()->findByCategory("关于");
+    const QList<QPair<QString, QString>> items = Settings::instance()->systemConfigByCategory(QStringLiteral("关于"));
     for (int i = 0; i < items.size(); ++i) {
         auto *card = makeCard(panel->body(), QStringLiteral("InfoCard"));
         auto *layout = new QVBoxLayout(card);
@@ -439,7 +437,7 @@ void SettingsView::refreshUsers()
         delete item;
     }
 
-    const QList<User> users = UserRepo::instance()->findAll();
+    const QList<User> users = AuthService::instance()->allUsers();
     if (users.isEmpty()) {
         auto *empty = makeSubtleText(QStringLiteral("暂无用户，请添加管理员或操作员账号。"), this);
         m_userListLayout->addWidget(empty);
@@ -513,7 +511,7 @@ void SettingsView::refreshUsers()
                 != QMessageBox::Yes) {
                 return;
             }
-            if (!UserRepo::instance()->deleteUser(u.userId)) {
+            if (!AuthService::instance()->deleteUser(u.userId)) {
                 QMessageBox::warning(this, QStringLiteral("用户管理"),
                                      QStringLiteral("删除失败，请检查数据库状态。"));
                 return;
@@ -631,9 +629,9 @@ void SettingsView::editUser(const User &user)
     const QString name = displayName->text().trimmed().isEmpty()
         ? user.username
         : displayName->text().trimmed();
-    if (!UserRepo::instance()->updateUser(user.userId, name,
-                                          role->currentData().toString(),
-                                          newPassword)) {
+    if (!AuthService::instance()->updateUser(user.userId, name,
+                                             role->currentData().toString(),
+                                             newPassword)) {
         QMessageBox::warning(this, QStringLiteral("编辑用户"),
                              QStringLiteral("保存失败，admin 账号不可修改或数据库状态异常。"));
         return;
@@ -685,8 +683,8 @@ void SettingsView::onAddUser()
     const QString name = displayName->text().trimmed().isEmpty()
         ? username->text().trimmed()
         : displayName->text().trimmed();
-    if (!UserRepo::instance()->createUser(username->text(), password->text(), name,
-                                          role->currentData().toString())) {
+    if (!AuthService::instance()->createUser(username->text(), password->text(), name,
+                                             role->currentData().toString())) {
         QMessageBox::warning(this, QStringLiteral("添加用户"),
                              QStringLiteral("添加失败，账号可能已存在。"));
         return;

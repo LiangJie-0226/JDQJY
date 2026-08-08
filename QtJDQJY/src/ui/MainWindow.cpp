@@ -14,8 +14,6 @@
 #include "service/ReportService.h"
 #include "service/TestCaseService.h"
 #include "service/RelayTestProfileService.h"
-#include "persist/Database.h"
-#include "persist/Schema.h"
 #include "util/Logger.h"
 #include "util/Settings.h"
 #include "util/ThemeManager.h"
@@ -191,7 +189,7 @@ MainWindow::MainWindow(QWidget *parent)
     /*
      * 主窗口服务和信号连接建立完成后立即启动TCP服务端。
      * QTcpServer监听本身是非阻塞操作，不需要延迟定时器；同步取得返回值可以保证
-     * “等待客户端连接”状态出现前，Windows上确实已经存在0.0.0.0:6000监听端口。
+     * "等待客户端连接"状态出现前，Windows上确实已经存在0.0.0.0:6000监听端口。
      */
     if (m_connection != nullptr) {
         if (m_connection->startTcpServer(6000U)) {
@@ -223,37 +221,12 @@ void MainWindow::showEvent(QShowEvent *e)
     WindowChrome::applyDarkTitleBar(this);
 }
 
-// 初始化业务服务：日志、SQLite、设备客户端、测试控制器、模板/报表/历史/OTA。
+// 初始化业务服务：设备连接、模板/报表/历史/案例/配置解析。
+// 数据库已在 main() 中由 Schema::ensureInitialized() 完成打开/迁移/建表/种子，
+// 日志也已在 main() 初始化，此处不再重复。
 // 全部 parent=this，依赖 QObject 父子销毁机制自动释放。
 void MainWindow::setupServices()
 {
-    Logger::init();
-    QString dbPath = Settings::instance()->dbPath();
-    if (Database::instance()->open(dbPath)) {
-        for (const QString &sql : Schema::createStatements())
-            Database::instance()->exec(sql);
-        for (const QString &sql : Schema::seedStatements())
-            Database::instance()->exec(sql);
-
-        // 旧 schema 检测：template_item 仍含 relay_template_id 列为旧结构，直接删表重建
-        auto checkOld = Database::instance()->prepare(
-            "SELECT 1 FROM pragma_table_info('template_item') WHERE name='relay_template_id'");
-        if (checkOld.exec() && checkOld.next()) {
-            Database::instance()->exec("DROP TABLE IF EXISTS measure_record");
-            Database::instance()->exec("DROP TABLE IF EXISTS template_case_link");
-            Database::instance()->exec("DROP TABLE IF EXISTS template_item");
-            Database::instance()->exec("DROP TABLE IF EXISTS relay_template");
-            // 重建表与 seed
-            for (const QString &sql : Schema::createStatements())
-                Database::instance()->exec(sql);
-            for (const QString &sql : Schema::seedStatements())
-                Database::instance()->exec(sql);
-        }
-    } else {
-        QMessageBox::warning(this, tr("数据库"),
-            tr("无法打开数据库: %1").arg(Database::instance()->lastError()));
-    }
-
     /* 当前阶段只创建TCP连接服务，不创建任何BACP或继电器测试业务对象。 */
     m_connection = new DeviceConnectionService(this);
     m_templateSvc = new TemplateService(this);

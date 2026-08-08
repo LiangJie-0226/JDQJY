@@ -38,6 +38,9 @@ public:
 
     /// 单个会话的全部测量记录（用于详情/报告）
     QList<Measurement *> resultsOf(int sessionId, QObject *parent = nullptr);
+
+    /// 按 ID 取单个会话（用于详情/导出前校验，UI 不直接访问 SessionRepo）
+    TestSession *sessionById(int id, QObject *parent = nullptr);
 };
 
 #endif // HISTORYSERVICE_H

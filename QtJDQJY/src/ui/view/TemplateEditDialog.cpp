@@ -12,8 +12,6 @@
 #include "model/TemplateItemConfig.h"
 #include "model/TestCase.h"
 #include "service/TemplateService.h"
-#include "persist/Repository/TemplateRepo.h"
-#include "persist/Repository/TestCaseRepo.h"
 
 #include <QTabWidget>
 #include <QGridLayout>
@@ -320,7 +318,7 @@ void TemplateEditDialog::buildTabItems(QWidget *tab, const RelayTemplate *initia
     sv->addWidget(hint);
 
     // 加载所有基础定义（用于新增默认 & 添加选择器）
-    auto allDefs = TemplateRepo::listItemDefs(this);
+    const auto allDefs = m_svc ? m_svc->itemDefs(this) : QList<TemplateItem *>();
     QHash<int, TemplateItem*> defByBit;
     for (auto *d : allDefs) defByBit[d->itemBit()] = d;
 
@@ -630,7 +628,7 @@ void TemplateEditDialog::buildTabCases(QWidget *tab, const RelayTemplate *initia
 
     // 加载所有候选案例
     QList<TestCase*> all;
-    if (m_svc) all = TestCaseRepo::all(this);
+    if (m_svc) all = m_svc->allTestCases(this);
     QSet<int> linked;
     if (initial && m_svc && initial->id() >= 0) {
         const auto ids = m_svc->linkedCaseIds(initial->id());

@@ -18,7 +18,9 @@
 #include "model/TemplateCaseMetricSelection.h"
 
 class RelayTemplate;
+class TemplateItem;
 class TemplateItemConfig;
+class TestCase;
 
 class TemplateService : public QObject
 {
@@ -55,6 +57,12 @@ public:
     bool saveCaseMetricSelections(
         int templateId, int caseId,
         const QList<TemplateCaseMetricSelection> &selections);
+
+    // ===== 字典/候选数据（型号编辑对话框用，UI 不直接访问 Repo） =====
+    /// 全部指标基础定义（template_item 字典表）
+    QList<TemplateItem *> itemDefs(QObject *parent = nullptr);
+    /// 全部测试案例（不分页，用于关联案例候选）
+    QList<TestCase *> allTestCases(QObject *parent = nullptr);
 
 signals:
     /// 型号被增删改后发出，供 UI 主动刷新

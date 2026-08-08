@@ -1,4 +1,6 @@
 #include "Schema.h"
+#include "Database.h"
+#include "util/Logger.h"
 #include <QFile>
 
 /**
@@ -51,4 +53,41 @@ QStringList Schema::createStatements()
 QStringList Schema::seedStatements()
 {
     return loadSqlResource(":/db/seed.sql");
+}
+
+// 旧结构迁移说明（DROP 的表均由下方 create/seed 重建，内容均为种子数据，可安全重建）：
+//   ① system_config 缺少 editable 列        → 旧配置表，删表重建
+//   ② template_item 仍含 relay_template_id 列 → 旧指标结构，删关联 4 表重建
+bool Schema::ensureInitialized(const QString &dbPath, QString *error)
+{
+    auto *db = Database::instance();
+    if (!db->open(dbPath)) {
+        if (error) *error = db->lastError();
+        return false;
+    }
+
+    // 迁移①：system_config 旧结构（无 editable 列）
+    auto q1 = db->exec(
+        "SELECT COUNT(*) FROM pragma_table_info('system_config') WHERE name='editable'");
+    if (q1.next() && q1.value(0).toInt() == 0) {
+        db->exec("DROP TABLE IF EXISTS system_config");
+        Logger::info("Schema", "system_config 表结构已升级，旧表已删除");
+    }
+
+    // 迁移②：template_item 旧结构（仍含 relay_template_id 列）
+    auto q2 = db->exec(
+        "SELECT 1 FROM pragma_table_info('template_item') WHERE name='relay_template_id'");
+    if (q2.next()) {
+        db->exec("DROP TABLE IF EXISTS measure_record");
+        db->exec("DROP TABLE IF EXISTS template_case_link");
+        db->exec("DROP TABLE IF EXISTS template_item");
+        db->exec("DROP TABLE IF EXISTS relay_template");
+        Logger::info("Schema", "template_item 旧结构已删除，相关表将重建");
+    }
+
+    for (const QString &sql : createStatements())
+        db->exec(sql);
+    for (const QString &sql : seedStatements())
+        db->exec(sql);
+    return true;
 }

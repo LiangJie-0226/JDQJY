@@ -44,3 +44,25 @@ void AuthService::logout()
     m_currentUser = {};
     emit loggedOut();
 }
+
+QList<User> AuthService::allUsers() const
+{
+    return UserRepo::instance()->findAll();
+}
+
+bool AuthService::createUser(const QString &username, const QString &password,
+                             const QString &displayName, const QString &role)
+{
+    return UserRepo::instance()->createUser(username, password, displayName, role);
+}
+
+bool AuthService::updateUser(int userId, const QString &displayName,
+                             const QString &role, const QString &password)
+{
+    return UserRepo::instance()->updateUser(userId, displayName, role, password);
+}
+
+bool AuthService::deleteUser(int userId)
+{
+    return UserRepo::instance()->deleteUser(userId);
+}

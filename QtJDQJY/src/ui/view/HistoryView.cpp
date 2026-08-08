@@ -7,7 +7,6 @@
 #include "service/HistoryService.h"
 #include "service/ReportService.h"
 #include "model/TestSession.h"
-#include "persist/Repository/SessionRepo.h"
 #include "ui/widget/GlassPanel.h"
 #include "ui/widget/PaginationBar.h"
 
@@ -198,7 +197,7 @@ void HistoryView::onDetailClicked()
         QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
         return;
     }
-    TestSession *picked = SessionRepo::getById(id, this);
+    TestSession *picked = m_hist->sessionById(id, this);
     if (!picked) {
         QMessageBox::warning(this, "未找到", "无法读取该会话。");
         return;
@@ -215,7 +214,7 @@ void HistoryView::onExportSelectedClicked()
         QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
         return;
     }
-    TestSession *picked = SessionRepo::getById(id, this);
+    TestSession *picked = m_hist->sessionById(id, this);
     if (!picked) return;
     QString def = QString("session_%1_%2.pdf").arg(id).arg(picked->dutSn());
     QString path = QFileDialog::getSaveFileName(this, "导出 PDF", def, "PDF (*.pdf)");

@@ -230,19 +230,22 @@ MainWindow::MainWindow(QWidget *parent)
     /*
      * 主窗口服务和信号连接建立完成后立即启动TCP服务端。
      * QTcpServer监听本身是非阻塞操作，不需要延迟定时器；同步取得返回值可以保证
-     * "等待客户端连接"状态出现前，Windows上确实已经存在0.0.0.0:6000监听端口。
+     * "等待客户端连接"状态出现前，Windows上确实已经存在监听端口。
+     * 监听端口取自 Settings::devicePort()（设置页可改），不再硬编码。
      */
+    const quint16 listenPort = static_cast<quint16>(Settings::instance()->devicePort());
     if (m_connection != nullptr) {
-        if (m_connection->startTcpServer(6000U)) {
-            Logger::info("MainWindow", "TCP服务端已监听 0.0.0.0:6000");
+        if (m_connection->startTcpServer(listenPort)) {
+            const QString addr = QStringLiteral("0.0.0.0:%1").arg(listenPort);
+            Logger::info("MainWindow", QStringLiteral("TCP服务端已监听 %1").arg(addr));
             appendConnectionLog(QStringLiteral("SERVER"),
-                                QStringLiteral("开始监听 0.0.0.0:6000，等待客户端连接"));
-            statusBar()->showMessage("TCP服务端已监听 0.0.0.0:6000，等待客户端连接", 5000);
+                                QStringLiteral("开始监听 %1，等待客户端连接").arg(addr));
+            statusBar()->showMessage(QStringLiteral("TCP服务端已监听 %1，等待客户端连接").arg(addr), 5000);
         } else {
-            Logger::error("MainWindow", "TCP服务端监听0.0.0.0:6000失败");
+            Logger::error("MainWindow", QStringLiteral("TCP服务端监听0.0.0.0:%1失败").arg(listenPort));
             appendConnectionLog(QStringLiteral("ERROR"),
-                                QStringLiteral("监听 0.0.0.0:6000 失败，请检查端口占用"));
-            statusBar()->showMessage("TCP 6000端口监听失败，请检查端口占用", 5000);
+                                QStringLiteral("监听 0.0.0.0:%1 失败，请检查端口占用").arg(listenPort));
+            statusBar()->showMessage(QStringLiteral("TCP %1端口监听失败，请检查端口占用").arg(listenPort), 5000);
         }
     }
 

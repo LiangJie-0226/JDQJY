@@ -50,11 +50,6 @@ public:
     /** @brief 设置数据库文件路径 */
     void setDbPath(const QString &path);
 
-    /** @brief 获取上一次使用的串口名称 */
-    QString lastSerialPort() const;
-    /** @brief 设置上一次使用的串口名称 */
-    void setLastSerialPort(const QString &port);
-
     // ===== 外观（system_config 表同步） =====
     /** @brief 获取当前主题名称，默认 dark_industrial */
     QString theme() const { return value("system_config/theme", "dark_industrial").toString(); }
@@ -66,27 +61,6 @@ public:
     int devicePort() const { return value("device/port", 6000).toInt(); }
     /** @brief 设置Qt TCP服务端监听端口。 */
     void setDevicePort(int port) { setValue("device/port", port); }
-
-    // ===== 测试 =====
-    /** @brief 获取默认测试轮次，默认 3 */
-    int testDefaultRounds() const { return value("test/defaultRounds", 3).toInt(); }
-    /** @brief 设置默认测试轮次 */
-    void setTestDefaultRounds(int rounds) { setValue("test/defaultRounds", rounds); }
-
-    /** @brief 获取插入后是否自动识别，默认 true */
-    bool testAutoIdentify() const { return value("test/autoIdentify", true).toBool(); }
-    /** @brief 设置插入后是否自动识别 */
-    void setTestAutoIdentify(bool enabled) { setValue("test/autoIdentify", enabled); }
-
-    /** @brief 获取升压步进电压(V)，默认 0.05 */
-    double testSweepStepV() const { return value("test/sweepStepV", 0.05).toDouble(); }
-    /** @brief 设置升压步进电压(V) */
-    void setTestSweepStepV(double v) { setValue("test/sweepStepV", v); }
-
-    /** @brief 获取过流保护电流(A)，默认 1.20 */
-    double testProtectCurrentA() const { return value("test/protectCurrentA", 1.20).toDouble(); }
-    /** @brief 设置过流保护电流(A) */
-    void setTestProtectCurrentA(double a) { setValue("test/protectCurrentA", a); }
 
     // ===== 导出（system_config 表同步） =====
     /** @brief 获取报告输出目录 */

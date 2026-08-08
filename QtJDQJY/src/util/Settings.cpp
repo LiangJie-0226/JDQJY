@@ -55,16 +55,6 @@ void Settings::setDbPath(const QString &path)
     setValue("dbPath", path);
 }
 
-QString Settings::lastSerialPort() const
-{
-    return value("lastSerialPort").toString();
-}
-
-void Settings::setLastSerialPort(const QString &port)
-{
-    setValue("lastSerialPort", port);
-}
-
 /**
  * @brief 启动时把 DB 中的 Db 类配置灌进 INI（DB 是真相源，INI 作缓存）。
  *

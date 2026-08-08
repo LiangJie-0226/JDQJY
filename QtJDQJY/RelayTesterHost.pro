@@ -60,17 +60,9 @@ SOURCES += \
     src/ui/view/TemplateView.cpp \
     src/ui/view/TestCaseEditDialog.cpp \
     src/ui/view/TestCaseView.cpp \
-    src/ui/widget/ContactStateWidget.cpp \
-    src/ui/widget/DataStreamPanel.cpp \
     src/ui/widget/GlassPanel.cpp \
     src/ui/widget/PaginationBar.cpp \
-    src/ui/widget/RelayDiagramWidget.cpp \
     src/ui/widget/RelayWorkstationCard.cpp \
-    src/ui/widget/ResultListPanel.cpp \
-    src/ui/widget/StandardCompareWidget.cpp \
-    src/ui/widget/StepFlowPanel.cpp \
-    src/ui/widget/VoltageChartWidget.cpp \
-    src/util/Crc16.cpp \
     src/util/Logger.cpp \
     src/util/SettingMeta.cpp \
     src/util/Settings.cpp \
@@ -121,22 +113,14 @@ HEADERS += \
     src/ui/view/TemplateView.h \
     src/ui/view/TestCaseEditDialog.h \
     src/ui/view/TestCaseView.h \
-    src/ui/widget/ContactStateWidget.h \
-    src/ui/widget/DataStreamPanel.h \
-    src/ui/widget/GlassPanel.h \
     src/ui/widget/PaginationBar.h \
-    src/ui/widget/RelayDiagramWidget.h \
-    src/ui/widget/RelayWorkstationCard.h \
-    src/ui/widget/ResultListPanel.h \
-    src/ui/widget/StandardCompareWidget.h \
-    src/ui/widget/StepFlowPanel.h \
-    src/ui/widget/VoltageChartWidget.h \
-    src/util/Crc16.h \
     src/util/Logger.h \
     src/util/SettingMeta.h \
     src/util/Settings.h \
     src/util/ThemeManager.h \
-    src/util/WindowChrome.h
+    src/util/WindowChrome.h \
+    src/ui/widget/GlassPanel.h \
+    src/ui/widget/RelayWorkstationCard.h
 
 # 资源
 RESOURCES += resource/relay.qrc

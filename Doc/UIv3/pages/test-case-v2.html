@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>测试案例 — 继电器智能校验装置 (10.1")</title>
+<link rel="stylesheet" href="../assets/css/variables.css">
+<link rel="stylesheet" href="../assets/css/common.css">
+<link rel="stylesheet" href="../assets/css/v2-touch.css">
+<style>
+.table-container {
+  background: linear-gradient(180deg, rgba(15, 27, 43, 0.98), rgba(11, 20, 33, 0.98));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+.task-table { width: 100%; border-collapse: collapse; }
+.task-table tbody tr:hover { background: rgba(255,255,255,0.02); }
+.task-table tbody tr:last-child td { border-bottom: none; }
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-4);
+  background: rgba(13, 24, 40, 0.98);
+  border-top: 1px solid var(--border);
+}
+.pagination-controls { display: flex; gap: 8px; }
+
+.filter-bar {
+  display: flex;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.filter-input { flex: 1; min-width: 240px; }
+
+.status-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  font-weight: 600;
+}
+.status-badge.active { background: var(--success-light); color: var(--success); }
+.status-badge.inactive { background: var(--bg-card); color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div id="app-nav"></div>
+
+<div class="page-wrapper">
+  <div class="page-header">
+    <div class="page-title">测试案例</div>
+    <div class="toolbar-right">
+      <button class="btn btn-ghost btn-sm" onclick="downloadTemplate()">下载模板</button>
+      <button class="btn btn-ghost btn-sm" onclick="document.getElementById('uploadInput').click()">上传</button>
+      <input type="file" id="uploadInput" accept=".xml" style="display:none" onchange="handleUpload(event)">
+      <button class="btn btn-primary btn-sm" onclick="showAddModal()">+ 新增案例</button>
+    </div>
+  </div>
+
+  <!-- 查询条件 -->
+  <div class="filter-bar">
+    <input type="text" id="searchInput" class="filter-input" placeholder="搜索案例名称..." oninput="handleSearch()">
+  </div>
+
+  <!-- 表格 -->
+  <div class="table-container">
+    <table class="task-table">
+      <thead>
+        <tr>
+          <th>序号</th>
+          <th>案例名称</th>
+          <th>版本</th>
+          <th>描述</th>
+          <th>适用范围</th>
+          <th>创建时间</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+    <div class="pagination">
+      <div class="pagination-info" id="paginationInfo">共 <strong>0</strong> 条</div>
+      <div class="pagination-controls" id="paginationControls"></div>
+    </div>
+  </div>
+</div>
+
+<script src="../assets/js/nav-v2.js"></script>
+<script>
+// 测试案例数据
+const TEST_CASES = [
+  { id: 1, name: '24DC-01校验', version: '1.0', desc: '检测设备是否正常运行', scope: '24VDC继电器', createTime: '2026-04-28 09:00:00', status: 'active' },
+  { id: 2, name: '快速检测',     version: '1.2', desc: '一分钟内完成的简化检测流程', scope: '通用继电器', createTime: '2026-04-26 14:20:00', status: 'active' },
+  { id: 3, name: '耐久测试',     version: '2.0', desc: '30 分钟连续动作循环测试', scope: 'DC24V / DC110V', createTime: '2026-04-22 10:15:00', status: 'active' },
+  { id: 4, name: '老化测试',     version: '1.0', desc: '2 小时温度循环老化', scope: '功率继电器', createTime: '2026-04-18 16:00:00', status: 'active' },
+  { id: 5, name: '入库抽检',     version: '1.1', desc: '出厂入库前的标准抽检流程', scope: '全部型号', createTime: '2026-04-29 08:30:00', status: 'active' },
+  { id: 6, name: '校准对照',     version: '1.0', desc: '与标准件比对的校准用例', scope: '标准件', createTime: '2026-03-10 11:00:00', status: 'inactive' }
+];
+
+const PAGE_SIZE = 8;
+let currentPage = 1;
+let filteredData = [...TEST_CASES];
+
+function renderTable() {
+  const tbody = document.getElementById('tableBody');
+  const totalPages = Math.ceil(filteredData.length / PAGE_SIZE) || 1;
+  if (currentPage > totalPages) currentPage = totalPages;
+
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const pageData = filteredData.slice(start, start + PAGE_SIZE);
+
+  tbody.innerHTML = pageData.map((item, index) => `
+    <tr>
+      <td style="text-align:center;color:var(--text-muted);">${start + index + 1}</td>
+      <td style="font-weight:600;">${item.name}</td>
+      <td><code style="background:var(--bg-card);padding:3px 10px;border-radius:6px;font-size:13px;font-family:var(--font-mono);">v${item.version}</code></td>
+      <td style="color:var(--text-secondary);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.desc || '—'}</td>
+      <td style="color:var(--text-secondary);">${item.scope || '—'}</td>
+      <td style="color:var(--text-muted);font-size:13px;font-family:var(--font-mono);">${item.createTime}</td>
+      <td>
+        <button class="btn btn-ghost btn-sm" onclick="viewCase(${item.id})">查看</button>
+        <button class="btn btn-ghost btn-sm" onclick="downloadCase(${item.id})">下载</button>
+        <button class="btn btn-ghost btn-sm" onclick="editCase(${item.id})">编辑</button>
+        <button class="btn btn-ghost btn-sm" onclick="deleteCase(${item.id})">删除</button>
+      </td>
+    </tr>
+  `).join('');
+
+  document.getElementById('paginationInfo').innerHTML = `共 <strong>${filteredData.length}</strong> 条`;
+  renderPagination();
+}
+
+function renderPagination() {
+  const totalPages = Math.ceil(filteredData.length / PAGE_SIZE) || 1;
+  let html = '';
+  html += `<button class="pagination-btn" onclick="goToPage(${currentPage - 1})" ${currentPage === 1 ? 'disabled' : ''}>上一页</button>`;
+  for (let i = 1; i <= totalPages; i++) {
+    html += `<button class="pagination-btn ${i === currentPage ? 'active' : ''}" onclick="goToPage(${i})">${i}</button>`;
+  }
+  html += `<button class="pagination-btn" onclick="goToPage(${currentPage + 1})" ${currentPage === totalPages ? 'disabled' : ''}>下一页</button>`;
+  document.getElementById('paginationControls').innerHTML = html;
+}
+
+function goToPage(page) {
+  const totalPages = Math.ceil(filteredData.length / PAGE_SIZE) || 1;
+  if (page < 1 || page > totalPages) return;
+  currentPage = page;
+  renderTable();
+}
+
+function handleSearch() {
+  const q = document.getElementById('searchInput').value.toLowerCase();
+  filteredData = TEST_CASES.filter(item =>
+    item.name.toLowerCase().includes(q) ||
+    (item.desc && item.desc.toLowerCase().includes(q)) ||
+    (item.scope && item.scope.toLowerCase().includes(q))
+  );
+  currentPage = 1;
+  renderTable();
+}
+
+function viewCase(id)     { showToast && showToast('info', '查看 #' + id); }
+function downloadCase(id) { showToast && showToast('success', '下载 #' + id); }
+function editCase(id)     { showToast && showToast('info', '编辑 #' + id); }
+function deleteCase(id)   {
+  if (typeof $nav !== 'undefined' && $nav.confirm) $nav.confirm('确认删除该案例？', () => showToast('success', '已删除'));
+  else if (confirm('确认删除？')) showToast && showToast('success', '已删除');
+}
+function downloadTemplate() { showToast && showToast('success', '模板下载成功'); }
+function handleUpload(event) {
+  if (event.target.files[0]) showToast && showToast('success', '上传成功');
+  event.target.value = '';
+}
+function showAddModal() { showToast && showToast('info', '新增案例'); }
+
+renderTable();
+</script>
+</body>
+</html>

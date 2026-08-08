@@ -1,0 +1,37 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+
+# VS Code / local tooling
+.vscode/*
+!.vscode/settings.json
+
+# Keil / MDK user files
+*.uvguix.*
+*.bak
+*.Bak
+JLinkLog.txt
+
+# Generic build outputs
+*.o
+*.d
+*.axf
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+*.lnp
+*.dep
+*.htm
+
+# Project build folders
+project/keil/Objects/
+project/keil/Listings/
+
+# Example build outputs under vendor docs
+Doc/**/MDK-ARM/output/
+Doc/**/MDK-ARM/list/
+

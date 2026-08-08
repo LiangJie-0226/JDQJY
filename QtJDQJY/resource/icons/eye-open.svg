@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none">
+  <!-- 眼眶：上下两段贝塞尔曲线围成杏形 -->
+  <path d="M2 10 C6 4 14 4 18 10 C14 16 6 16 2 10 Z"
+        stroke="#8ea6c7" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- 瞳孔 -->
+  <circle cx="10" cy="10" r="3" fill="#8ea6c7"/>
+</svg>

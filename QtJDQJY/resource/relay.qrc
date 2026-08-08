@@ -1,0 +1,23 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qss/dark_industrial.qss</file>
+        <file>qss/light.qss</file>
+        <file>report/templates/standard_report.html</file>
+        <file>icons/app.ico</file>
+        <file>icons/eye-open.svg</file>
+        <file>icons/eye-closed.svg</file>
+        <file>icons/logout.svg</file>
+        <file>icons/tab-task.svg</file>
+        <file>icons/tab-report.svg</file>
+        <file>icons/tab-relay.svg</file>
+        <file>icons/tab-testcase.svg</file>
+        <file>icons/tab-system.svg</file>
+        <file>icons/nav-config.svg</file>
+        <file>icons/nav-users.svg</file>
+        <file>icons/nav-about.svg</file>
+    </qresource>
+    <qresource prefix="/db">
+        <file alias="schema.sql">../db/schema.sql</file>
+        <file alias="seed.sql">../db/seed.sql</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,230 @@
+/**
+ * @file HistoryView.cpp
+ * @brief HistoryView 实现：玻璃面板 + 筛选 + 分页表 + 详情。
+ */
+#include "HistoryView.h"
+#include "SessionDetailDialog.h"
+#include "service/HistoryService.h"
+#include "service/ReportService.h"
+#include "model/TestSession.h"
+#include "persist/Repository/SessionRepo.h"
+#include "ui/widget/GlassPanel.h"
+#include "ui/widget/PaginationBar.h"
+
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QGridLayout>
+#include <QLineEdit>
+#include <QDateTimeEdit>
+#include <QComboBox>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QLabel>
+#include <QMessageBox>
+#include <QFileDialog>
+
+HistoryView::HistoryView(HistoryService *hist, ReportService *rep, QWidget *parent)
+    : QWidget(parent), m_hist(hist), m_rep(rep)
+{
+    buildUi();
+    reload();
+}
+
+// 当前 UI 收集到的搜索条件 → HistoryQuery
+static HistoryQuery makeQuery(QLineEdit *sn, QLineEdit *lot, QDateTimeEdit *from,
+                              QDateTimeEdit *to, QComboBox *result, int page, int size)
+{
+    HistoryQuery q;
+    q.dutSn  = sn->text().trimmed();
+    q.dutLot = lot->text().trimmed();
+    q.from   = from->dateTime();
+    q.to     = to->dateTime();
+    q.result = result->currentData().toString();
+    q.page = page;
+    q.pageSize = size;
+    return q;
+}
+
+void HistoryView::buildUi()
+{
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(16, 12, 16, 12);
+    root->setSpacing(12);
+
+    auto *panel = new GlassPanel("会话列表", "", this);
+    auto *body = new QVBoxLayout(panel->body());
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(8);
+
+    // 筛选条
+    auto *grid = new QGridLayout();
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(8);
+    auto mkLabel = [&](const QString &t) {
+        auto *l = new QLabel(t, panel->body());
+        l->setStyleSheet("color:#8ea6c7; font-size:11px;");
+        return l;
+    };
+    m_dutSn  = new QLineEdit(panel->body());
+    m_dutSn->setPlaceholderText("如 DUT-AUTO");
+    m_dutLot = new QLineEdit(panel->body());
+    m_dutLot->setPlaceholderText("如 LOT-20260426");
+    m_from   = new QDateTimeEdit(panel->body());
+    m_from->setCalendarPopup(true);
+    m_from->setDateTime(QDateTime::currentDateTime().addDays(-30));
+    m_to     = new QDateTimeEdit(panel->body());
+    m_to->setCalendarPopup(true);
+    m_to->setDateTime(QDateTime::currentDateTime());
+    m_result = new QComboBox(panel->body());
+    m_result->addItem("全部", QString());
+    m_result->addItem("PASS", QString("PASS"));
+    m_result->addItem("FAIL", QString("FAIL"));
+
+    m_btnSearch = new QPushButton("查询", panel->body());
+    m_btnSearch->setObjectName("SolidBtn");
+    m_btnReset  = new QPushButton("重置", panel->body());
+    m_btnDetail = new QPushButton("查看详情", panel->body());
+    m_btnExport = new QPushButton("导出选中 (PDF)", panel->body());
+    m_btnExport->setObjectName("SuccessBtn");
+
+    grid->addWidget(mkLabel("DUT 序列号"), 0, 0); grid->addWidget(m_dutSn,  0, 1);
+    grid->addWidget(mkLabel("批次号"),     0, 2); grid->addWidget(m_dutLot, 0, 3);
+    grid->addWidget(mkLabel("结果"),       0, 4); grid->addWidget(m_result, 0, 5);
+    grid->addWidget(mkLabel("起始时间"),   1, 0); grid->addWidget(m_from,   1, 1);
+    grid->addWidget(mkLabel("结束时间"),   1, 2); grid->addWidget(m_to,     1, 3);
+    auto *btnRow = new QHBoxLayout();
+    btnRow->addWidget(m_btnSearch);
+    btnRow->addWidget(m_btnReset);
+    btnRow->addStretch();
+    btnRow->addWidget(m_btnDetail);
+    btnRow->addWidget(m_btnExport);
+    grid->addLayout(btnRow, 1, 4, 1, 2);
+    body->addLayout(grid);
+
+    // 表格
+    m_table = new QTableWidget(panel->body());
+    QStringList headers = {"ID", "DUT 序列号", "批次", "开始时间", "结束时间", "判定", "备注"};
+    m_table->setColumnCount(headers.size());
+    m_table->setHorizontalHeaderLabels(headers);
+    m_table->verticalHeader()->setVisible(false);
+    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_table->setShowGrid(false);
+    m_table->setFocusPolicy(Qt::NoFocus);
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setStretchLastSection(true);
+    body->addWidget(m_table, 1);
+
+    // 分页
+    m_pager = new PaginationBar(panel->body());
+    m_pager->setPageSize(15);
+    body->addWidget(m_pager);
+
+    root->addWidget(panel, 1);
+
+    connect(m_btnSearch, &QPushButton::clicked, this, &HistoryView::onSearchClicked);
+    connect(m_btnReset,  &QPushButton::clicked, this, &HistoryView::onResetClicked);
+    connect(m_btnDetail, &QPushButton::clicked, this, &HistoryView::onDetailClicked);
+    connect(m_btnExport, &QPushButton::clicked, this, &HistoryView::onExportSelectedClicked);
+    connect(m_pager,     &PaginationBar::pageChanged, this, &HistoryView::onPageChanged);
+    connect(m_table,     &QTableWidget::doubleClicked, this, [this](const QModelIndex &) { onDetailClicked(); });
+}
+
+void HistoryView::reload()
+{
+    if (!m_hist) return;
+    auto q = makeQuery(m_dutSn, m_dutLot, m_from, m_to, m_result,
+                       m_pager->currentPage(), m_pager->pageSize());
+    int total = m_hist->totalCount(q);
+    m_pager->setTotalCount(total);
+    q.page = m_pager->currentPage();
+    auto sessions = m_hist->search(q, this);
+
+    m_table->setRowCount(sessions.size());
+    for (int r = 0; r < sessions.size(); ++r) {
+        auto *s = sessions[r];
+        auto put = [&](int c, const QString &txt, bool storeId = false) {
+            auto *it = new QTableWidgetItem(txt);
+            if (storeId) it->setData(Qt::UserRole, s->id());
+            m_table->setItem(r, c, it);
+        };
+        put(0, QString::number(s->id()), true);
+        put(1, s->dutSn());
+        put(2, s->dutLot());
+        put(3, s->startedAt().toString("yyyy-MM-dd hh:mm:ss"));
+        put(4, s->finishedAt().toString("yyyy-MM-dd hh:mm:ss"));
+        put(5, s->overallResult().isEmpty() ? "—" : s->overallResult());
+        // 第 5 列着色
+        if (auto *it5 = m_table->item(r, 5)) {
+            if (s->overallResult() == "PASS") it5->setForeground(QColor("#67f7b1"));
+            else if (s->overallResult() == "FAIL") it5->setForeground(QColor("#ff5378"));
+        }
+        put(6, s->notes());
+    }
+    qDeleteAll(sessions);
+}
+
+int HistoryView::selectedSessionId() const
+{
+    auto sel = m_table->selectionModel()->selectedRows();
+    if (sel.isEmpty()) return -1;
+    auto *it = m_table->item(sel.first().row(), 0);
+    return it ? it->data(Qt::UserRole).toInt() : -1;
+}
+
+void HistoryView::onSearchClicked()
+{
+    m_pager->goToPage(1);
+    reload();
+}
+
+void HistoryView::onResetClicked()
+{
+    m_dutSn->clear();
+    m_dutLot->clear();
+    m_from->setDateTime(QDateTime::currentDateTime().addDays(-30));
+    m_to->setDateTime(QDateTime::currentDateTime());
+    m_result->setCurrentIndex(0);
+    m_pager->goToPage(1);
+    reload();
+}
+
+void HistoryView::onDetailClicked()
+{
+    int id = selectedSessionId();
+    if (id < 0) {
+        QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
+        return;
+    }
+    TestSession *picked = SessionRepo::getById(id, this);
+    if (!picked) {
+        QMessageBox::warning(this, "未找到", "无法读取该会话。");
+        return;
+    }
+    SessionDetailDialog dlg(picked, m_hist, m_rep, this);
+    dlg.exec();
+    picked->deleteLater();
+}
+
+void HistoryView::onExportSelectedClicked()
+{
+    int id = selectedSessionId();
+    if (id < 0) {
+        QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
+        return;
+    }
+    TestSession *picked = SessionRepo::getById(id, this);
+    if (!picked) return;
+    QString def = QString("session_%1_%2.pdf").arg(id).arg(picked->dutSn());
+    QString path = QFileDialog::getSaveFileName(this, "导出 PDF", def, "PDF (*.pdf)");
+    if (!path.isEmpty()) {
+        bool ok = m_rep->exportPdf(id, path);
+        if (ok) QMessageBox::information(this, "导出成功", "已保存到\n" + path);
+        else    QMessageBox::warning(this, "导出失败", "PDF 渲染失败。");
+    }
+    picked->deleteLater();
+}
+
+void HistoryView::onPageChanged(int) { reload(); }

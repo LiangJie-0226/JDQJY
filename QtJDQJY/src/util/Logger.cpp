@@ -1,0 +1,80 @@
+#include "Logger.h"
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QTextStream>
+#include <QMutex>
+#include <QMutexLocker>
+
+// ──────────────────────────────────────────────────
+// Logger — 轻量级日志工具（控制台 + 文件双路输出）
+//
+// 日志文件路径：<exe 目录>/logs/yyyyMMdd.log
+//   - 按日期自动分片，每天一个文件
+//   - 程序重启后追加写入同一天的文件
+//   - 使用互斥锁保证多线程安全
+//
+// 日志格式：[yyyy-MM-dd hh:mm:ss.zzz][级别][标签] 消息
+// ──────────────────────────────────────────────────
+
+static QMutex   s_mutex;       // 保护 s_logFilePath 及文件写入
+static QString  s_logFilePath; // 当前日志文件完整路径（init 后有效）
+
+void Logger::init(const QString &logDir)
+{
+    QMutexLocker lock(&s_mutex);
+
+    QString dir = logDir;
+    if (dir.isEmpty()) {
+        // 未指定目录时默认放到 exe 同级的 logs/
+        dir = QCoreApplication::applicationDirPath() + "/logs";
+    }
+
+    QDir().mkpath(dir); // 目录不存在时自动创建
+
+    // 文件名格式：20260427.log，同一天的日志追加到同一文件
+    s_logFilePath = dir + "/" + QDateTime::currentDateTime().toString("yyyyMMdd") + ".log";
+}
+
+void Logger::log(LogLevel level, const QString &tag, const QString &msg)
+{
+    const QString line = QString("[%1][%2][%3] %4")
+        .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz"))
+        .arg(levelString(level))
+        .arg(tag)
+        .arg(msg);
+
+    QMutexLocker lock(&s_mutex);
+
+    qDebug().noquote() << line; // 开发期在 Qt Creator 输出面板可见
+
+    // init() 未调用时 s_logFilePath 为空，此时只输出到控制台，不崩溃
+    if (!s_logFilePath.isEmpty()) {
+        QFile f(s_logFilePath);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+            QTextStream(&f) << line << "\n";
+        }
+    }
+}
+
+// 各级别快捷方法，tag 建议填类名或模块名，便于日志过滤
+void Logger::trace(const QString &tag, const QString &msg)   { log(LogLevel::Trace,   tag, msg); }
+void Logger::debug(const QString &tag, const QString &msg)   { log(LogLevel::Debug,   tag, msg); }
+void Logger::info(const QString &tag, const QString &msg)    { log(LogLevel::Info,    tag, msg); }
+void Logger::warning(const QString &tag, const QString &msg) { log(LogLevel::Warning, tag, msg); }
+void Logger::error(const QString &tag, const QString &msg)   { log(LogLevel::Error,   tag, msg); }
+void Logger::fatal(const QString &tag, const QString &msg)   { log(LogLevel::Fatal,   tag, msg); }
+
+QString Logger::levelString(LogLevel level)
+{
+    switch (level) {
+    case LogLevel::Trace:   return "T";
+    case LogLevel::Debug:   return "D";
+    case LogLevel::Info:    return "I";
+    case LogLevel::Warning: return "W";
+    case LogLevel::Error:   return "E";
+    case LogLevel::Fatal:   return "F";
+    }
+    return "?";
+}

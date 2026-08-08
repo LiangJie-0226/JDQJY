@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>登录 — 继电器智能校验装置</title>
+<link rel="stylesheet" href="../assets/css/variables.css">
+<link rel="stylesheet" href="../assets/css/common.css">
+<style>
+  body { display: flex; align-items: center; justify-content: center; background: var(--bg-primary); min-height: 100vh; position: relative; }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(circle at top left, rgba(69, 215, 255, 0.10), transparent 25%),
+      radial-gradient(circle at top right, rgba(30, 166, 255, 0.07), transparent 22%);
+    pointer-events: none;
+    z-index: 0;
+  }
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(133, 170, 211, 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(133, 170, 211, 0.03) 1px, transparent 1px);
+    background-size: 96px 96px;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .login-page { position: relative; z-index: 1; }
+  .login-page { width: 100%; max-width: 400px; padding: var(--sp-6); }
+  .login-card {
+    background: linear-gradient(180deg, rgba(15, 27, 43, 0.98), rgba(11, 20, 33, 0.98));
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2xl); padding: var(--sp-8);
+    box-shadow: var(--shadow-xl);
+  }
+  .login-logo { text-align: center; margin-bottom: var(--sp-8); }
+  .login-logo .logo-icon { width: 56px; height: 56px; background: linear-gradient(145deg, rgba(69, 215, 255, 0.20), rgba(30, 166, 255, 0.06)); border: 1px solid rgba(69, 215, 255, 0.26); border-radius: 14px; display: flex; align-items: center; justify-content: center; margin: 0 auto var(--sp-4); color: var(--accent); }
+  .login-logo .logo-icon span { font-size: 28px; }
+  .login-logo .title { font-size: var(--fs-xl); font-weight: var(--fw-bold); margin-bottom: 4px; }
+  .login-logo .sub { font-size: var(--fs-sm); color: var(--text-muted); }
+  .login-demo { margin-top: var(--sp-5); padding: var(--sp-4); background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  .login-demo .demo-title { font-size: var(--fs-xs); color: var(--text-muted); margin-bottom: var(--sp-3); text-transform: uppercase; letter-spacing: 0.6px; }
+  .login-demo .demo-item { display: flex; justify-content: space-between; padding: var(--sp-2) 0; font-size: var(--fs-sm); border-bottom: 1px solid var(--border); }
+  .login-demo .demo-item:last-child { border-bottom: none; }
+  .login-demo .demo-item .key { color: var(--text-secondary); }
+  .login-demo .demo-item .val { font-family: var(--font-mono); color: var(--accent); font-size: var(--fs-xs); background: var(--bg-input); padding: 1px 6px; border-radius: 4px; }
+  .login-footer { text-align: center; margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<div class="login-page">
+  <div class="login-card">
+    <div class="login-logo">
+      <div class="logo-icon"><span>⚡</span></div>
+      <div class="title">继电器智能校验装置</div>
+      <div class="sub">JDQJY V3.0</div>
+    </div>
+
+    <div class="form-row cols-1" style="margin-bottom: var(--sp-4);">
+      <div class="form-group">
+        <label class="form-label">账号</label>
+        <input type="text" class="form-input" id="loginUsername" placeholder="请输入账号" value="admin" autocomplete="username">
+      </div>
+      <div class="form-group">
+        <label class="form-label">密码</label>
+        <input type="password" class="form-input" id="loginPassword" placeholder="请输入密码" value="admin123" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--sp-5);">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:var(--fs-sm);color:var(--text-secondary);">
+        <input type="checkbox" class="checkbox" id="rememberMe" checked style="width:14px;height:14px;"> 记住登录状态
+      </label>
+    </div>
+
+    <button class="btn btn-primary" style="width:100%;justify-content:center;font-size:var(--fs-md);padding:12px;" onclick="doLogin()">
+      登录系统
+    </button>
+
+    <div class="login-demo">
+      <div class="demo-title">演示账号</div>
+      <div class="demo-item">
+        <span class="key">管理员</span>
+        <span>admin / <span class="val">admin123</span></span>
+      </div>
+      <div class="demo-item">
+        <span class="key">操作员</span>
+        <span>operator / <span class="val">operator123</span></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="login-footer">
+    JDQJY V3.0 · 继电器智能校验装置 · 2026
+  </div>
+</div>
+
+<script src="../assets/js/nav.js"></script>
+<script>
+function doLogin() {
+  const username = document.getElementById('loginUsername').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  if (!username || !password) {
+    showToast('error', '请输入账号和密码');
+    return;
+  }
+  if (password === 'admin123' || password === 'operator123') {
+    const user = { name: username, role: password === 'admin123' ? '管理员' : '操作员' };
+    localStorage.setItem('jdqjy_user_v3', JSON.stringify(user));
+    showToast('success', `欢迎回来，${user.name}！`, 2000);
+    setTimeout(() => { window.location.href = 'task-execution.html'; }, 800);
+  } else {
+    showToast('error', '密码错误');
+  }
+}
+</script>
+</body>
+</html>

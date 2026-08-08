@@ -1,0 +1,215 @@
+/* ===== 设计令牌 — JDQJY UIv3 v4-highfi 科技深蓝风格 =====
+   基于 relay-tester-v4-highfi.html 视觉风格升级：
+   1) 深蓝黑底色 + 径向光晕 + 网格纹理
+   2) 青蓝色强调系（#45d7ff / #1ea6ff）替代传统工业蓝
+   3) 面板使用渐变半透明 + 微光边框
+   4) 数字字体使用等宽科技字体
+============================================================ */
+
+:root {
+  /* === 色彩系统 — v4 科技深蓝 === */
+  --bg-0: #07101a;
+  --bg-1: #0b1422;
+  --panel: #101b2c;
+  --panel-2: #132238;
+
+  --bg-primary:   #07101a;
+  --bg-secondary: #0b1422;
+  --bg-card:      #101b2c;
+  --bg-input:     #0a1525;
+  --bg-hover:     #132238;
+  --bg-active:    rgba(69, 215, 255, 0.12);
+  --bg-elevated:  #101b2c;
+
+  /* 边框层 — 半透明青蓝 */
+  --border:        rgba(91, 132, 173, 0.18);
+  --border-light:  rgba(91, 132, 173, 0.12);
+  --border-strong: rgba(91, 132, 173, 0.28);
+  --border-focus:  #45d7ff;
+  --border-active: rgba(69, 215, 255, 0.35);
+
+  /* 文本层 */
+  --text-primary:   #edf6ff;
+  --text-secondary: #a8bfd7;
+  --text-muted:     #687d95;
+  --text-disabled:  #4a5a6e;
+  --text-inverse:   #04121a;
+
+  /* 语义色 — 主色（青蓝系） */
+  --accent:        #45d7ff;
+  --accent-hover:  #5ce0ff;
+  --accent-active: #1ea6ff;
+  --accent-light:  rgba(69, 215, 255, 0.15);
+  --accent-soft:   rgba(69, 215, 255, 0.08);
+  --accent-glow:   rgba(69, 215, 255, 0.30);
+
+  /* 语义色 — 状态 */
+  --success:        #20d39d;
+  --success-hover:  #36edb2;
+  --success-light:  rgba(32, 211, 157, 0.14);
+  --success-soft:   rgba(32, 211, 157, 0.08);
+
+  --warning:        #ffb84d;
+  --warning-hover:  #ffc870;
+  --warning-light:  rgba(255, 184, 77, 0.14);
+  --warning-soft:   rgba(255, 184, 77, 0.08);
+
+  --error:          #ff6077;
+  --error-hover:    #ff8093;
+  --error-light:    rgba(255, 96, 119, 0.14);
+  --error-soft:     rgba(255, 96, 119, 0.08);
+
+  --info:           #45d7ff;
+  --info-light:     rgba(69, 215, 255, 0.15);
+  --info-soft:      rgba(69, 215, 255, 0.08);
+
+  /* 触点语义色 */
+  --nc:             #ff6077;
+  --nc-light:       rgba(255, 96, 119, 0.14);
+  --no:             #20d39d;
+  --no-light:       rgba(32, 211, 157, 0.14);
+  --coil:           #ffb84d;
+  --coil-light:     rgba(255, 184, 77, 0.14);
+
+  /* 电压等级色 */
+  --voltage-dc24:  #45d7ff;
+  --voltage-dc48:  #1ea6ff;
+  --voltage-dc110: #ffb84d;
+  --voltage-dc220: #ff8c42;
+  --voltage-ac24:  #a78bfa;
+  --voltage-ac110: #f472b6;
+  --voltage-ac220: #f9a8d4;
+  --voltage-ac380: #fb7185;
+
+  /* 结果判定色 */
+  --pass: #20d39d;
+  --fail: #ff6077;
+  --warn: #ffb84d;
+  --skip: #687d95;
+
+  /* === 字体 === */
+  --font-main: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  --font-mono: 'Bahnschrift', 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+
+  /* 字号 — 14" 工业屏触摸优化 */
+  --fs-xs:   12px;
+  --fs-sm:   13px;
+  --fs-base: 14px;
+  --fs-md:   15px;
+  --fs-lg:   17px;
+  --fs-xl:   20px;
+  --fs-2xl:  24px;
+  --fs-3xl:  28px;
+  --fs-4xl:  34px;
+
+  /* 字重 */
+  --fw-normal:   400;
+  --fw-medium:   500;
+  --fw-semibold: 600;
+  --fw-bold:     700;
+
+  /* 行高 */
+  --lh-tight:   1.25;
+  --lh-normal:  1.5;
+  --lh-relaxed: 1.75;
+
+  /* === 间距阶梯（4px 基准） === */
+  --sp-1:  4px;
+  --sp-2:  8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 28px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* === 触摸尺寸 === */
+  --tap-min:   40px;
+  --tap-base:  44px;
+  --tap-lg:    52px;
+
+  /* 控件高度 */
+  --ctrl-sm: 32px;
+  --ctrl:    40px;
+  --ctrl-lg: 48px;
+
+  /* === 圆角 === */
+  --radius-sm:  6px;
+  --radius-md:  10px;
+  --radius-lg:  12px;
+  --radius-xl:  14px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+
+  /* === 阴影（深色背景光晕） === */
+  --shadow-sm:  0 1px 3px rgba(0,0,0,0.4);
+  --shadow-md:  0 4px 12px rgba(0,0,0,0.5);
+  --shadow-lg:  0 8px 24px rgba(0,0,0,0.6);
+  --shadow-xl:  0 16px 40px rgba(0,0,0,0.7);
+  --shadow-glow: 0 0 0 3px var(--accent-glow);
+  --shadow-card: 0 2px 8px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.03);
+
+  /* === 动效 === */
+  --transition-fast:   120ms ease;
+  --transition-normal: 200ms ease;
+  --transition-slow:   320ms ease;
+
+  /* === 布局 === */
+  --nav-height:  56px;
+  --footer-h:    36px;
+  --page-pad:    20px;
+  --container:   1600px;
+  --sidebar-w:   220px;
+}
+
+/* === 浅色模式（备选） === */
+[data-theme="light"] {
+  --bg-primary:   #F5F6FA;
+  --bg-secondary: #FFFFFF;
+  --bg-card:      #F0F1F5;
+  --bg-input:     #FAFAFA;
+  --bg-hover:     #EBEDF5;
+  --bg-elevated:  #FFFFFF;
+  --border:       #D5D8E1;
+  --border-light: #E8E9F0;
+  --border-strong: #B8BFCF;
+  --text-primary:   #1A1E2E;
+  --text-secondary: #475068;
+  --text-muted:     #6B7280;
+  --shadow-card:  0 1px 3px rgba(0,0,0,0.08);
+}
+
+/* === 滚动条 === */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-muted); background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* === 选中文字 === */
+::selection {
+  background: var(--accent-light);
+  color: var(--text-primary);
+}
+
+/* === 触摸优化全局 === */
+@media (pointer: coarse) {
+  :root {
+    --ctrl: 44px;
+    --tap-min: 44px;
+  }
+}
+
+/* 全局禁用文本选区拖动手感（除输入框外） */
+button, .btn, .nav-tab, .card, .tab, [role="button"] {
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}

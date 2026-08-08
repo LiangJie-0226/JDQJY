@@ -1,0 +1,696 @@
+/* ===========================================================
+   RelayTesterHost — Tech Dark Theme v4
+   Palette: bg #08111f / panel rgba(13,24,44,.86)
+            text #ebf3ff / dim #8ea6c7
+            cyan #55d8ff (accent) / lime #67f7b1 (ok)
+            amber #ffcf5a (warn) / red #ff5378 / coil #ff8e3c
+   =========================================================== */
+
+QWidget {
+    background-color: transparent;
+    color: #ebf3ff;
+    font-family: "Microsoft YaHei", "Source Han Sans CN", "Segoe UI", sans-serif;
+    font-size: 12px;
+}
+
+QMainWindow, QDialog {
+    background-color: #08111f;
+}
+
+/* ===== Top nav bar (UIv3 style) ===== */
+/* 高度 56px，背景半透明深色 + 1px 蓝色细边 */
+QWidget#TopBar {
+    background-color: rgba(11, 19, 31, 245);
+    border-bottom: 1px solid rgba(84, 143, 255, 46);
+}
+/* UIv3: --fs-md 15px, --fw-semibold 600 */
+QLabel#BrandTitle {
+    color: #ebf3ff;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+}
+
+/* ===== Nav tabs (UIv3 .nav-tab) ===== */
+/* 40px 高，UIv3 --accent rgba(69,215,255) 系 hover/active */
+QPushButton#NavTab {
+    background-color: transparent;
+    color: #8ea6c7;
+    border: 1px solid transparent;
+    border-radius: 10px;             /* UIv3 --radius-md */
+    padding: 0 16px;                 /* UIv3 --sp-4 */
+    min-width: 0;
+    font-size: 13px;                 /* UIv3 --fs-sm */
+    font-weight: 500;                /* UIv3 --fw-medium */
+    text-align: center;
+}
+QPushButton#NavTab:hover {
+    color: #ebf3ff;
+    border: 1px solid rgba(69, 215, 255, 46);   /* rgba(69,215,255,0.18) */
+    background-color: rgba(69, 215, 255, 30);   /* 渐变近似 */
+}
+QPushButton#NavTab:checked {
+    color: #ebf3ff;
+    border: 1px solid rgba(69, 215, 255, 46);
+    background-color: rgba(69, 215, 255, 30);
+    font-weight: 600;                /* UIv3 --fw-semibold */
+}
+
+/* ===== Status pill ===== */
+QLabel#StatusPill {
+    background-color: rgba(255,255,255,8);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 12px;
+    padding: 4px 10px;
+    color: #8ea6c7;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 10px;
+}
+QPushButton#UserMenuButton {
+    background-color: rgba(69,215,255,10);
+    border: 1px solid rgba(69,215,255,34);
+    border-radius: 12px;
+    padding: 0 10px;
+    color: #a8bfd7;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+}
+QPushButton#UserMenuButton:hover {
+    background-color: rgba(69,215,255,18);
+    border-color: rgba(69,215,255,64);
+    color: #d8fbff;
+}
+QPushButton#UserMenuButton:pressed {
+    background-color: rgba(69,215,255,26);
+}
+QMenu#UserMenu {
+    background-color: #0d1b2e;
+    border: 1px solid rgba(91,132,173,62);
+    border-radius: 14px;
+    padding: 0;
+    min-width: 164px;
+    max-width: 164px;
+}
+QMenu#UserMenu::separator {
+    height: 1px;
+    background-color: rgba(91,132,173,42);
+    margin: 0 1px;
+}
+QWidget#UserMenuHeader {
+    background-color: transparent;
+}
+QLabel#UserMenuName {
+    color: #edf6ff;
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#UserMenuRole {
+    color: #8ea6c7;
+    font-size: 11px;
+    font-weight: 500;
+}
+QPushButton#UserMenuLogout {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding-left: 14px;
+    padding-right: 12px;
+    color: #ff9aae;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: left;
+}
+QPushButton#UserMenuLogout:hover {
+    background-color: rgba(255,83,120,18);
+    color: #ffd6df;
+}
+QPushButton#UserMenuLogout:pressed {
+    background-color: rgba(255,83,120,28);
+}
+
+/* ===== Glass panel ===== */
+QFrame#GlassPanel {
+    background-color: rgba(13,24,44,220);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 18px;
+}
+
+/* ===== 实验工作台继电器卡片 ===== */
+QFrame#WorkstationHeadline,
+QFrame#WorkstationGridFrame {
+    background-color: rgba(13,24,44,220);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 14px;
+}
+QLabel#WorkstationCurrentMark {
+    color: #06131d;
+    background-color: #55d8ff;
+    border-radius: 10px;
+    font-family: "JetBrains Mono", "Cascadia Mono", monospace;
+    font-size: 13px;
+    font-weight: 800;
+}
+QLabel#WorkstationCurrentTitle {
+    color: #ebf3ff;
+    font-size: 15px;
+    font-weight: 700;
+}
+QLabel#WorkstationCurrentSub {
+    color: #8ea6c7;
+    font-size: 10px;
+}
+QFrame#RelayWorkstationCard {
+    background-color: rgba(11,22,38,235);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 12px;
+}
+QFrame#RelayWorkstationCard:hover,
+QFrame#RelayWorkstationCard[selected="true"] {
+    background-color: rgba(69,215,255,15);
+    border-color: rgba(69,215,255,150);
+}
+QFrame#RelayWorkstationCard[recognized="false"] {
+    background-color: rgba(7,16,26,160);
+    border: 1px dashed rgba(104,125,149,82);
+}
+QFrame#RelayWorkstationCard[state="validated"],
+QFrame#RelayWorkstationCard[state="completed"] {
+    background-color: rgba(32,211,157,18);
+    border-color: rgba(32,211,157,205);
+}
+QFrame#RelayWorkstationCard[state="running"] {
+    background-color: rgba(255,184,77,14);
+    border-color: rgba(255,184,77,205);
+}
+QFrame#RelayWorkstationCard[state="failed"] {
+    background-color: rgba(255,83,120,16);
+    border-color: rgba(255,83,120,190);
+}
+QLabel#WorkstationSlot {
+    color: #7087a1;
+    font-family: "JetBrains Mono", "Cascadia Mono", monospace;
+    font-size: 10px;
+    font-weight: 700;
+}
+QLabel#WorkstationState {
+    color: #8ea6c7;
+    font-size: 9px;
+    font-weight: 600;
+}
+QLabel#WorkstationState[state="checking"],
+QLabel#WorkstationState[state="running"] {
+    color: #55d8ff;
+}
+QLabel#WorkstationState[state="validated"],
+QLabel#WorkstationState[state="completed"] {
+    color: #67f7b1;
+}
+QLabel#WorkstationState[state="stopped"] {
+    color: #ffcf5a;
+}
+QLabel#WorkstationState[state="failed"] {
+    color: #ff5378;
+}
+QLabel#WorkstationPlaceholder {
+    color: #8ea6c7;
+    font-size: 13px;
+    font-weight: 600;
+}
+QFrame#WorkstationModelBar,
+QFrame#WorkstationDiagram {
+    background-color: rgba(6,14,24,150);
+    border: 1px solid rgba(84,143,255,38);
+    border-radius: 8px;
+}
+QLabel#WorkstationModel {
+    color: #ebf3ff;
+    font-family: "JetBrains Mono", "Cascadia Mono", monospace;
+    font-size: 12px;
+    font-weight: 700;
+}
+QLabel#WorkstationVoltage {
+    color: #b5c7dd;
+    font-family: "JetBrains Mono", "Cascadia Mono", monospace;
+    font-size: 9px;
+    font-weight: 600;
+}
+QFrame#WorkstationProfilePanel {
+    background-color: rgba(8,22,36,175);
+    border: 1px solid rgba(85,216,255,48);
+    border-radius: 7px;
+}
+QLabel#WorkstationProfileMode {
+    color: #55d8ff;
+    font-size: 9px;
+    font-weight: 700;
+}
+QLabel#WorkstationProfileParameter {
+    color: #ffcf5a;
+    font-family: "JetBrains Mono", "Cascadia Mono", monospace;
+    font-size: 8px;
+    font-weight: 600;
+}
+QLabel#WorkstationProfileMetrics {
+    color: #9eb4ce;
+    font-size: 8px;
+}
+QComboBox#WorkstationCombo {
+    min-height: 30px;
+    padding: 3px 7px;
+    border-radius: 7px;
+    font-size: 9px;
+    font-weight: 600;
+}
+
+QLabel#PanelTitle {
+    color: #ebf3ff;
+    font-size: 14px;
+    font-weight: 700;
+}
+QLabel#PanelSub {
+    color: #8ea6c7;
+    font-size: 10px;
+    font-family: "JetBrains Mono", monospace;
+}
+QLabel#HeadlineH1 {
+    color: #ebf3ff;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}
+QLabel#HeadlineP {
+    color: #8ea6c7;
+    font-size: 11px;
+}
+
+/* ===== Buttons ===== */
+QPushButton {
+    background-color: rgba(255,255,255,8);
+    color: #ebf3ff;
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 10px;
+    padding: 8px 16px;
+    min-width: 80px;
+}
+QPushButton:hover {
+    border-color: rgba(84,143,255,92);
+    background-color: rgba(255,255,255,16);
+}
+QPushButton:pressed {
+    background-color: rgba(85,216,255,40);
+}
+QPushButton:disabled {
+    color: #6a7d96;
+    border-color: rgba(84,143,255,28);
+    background-color: rgba(255,255,255,4);
+}
+QPushButton#GhostBtn {
+    background-color: rgba(255,255,255,8);
+}
+QPushButton#SolidBtn {
+    background-color: rgba(85,216,255,56);
+    border-color: rgba(85,216,255,90);
+    color: #ffffff;
+    font-weight: 600;
+}
+QPushButton#SolidBtn:hover {
+    background-color: rgba(85,216,255,80);
+}
+QPushButton#SuccessBtn {
+    background-color: rgba(103,247,177,56);
+    border-color: rgba(103,247,177,90);
+    color: #ffffff;
+    font-weight: 600;
+}
+QPushButton#SuccessBtn:hover {
+    background-color: rgba(103,247,177,80);
+}
+QPushButton#DangerBtn {
+    background-color: rgba(255,83,120,56);
+    border-color: rgba(255,83,120,110);
+    color: #ffffff;
+}
+
+/* ===== Inputs ===== */
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateTimeEdit {
+    background-color: rgba(8,17,31,160);
+    color: #ebf3ff;
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 10px;
+    padding: 6px 10px;
+    selection-background-color: rgba(85,216,255,80);
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QDateTimeEdit:focus {
+    border-color: rgba(85,216,255,140);
+}
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+QComboBox QAbstractItemView {
+    background-color: #0d1828;
+    border: 1px solid rgba(84,143,255,80);
+    selection-background-color: rgba(85,216,255,60);
+    color: #ebf3ff;
+    padding: 4px;
+}
+
+/* ===== Group box / form labels ===== */
+QGroupBox {
+    background-color: rgba(13,24,44,180);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 14px;
+    margin-top: 14px;
+    padding: 14px;
+    color: #ebf3ff;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 14px;
+    padding: 0 8px;
+    color: #55d8ff;
+}
+QLabel {
+    background-color: transparent;
+    color: #ebf3ff;
+}
+QFormLayout QLabel {
+    color: #8ea6c7;
+}
+
+/* ===== Tables ===== */
+QTableView, QTableWidget {
+    background-color: rgba(8,17,31,140);
+    color: #ebf3ff;
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 12px;
+    gridline-color: rgba(255,255,255,12);
+    selection-background-color: rgba(85,216,255,56);
+    selection-color: #ffffff;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+}
+QHeaderView::section {
+    background-color: rgba(255,255,255,16);
+    color: #8ea6c7;
+    padding: 8px 10px;
+    border: none;
+    border-bottom: 1px solid rgba(84,143,255,46);
+    font-weight: 500;
+    font-size: 10px;
+    letter-spacing: 0.5px;
+}
+QTableView::item, QTableWidget::item {
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255,255,255,10);
+}
+QTableCornerButton::section {
+    background-color: rgba(255,255,255,16);
+    border: none;
+}
+
+/* ===== Scrollbars ===== */
+QScrollBar:vertical {
+    background-color: transparent;
+    width: 10px;
+    margin: 4px;
+}
+QScrollBar::handle:vertical {
+    background-color: rgba(84,143,255,80);
+    border-radius: 5px;
+    min-height: 24px;
+}
+QScrollBar::handle:vertical:hover {
+    background-color: rgba(85,216,255,140);
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+
+QScrollBar:horizontal {
+    background-color: transparent;
+    height: 10px;
+    margin: 4px;
+}
+QScrollBar::handle:horizontal {
+    background-color: rgba(84,143,255,80);
+    border-radius: 5px;
+    min-width: 24px;
+}
+QScrollBar::handle:horizontal:hover {
+    background-color: rgba(85,216,255,140);
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+
+/* ===== Status bar ===== */
+QStatusBar {
+    background-color: rgba(8,17,31,220);
+    color: #8ea6c7;
+    border-top: 1px solid rgba(84,143,255,46);
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+}
+QStatusBar QLabel {
+    color: #8ea6c7;
+}
+
+/* ===== Menu / context ===== */
+QMenu {
+    background-color: #0d1828;
+    color: #ebf3ff;
+    border: 1px solid rgba(84,143,255,80);
+    padding: 4px;
+}
+QMenu::item {
+    padding: 6px 18px;
+    border-radius: 6px;
+}
+QMenu::item:selected {
+    background-color: rgba(85,216,255,60);
+}
+
+/* ===== Tab widget (kept for legacy views) ===== */
+QTabWidget::pane {
+    background-color: rgba(13,24,44,180);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 14px;
+}
+QTabBar::tab {
+    background-color: rgba(255,255,255,8);
+    color: #8ea6c7;
+    padding: 8px 16px;
+    border: 1px solid rgba(84,143,255,46);
+    border-bottom: none;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    margin-right: 4px;
+}
+QTabBar::tab:selected {
+    background-color: rgba(85,216,255,46);
+    color: #ffffff;
+}
+
+/* ===== Specialty value labels (set via setObjectName) ===== */
+QLabel#ValueCyan  { color: #55d8ff; font-family: "JetBrains Mono", monospace; }
+QLabel#ValueLime  { color: #67f7b1; font-family: "JetBrains Mono", monospace; }
+QLabel#ValueAmber { color: #ffcf5a; font-family: "JetBrains Mono", monospace; }
+QLabel#ValueRed   { color: #ff5378; font-family: "JetBrains Mono", monospace; }
+QLabel#ValueDim   { color: #8ea6c7; font-family: "JetBrains Mono", monospace; }
+QLabel#Mono       { font-family: "JetBrains Mono", monospace; color: #ebf3ff; }
+
+/* ===== Step row (in flow panel) ===== */
+QFrame#StepRow {
+    background-color: rgba(255,255,255,8);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 12px;
+}
+QFrame#StepRow[active="true"] {
+    border: 1px solid rgba(255,207,90,110);
+    background-color: rgba(255,207,90,16);
+}
+
+/* ===== Badges (used as QLabel) ===== */
+QLabel#BadgeOk {
+    color: #67f7b1;
+    background-color: rgba(103,247,177,24);
+    border: 1px solid rgba(103,247,177,100);
+    border-radius: 8px;
+    padding: 2px 8px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+}
+QLabel#BadgeWarn {
+    color: #ffcf5a;
+    background-color: rgba(255,207,90,28);
+    border: 1px solid rgba(255,207,90,100);
+    border-radius: 8px;
+    padding: 2px 8px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+}
+QLabel#BadgeInfo {
+    color: #55d8ff;
+    background-color: rgba(85,216,255,24);
+    border: 1px solid rgba(85,216,255,90);
+    border-radius: 8px;
+    padding: 2px 8px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+}
+
+/* ===== Result row ===== */
+QFrame#ResultRow {
+    background-color: rgba(255,255,255,8);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 12px;
+}
+
+/* ===== Metric card ===== */
+QFrame#MetricCard {
+    background-color: rgba(255,255,255,8);
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 12px;
+}
+
+/* ===== Settings / System management (UIv3 system-settings) ===== */
+QFrame#SettingsNavPanel {
+    background-color: rgba(11,20,34,238);
+    border: 1px solid rgba(91,132,173,46);
+    border-radius: 14px;
+}
+QPushButton#SettingsNavItem {
+    min-height: 40px;
+    text-align: left;
+    padding: 0 12px;
+    color: #a8bfd7;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    font-size: 13px;
+    font-weight: 500;
+}
+QPushButton#SettingsNavItem:hover {
+    color: #d8fbff;
+    background-color: rgba(69,215,255,16);
+    border-color: rgba(69,215,255,42);
+}
+QPushButton#SettingsNavItem:checked {
+    color: #45d7ff;
+    background-color: rgba(69,215,255,24);
+    border-color: rgba(69,215,255,82);
+    font-weight: 600;
+}
+QFrame#DeviceCard, QFrame#SettingsCard, QFrame#CalibrationCard, QFrame#UserRow, QFrame#InfoCard {
+    background-color: rgba(13,24,40,248);
+    border: 1px solid rgba(91,132,173,46);
+    border-radius: 12px;
+}
+QFrame#DeviceCard:hover, QFrame#CalibrationCard:hover, QFrame#UserRow:hover {
+    border-color: rgba(69,215,255,95);
+    background-color: rgba(19,34,56,248);
+}
+QFrame#DiagRow {
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(91,132,173,32);
+}
+QLabel#SettingsSectionTitle {
+    color: #687d95;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    padding: 6px 0 8px;
+    border-bottom: 1px solid rgba(91,132,173,46);
+}
+QLabel#SettingsItemTitle {
+    color: #edf6ff;
+    font-size: 13px;
+    font-weight: 600;
+}
+QLabel#SettingsMutedText {
+    color: #687d95;
+    font-size: 12px;
+}
+QLabel#SettingsFormLabel {
+    color: #a8bfd7;
+    font-size: 12px;
+    font-weight: 500;
+}
+QLabel#DiagValue {
+    color: #45d7ff;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 12px;
+}
+QLabel#DocCode {
+    color: #687d95;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+}
+QLabel#HeadlineP[kind="success"] {
+    color: #20d39d;
+}
+QLabel#HeadlineP[kind="warning"] {
+    color: #ffcf5a;
+}
+QLabel#SettingsBadge {
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+}
+QLabel#SettingsBadge[kind="online"] {
+    color: #20d39d;
+    background-color: rgba(32,211,157,28);
+    border: 1px solid rgba(32,211,157,62);
+}
+QLabel#SettingsBadge[kind="info"] {
+    color: #45d7ff;
+    background-color: rgba(69,215,255,28);
+    border: 1px solid rgba(69,215,255,62);
+}
+QLabel#SettingsBadge[kind="warn"] {
+    color: #ffcf5a;
+    background-color: rgba(255,184,77,28);
+    border: 1px solid rgba(255,184,77,62);
+}
+QLabel#StatusDot {
+    border-radius: 4px;
+}
+QLabel#StatusDot[kind="online"] {
+    background-color: #20d39d;
+}
+QLabel#StatusDot[kind="warn"] {
+    background-color: #ffcf5a;
+}
+QLabel#StatusDot[kind="error"] {
+    background-color: #ff5378;
+}
+QLabel#DeviceIcon {
+    border-radius: 12px;
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#DeviceIcon[kind="accent"], QLabel#DeviceIcon[kind="info"] {
+    color: #45d7ff;
+    background-color: rgba(69,215,255,32);
+    border: 1px solid rgba(69,215,255,62);
+}
+QLabel#DeviceIcon[kind="success"] {
+    color: #20d39d;
+    background-color: rgba(32,211,157,30);
+    border: 1px solid rgba(32,211,157,58);
+}
+QLabel#DeviceIcon[kind="warn"] {
+    color: #ffcf5a;
+    background-color: rgba(255,184,77,30);
+    border: 1px solid rgba(255,184,77,58);
+}
+QLabel#UserAvatar {
+    color: #04121a;
+    background-color: #45d7ff;
+    border-radius: 18px;
+    font-size: 13px;
+    font-weight: 700;
+}

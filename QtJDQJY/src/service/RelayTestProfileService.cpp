@@ -1,0 +1,749 @@
+#include "RelayTestProfileService.h"
+
+#include "model/RelayTemplate.h"
+#include "model/TemplateItemConfig.h"
+#include "model/TestCase.h"
+#include "persist/Repository/TemplateRepo.h"
+#include "persist/Repository/TestCaseRepo.h"
+
+#include <QDomDocument>
+#include <QSet>
+#include <QtMath>
+
+#include <limits>
+
+namespace {
+
+/** @brief 将额定电压转换为工作台显示文本。 */
+QString voltageText(double value)
+{
+    return QStringLiteral("DC%1V").arg(value, 0, 'f', qFuzzyCompare(value, qRound(value)) ? 0 : 1);
+}
+
+/** @brief 生成线圈阻抗范围显示文本。 */
+QString coilText(const RelayTemplate *relay)
+{
+    if (!relay)
+        return QStringLiteral("—");
+    return QStringLiteral("%1~%2 Ω")
+        .arg(relay->coilRMin(), 0, 'f', 0)
+        .arg(relay->coilRMax(), 0, 'f', 0);
+}
+
+/** @brief 读取必填的有符号32位XML属性。 */
+bool readInt32(const QDomElement &element,
+               const QString &name,
+               qint32 *value,
+               QString *error)
+{
+    bool ok = false;
+    const qlonglong parsed = element.attribute(name).toLongLong(&ok);
+    if (!ok || parsed < std::numeric_limits<qint32>::min()
+        || parsed > std::numeric_limits<qint32>::max()) {
+        if (error)
+            *error = QStringLiteral("测试案例规则缺少或错误：%1").arg(name);
+        return false;
+    }
+    *value = static_cast<qint32>(parsed);
+    return true;
+}
+
+/** @brief 读取必填的无符号32位XML属性。 */
+bool readUInt32(const QDomElement &element,
+                const QString &name,
+                quint32 *value,
+                QString *error)
+{
+    bool ok = false;
+    const qulonglong parsed = element.attribute(name).toULongLong(&ok);
+    if (!ok || parsed > std::numeric_limits<quint32>::max()) {
+        if (error)
+            *error = QStringLiteral("测试案例规则缺少或错误：%1").arg(name);
+        return false;
+    }
+    *value = static_cast<quint32>(parsed);
+    return true;
+}
+
+/** @brief 拒绝当前节点中未登记的XML属性，避免拼写错误被静默忽略。 */
+bool validateAttributes(const QDomElement &element,
+                        const QSet<QString> &allowed,
+                        const QString &context,
+                        QString *error)
+{
+    const QDomNamedNodeMap attributes = element.attributes();
+    for (int index = 0; index < attributes.count(); ++index) {
+        const QString name = attributes.item(index).nodeName();
+        if (!allowed.contains(name)) {
+            if (error)
+                *error = QStringLiteral("%1包含不支持的属性：%2").arg(context, name);
+            return false;
+        }
+    }
+    return true;
+}
+
+/** @brief 将Workflow中的一个Step解析为受控执行步骤。 */
+bool parseWorkflowStep(const QDomElement &element,
+                       bool inCycle,
+                       int expectedOrder,
+                       const QSet<QString> &ruleSources,
+                       RelayWorkflowStep *step,
+                       QString *error)
+{
+    static const QSet<QString> allowedAttributes {
+        QStringLiteral("order"), QStringLiteral("code"), QStringLiteral("owner"),
+        QStringLiteral("state"), QStringLiteral("action"), QStringLiteral("timestamp"),
+        QStringLiteral("targetSource"), QStringLiteral("voltageSource"),
+        QStringLiteral("startSource"), QStringLiteral("stepSource"),
+        QStringLiteral("maxSource"), QStringLiteral("formula")
+    };
+    static const QMap<QString, QString> actionOwners {
+        {QStringLiteral("SAFE_CHECK"), QStringLiteral("MCU")},
+        {QStringLiteral("SET_POWER"), QStringLiteral("Qt")},
+        {QStringLiteral("ARM_ACQUISITION"), QStringLiteral("MCU")},
+        {QStringLiteral("SET_K0"), QStringLiteral("MCU")},
+        {QStringLiteral("SET_NMOS"), QStringLiteral("MCU")},
+        {QStringLiteral("MEASURE_METRICS"), QStringLiteral("MCU")},
+        {QStringLiteral("LOOP_STEP_VOLTAGE"), QStringLiteral("Qt")},
+        {QStringLiteral("CAPTURE_PICKUP_VOLTAGE"), QStringLiteral("MCU")},
+        {QStringLiteral("CAPTURE_RELEASE_VOLTAGE"), QStringLiteral("MCU")},
+        {QStringLiteral("CALCULATE_HOLD_VOLTAGE"), QStringLiteral("Qt")},
+        {QStringLiteral("MEASURE_PICKUP"), QStringLiteral("MCU")},
+        {QStringLiteral("MEASURE_RELEASE"), QStringLiteral("MCU")},
+        {QStringLiteral("SAFE_FINISH"), QStringLiteral("Qt+MCU")}
+    };
+
+    if (!step || !validateAttributes(element, allowedAttributes, QStringLiteral("Workflow/Step"), error))
+        return false;
+
+    bool orderOk = false;
+    const int order = element.attribute(QStringLiteral("order")).toInt(&orderOk);
+    if (!orderOk || order != expectedOrder) {
+        if (error)
+            *error = QStringLiteral("Workflow步骤号必须连续，期望%1，实际%2")
+                         .arg(expectedOrder).arg(element.attribute(QStringLiteral("order")));
+        return false;
+    }
+
+    RelayWorkflowStep parsed;
+    parsed.order = order;
+    parsed.code = element.attribute(QStringLiteral("code")).trimmed().toUpper();
+    parsed.owner = element.attribute(QStringLiteral("owner")).trimmed();
+    parsed.inCycle = inCycle;
+    parsed.action = element.attribute(QStringLiteral("action")).trimmed();
+
+    const auto owner = actionOwners.constFind(parsed.code);
+    if (owner == actionOwners.cend()) {
+        if (error)
+            *error = QStringLiteral("Workflow步骤%1使用未知动作：%2").arg(order).arg(parsed.code);
+        return false;
+    }
+    if (parsed.owner != owner.value()) {
+        if (error)
+            *error = QStringLiteral("Workflow步骤%1动作%2的owner必须为%3")
+                         .arg(order).arg(parsed.code, owner.value());
+        return false;
+    }
+
+    const bool switchAction = parsed.code == QStringLiteral("SET_K0")
+                              || parsed.code == QStringLiteral("SET_NMOS");
+    if (switchAction) {
+        bool stateOk = false;
+        parsed.state = element.attribute(QStringLiteral("state")).toInt(&stateOk);
+        if (!stateOk || (parsed.state != 0 && parsed.state != 1)) {
+            if (error)
+                *error = QStringLiteral("Workflow步骤%1的state必须是0或1").arg(order);
+            return false;
+        }
+    } else if (element.hasAttribute(QStringLiteral("state"))) {
+        if (error)
+            *error = QStringLiteral("Workflow步骤%1的动作%2不允许state属性")
+                         .arg(order).arg(parsed.code);
+        return false;
+    }
+
+    const QStringList parameterNames {
+        QStringLiteral("timestamp"), QStringLiteral("targetSource"),
+        QStringLiteral("voltageSource"), QStringLiteral("startSource"),
+        QStringLiteral("stepSource"), QStringLiteral("maxSource"),
+        QStringLiteral("formula")
+    };
+    for (const QString &name : parameterNames) {
+        if (!element.hasAttribute(name))
+            continue;
+        const QString value = element.attribute(name).trimmed();
+        if (value.isEmpty()) {
+            if (error)
+                *error = QStringLiteral("Workflow步骤%1的%2不能为空").arg(order).arg(name);
+            return false;
+        }
+        if (name.endsWith(QStringLiteral("Source")) && !ruleSources.contains(value)) {
+            if (error)
+                *error = QStringLiteral("Workflow步骤%1引用了当前模式不存在的参数：%2")
+                             .arg(order).arg(value);
+            return false;
+        }
+        parsed.parameters.insert(name, value);
+    }
+
+    if (parsed.code == QStringLiteral("SET_POWER")
+        && !parsed.parameters.contains(QStringLiteral("targetSource"))
+        && !parsed.parameters.contains(QStringLiteral("voltageSource"))) {
+        if (error)
+            *error = QStringLiteral("SET_POWER步骤必须提供targetSource或voltageSource");
+        return false;
+    }
+    if (parsed.code == QStringLiteral("LOOP_STEP_VOLTAGE")) {
+        const bool complete = parsed.parameters.contains(QStringLiteral("startSource"))
+                              && parsed.parameters.contains(QStringLiteral("stepSource"))
+                              && parsed.parameters.contains(QStringLiteral("maxSource"));
+        if (!complete) {
+            if (error)
+                *error = QStringLiteral("LOOP_STEP_VOLTAGE必须提供startSource、stepSource和maxSource");
+            return false;
+        }
+    }
+    if (parsed.code == QStringLiteral("CALCULATE_HOLD_VOLTAGE")
+        && parsed.parameters.value(QStringLiteral("formula"))
+               != QStringLiteral("(pickupVoltageMv+releaseVoltageMv)/2")) {
+        if (error)
+            *error = QStringLiteral("保持电压只允许使用已登记的中值公式");
+        return false;
+    }
+
+    *step = parsed;
+    return true;
+}
+
+} // namespace
+
+RelayTestProfileService::RelayTestProfileService(QObject *parent)
+    : QObject(parent)
+{
+}
+
+QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
+{
+    QList<RelayModelOption> result;
+    const auto relays = TemplateRepo::all();
+    for (RelayTemplate *relay : relays) {
+        if (!relay || relay->status() != QStringLiteral("ACTIVE"))
+            continue;
+
+        RelayModelOption option;
+        option.id = relay->id();
+        option.code = relay->code();
+        option.modelName = relay->modelName();
+        option.voltageText = voltageText(relay->ratedVoltage());
+        option.ratedVoltage = relay->ratedVoltage();
+        option.coilText = coilText(relay);
+        option.contactGroups = relay->contactGroups();
+
+        const QList<int> linkedIds = TemplateRepo::caseLinkIds(relay->id());
+        for (int caseId : linkedIds) {
+            TestCase *testCase = TestCaseRepo::getById(caseId);
+            if (!testCase)
+                continue;
+            if (testCase->status() == 1) {
+                RelayTestCaseOption caseOption;
+                caseOption.id = testCase->id();
+                caseOption.name = testCase->name();
+                caseOption.version = testCase->version();
+                option.cases.append(caseOption);
+            }
+            delete testCase;
+        }
+
+        if (!option.cases.isEmpty())
+            result.append(option);
+    }
+    qDeleteAll(relays);
+
+    if (result.isEmpty() && error)
+        *error = QStringLiteral("型号库中没有同时启用且已关联测试案例的继电器型号");
+    return result;
+}
+
+bool RelayTestProfileService::resolve(int templateId,
+                                      int testCaseId,
+                                      RelayTestProfile *profile,
+                                      QString *error) const
+{
+    if (!profile) {
+        if (error)
+            *error = QStringLiteral("任务配置输出对象为空");
+        return false;
+    }
+    *profile = RelayTestProfile{};
+
+    RelayTemplate *relay = TemplateRepo::getById(templateId);
+    if (!relay || relay->status() != QStringLiteral("ACTIVE")) {
+        delete relay;
+        if (error)
+            *error = QStringLiteral("所选继电器型号不存在或已停用");
+        return false;
+    }
+
+    const QList<int> linkedCaseIds = TemplateRepo::caseLinkIds(templateId);
+    const QSet<int> linkedCases(linkedCaseIds.cbegin(), linkedCaseIds.cend());
+    if (!linkedCases.contains(testCaseId)) {
+        delete relay;
+        if (error)
+            *error = QStringLiteral("所选测试案例未关联到当前继电器型号");
+        return false;
+    }
+
+    TestCase *testCase = TestCaseRepo::getById(testCaseId);
+    if (!testCase || testCase->status() != 1) {
+        delete testCase;
+        delete relay;
+        if (error)
+            *error = QStringLiteral("所选测试案例不存在或已停用");
+        return false;
+    }
+
+    QString caseScope;
+    RelayCaseRule caseRule;
+    RelayWorkflow workflow;
+    if (!parseCaseDefinition(testCase->xmlContent(),
+                             &caseScope,
+                             &caseRule,
+                             &workflow,
+                             error)) {
+        delete testCase;
+        delete relay;
+        return false;
+    }
+    if (caseScope != relay->code()) {
+        delete testCase;
+        delete relay;
+        if (error)
+            *error = QStringLiteral("测试案例scope=%1与继电器型号%2不一致")
+                         .arg(caseScope, relay->code());
+        return false;
+    }
+
+    const auto caseMetrics = TemplateRepo::caseMetricSelections(templateId, testCaseId);
+    if (caseMetrics.isEmpty()) {
+        delete testCase;
+        delete relay;
+        if (error)
+            *error = QStringLiteral("当前型号与案例尚未选择测试指标");
+        return false;
+    }
+
+    RelayTestProfile resolved;
+    resolved.templateId = relay->id();
+    resolved.templateCode = relay->code();
+    resolved.templateName = relay->modelName();
+    resolved.testCaseId = testCase->id();
+    resolved.testCaseName = testCase->name();
+    resolved.testCaseVersion = testCase->version();
+    resolved.contactGroups = relay->contactGroups();
+    resolved.caseRule = caseRule;
+    resolved.workflow = workflow;
+
+    QMap<QString, TemplateCaseMetricSelection> requestedMetrics;
+    for (const auto &selection : caseMetrics) {
+        const QString channel = selection.channel.trimmed().toUpper();
+        const QString key = QStringLiteral("%1:%2").arg(selection.itemBit).arg(channel);
+        requestedMetrics.insert(key, selection);
+        resolved.caseRule.metricMask |= static_cast<quint16>(1U << selection.itemBit);
+    }
+    QSet<QString> matchedMetrics;
+
+    const auto itemConfigs = TemplateRepo::listItemConfigs(templateId);
+    for (TemplateItemConfig *item : itemConfigs) {
+        if (!item)
+            continue;
+        if (item->itemBit() < 0 || item->itemBit() > 15) {
+            qDeleteAll(itemConfigs);
+            delete testCase;
+            delete relay;
+            if (error)
+                *error = QStringLiteral("测试指标位编号超出协议范围");
+            return false;
+        }
+        const QString channel = item->channel().trimmed().toUpper();
+        const QString key = QStringLiteral("%1:%2").arg(item->itemBit()).arg(channel);
+        const auto selection = requestedMetrics.constFind(key);
+        if (selection == requestedMetrics.cend())
+            continue;
+        if (!item->enabled()) {
+            qDeleteAll(itemConfigs);
+            delete testCase;
+            delete relay;
+            if (error)
+                *error = QStringLiteral("关联案例选择的指标%1[%2]已在型号配置中停用")
+                             .arg(selection->name, channel.isEmpty() ? QStringLiteral("通用") : channel);
+            return false;
+        }
+        if (item->itemName().trimmed() != selection->name) {
+            qDeleteAll(itemConfigs);
+            delete testCase;
+            delete relay;
+            if (error)
+                *error = QStringLiteral("关联指标bit%1名称%2与数据库名称%3不一致")
+                             .arg(item->itemBit()).arg(selection->name, item->itemName());
+            return false;
+        }
+        if (matchedMetrics.contains(key)) {
+            qDeleteAll(itemConfigs);
+            delete testCase;
+            delete relay;
+            if (error)
+                *error = QStringLiteral("型号指标配置重复：bit%1 channel=%2")
+                             .arg(item->itemBit()).arg(channel);
+            return false;
+        }
+        if (item->hasMin() && item->hasMax() && item->stdMin() > item->stdMax()) {
+            qDeleteAll(itemConfigs);
+            delete testCase;
+            delete relay;
+            if (error)
+                *error = QStringLiteral("指标%1的下限大于上限").arg(item->itemName());
+            return false;
+        }
+
+        RelayMetricRule metric;
+        metric.linkId = item->linkId();
+        metric.itemBit = item->itemBit();
+        metric.name = item->itemName();
+        metric.channel = item->channel();
+        metric.unit = item->unit();
+        metric.hasMin = item->hasMin();
+        metric.hasMax = item->hasMax();
+        metric.minValue = item->stdMin();
+        metric.maxValue = item->stdMax();
+        metric.required = item->required();
+        resolved.metrics.append(metric);
+        resolved.enabledMetricMask |= static_cast<quint16>(1U << item->itemBit());
+        if (item->required())
+            resolved.requiredMetricMask |= static_cast<quint16>(1U << item->itemBit());
+        matchedMetrics.insert(key);
+    }
+    qDeleteAll(itemConfigs);
+    delete testCase;
+    delete relay;
+
+    if (matchedMetrics.size() != requestedMetrics.size()) {
+        QStringList missing;
+        for (auto it = requestedMetrics.cbegin(); it != requestedMetrics.cend(); ++it) {
+            if (!matchedMetrics.contains(it.key()))
+                missing.append(it.key());
+        }
+        if (error)
+            *error = QStringLiteral("关联案例选择的指标在型号配置中不存在：%1")
+                         .arg(missing.join(','));
+        return false;
+    }
+    if (resolved.metrics.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("当前型号没有启用任何测试指标");
+        return false;
+    }
+    if ((resolved.requiredMetricMask & ~resolved.enabledMetricMask) != 0U) {
+        if (error)
+            *error = QStringLiteral("必测指标必须同时处于启用状态");
+        return false;
+    }
+    if (resolved.caseRule.currentLimitUa <= 0) {
+        if (error)
+            *error = QStringLiteral("系统内置电流保护值不合法");
+        return false;
+    }
+    if (resolved.caseRule.mode == RelayCaseRule::Mode::StepUp
+        && (resolved.caseRule.stepVoltageMv <= 0
+            || resolved.caseRule.startVoltageMv >= resolved.caseRule.maxVoltageMv)) {
+        if (error)
+            *error = QStringLiteral("步进升压案例的起始电压、最大电压或步长不合法");
+        return false;
+    }
+
+    *profile = resolved;
+    return true;
+}
+
+bool RelayTestProfileService::parseCaseDefinition(
+    const QString &xml,
+    QString *scope,
+    RelayCaseRule *rule,
+    RelayWorkflow *workflow,
+    QString *error)
+{
+    if (error)
+        error->clear();
+    if (!scope || !rule || !workflow || xml.trimmed().isEmpty()) {
+        if (error)
+            *error = QStringLiteral("测试案例尚未配置TCGL执行规则");
+        return false;
+    }
+
+    *scope = QString();
+    *rule = RelayCaseRule{};
+    *workflow = RelayWorkflow{};
+
+    QDomDocument document;
+    QString parseError;
+    int errorLine = 0;
+    int errorColumn = 0;
+    if (!document.setContent(xml, &parseError, &errorLine, &errorColumn)) {
+        if (error)
+            *error = QStringLiteral("测试案例XML错误（%1:%2）：%3")
+                         .arg(errorLine).arg(errorColumn).arg(parseError);
+        return false;
+    }
+
+    const QDomElement root = document.documentElement();
+    if (root.tagName() != QStringLiteral("TCGL")) {
+        if (error)
+            *error = QStringLiteral("测试案例XML根节点必须是TCGL");
+        return false;
+    }
+    if (!validateAttributes(root,
+                            {QStringLiteral("schemaVersion")},
+                            QStringLiteral("TCGL"),
+                            error)
+        || root.attribute(QStringLiteral("schemaVersion")) != QStringLiteral("1.0")) {
+        if (error && error->isEmpty())
+            *error = QStringLiteral("TCGL.schemaVersion必须为1.0");
+        return false;
+    }
+    if (!root.firstChildElement(QStringLiteral("Metrics")).isNull()) {
+        if (error) {
+            *error = QStringLiteral(
+                "测试案例XML不再支持Metrics；请在型号的关联案例中选择指标");
+        }
+        return false;
+    }
+
+    const QDomElement headerElement = root.firstChildElement(QStringLiteral("Header"));
+    *scope = headerElement.attribute(QStringLiteral("scope")).trimmed();
+    if (headerElement.isNull() || scope->isEmpty()) {
+        if (error)
+            *error = QStringLiteral("测试案例Header缺少scope型号编码");
+        return false;
+    }
+
+    const QDomElement ruleElement = root.firstChildElement(QStringLiteral("RelayTestRule"));
+    if (ruleElement.isNull()) {
+        if (error)
+            *error = QStringLiteral("测试案例缺少RelayTestRule执行规则节点");
+        return false;
+    }
+
+    RelayCaseRule parsed;
+    parsed.startVoltageMv = 0;
+    parsed.maxVoltageMv = 0;
+    parsed.stepVoltageMv = 0;
+    parsed.ratedVoltageMv = 0;
+    parsed.cycleCount = 1;
+    parsed.metricMask = 0;
+
+    const QString mode = ruleElement.attribute(QStringLiteral("mode")).trimmed().toUpper();
+    QSet<QString> ruleSources;
+    QSet<QString> allowedRuleAttributes {QStringLiteral("mode")};
+    if (mode == QStringLiteral("STEP_UP")) {
+        parsed.mode = RelayCaseRule::Mode::StepUp;
+        allowedRuleAttributes.unite({QStringLiteral("startVoltageMv"),
+                                     QStringLiteral("maxVoltageMv"),
+                                     QStringLiteral("stepVoltageMv")});
+        ruleSources.unite({QStringLiteral("startVoltageMv"),
+                           QStringLiteral("maxVoltageMv"),
+                           QStringLiteral("stepVoltageMv")});
+    } else if (mode == QStringLiteral("RATED")) {
+        parsed.mode = RelayCaseRule::Mode::Rated;
+        allowedRuleAttributes.insert(QStringLiteral("ratedVoltageMv"));
+        ruleSources.insert(QStringLiteral("ratedVoltageMv"));
+    } else if (mode == QStringLiteral("AGING")) {
+        parsed.mode = RelayCaseRule::Mode::Aging;
+        allowedRuleAttributes.unite({QStringLiteral("ratedVoltageMv"),
+                                     QStringLiteral("cycleCount")});
+        ruleSources.unite({QStringLiteral("ratedVoltageMv"),
+                           QStringLiteral("cycleCount")});
+    } else {
+        if (error)
+            *error = QStringLiteral("测试案例规则mode必须是STEP_UP、RATED或AGING");
+        return false;
+    }
+    if (!validateAttributes(ruleElement,
+                            allowedRuleAttributes,
+                            QStringLiteral("RelayTestRule[%1]").arg(mode),
+                            error)) {
+        return false;
+    }
+
+    if (parsed.mode == RelayCaseRule::Mode::StepUp) {
+        if (!readInt32(ruleElement, QStringLiteral("startVoltageMv"), &parsed.startVoltageMv, error)
+            || !readInt32(ruleElement, QStringLiteral("maxVoltageMv"), &parsed.maxVoltageMv, error)
+            || !readInt32(ruleElement, QStringLiteral("stepVoltageMv"), &parsed.stepVoltageMv, error)) {
+            return false;
+        }
+        if (parsed.startVoltageMv < 0 || parsed.maxVoltageMv <= parsed.startVoltageMv
+            || parsed.stepVoltageMv <= 0
+            || parsed.stepVoltageMv > parsed.maxVoltageMv - parsed.startVoltageMv) {
+            if (error)
+                *error = QStringLiteral("步进测试的起始电压、最高电压或步长不合法");
+            return false;
+        }
+    } else {
+        if (!readInt32(ruleElement,
+                       QStringLiteral("ratedVoltageMv"),
+                       &parsed.ratedVoltageMv,
+                       error)
+            || parsed.ratedVoltageMv <= 0) {
+            if (error && error->isEmpty())
+                *error = QStringLiteral("固定电压测试的ratedVoltageMv必须大于0");
+            return false;
+        }
+    }
+
+    if (parsed.mode == RelayCaseRule::Mode::Aging) {
+        quint32 cycleCount = 0;
+        if (!readUInt32(ruleElement, QStringLiteral("cycleCount"), &cycleCount, error)
+            || cycleCount == 0 || cycleCount > std::numeric_limits<quint16>::max()) {
+            if (cycleCount > std::numeric_limits<quint16>::max() && error)
+                *error = QStringLiteral("老化测试cycleCount必须在1至65535之间");
+            return false;
+        }
+        parsed.cycleCount = static_cast<quint16>(cycleCount);
+    }
+
+    const QDomElement workflowElement = root.firstChildElement(QStringLiteral("Workflow"));
+    if (workflowElement.isNull()
+        || workflowElement.attribute(QStringLiteral("mode")).trimmed().toUpper() != mode) {
+        if (error)
+            *error = QStringLiteral("Workflow.mode必须与RelayTestRule.mode一致");
+        return false;
+    }
+    if (!validateAttributes(workflowElement,
+                            {QStringLiteral("mode")},
+                            QStringLiteral("Workflow"),
+                            error)) {
+        return false;
+    }
+
+    RelayWorkflow parsedWorkflow;
+    parsedWorkflow.mode = mode;
+    int expectedOrder = 1;
+    for (QDomNode node = workflowElement.firstChild(); !node.isNull(); node = node.nextSibling()) {
+        if (!node.isElement())
+            continue;
+        const QDomElement element = node.toElement();
+        if (element.tagName() == QStringLiteral("Step")) {
+            RelayWorkflowStep step;
+            if (!parseWorkflowStep(element,
+                                   false,
+                                   expectedOrder,
+                                   ruleSources,
+                                   &step,
+                                   error)) {
+                return false;
+            }
+            parsedWorkflow.steps.append(step);
+            ++expectedOrder;
+            continue;
+        }
+        if (element.tagName() != QStringLiteral("Cycle")) {
+            if (error)
+                *error = QStringLiteral("Workflow只允许Step或Cycle节点");
+            return false;
+        }
+        if (parsed.mode != RelayCaseRule::Mode::Aging || parsedWorkflow.hasCycle) {
+            if (error)
+                *error = QStringLiteral("只有AGING允许且只允许一个Cycle节点");
+            return false;
+        }
+        if (!validateAttributes(element,
+                                {QStringLiteral("countSource")},
+                                QStringLiteral("Workflow/Cycle"),
+                                error)
+            || element.attribute(QStringLiteral("countSource")) != QStringLiteral("cycleCount")) {
+            if (error && error->isEmpty())
+                *error = QStringLiteral("Cycle.countSource必须为cycleCount");
+            return false;
+        }
+
+        parsedWorkflow.hasCycle = true;
+        parsedWorkflow.cycleCountSource = QStringLiteral("cycleCount");
+        parsedWorkflow.cycleFirstOrder = expectedOrder;
+        for (QDomNode cycleNode = element.firstChild();
+             !cycleNode.isNull();
+             cycleNode = cycleNode.nextSibling()) {
+            if (!cycleNode.isElement())
+                continue;
+            const QDomElement stepElement = cycleNode.toElement();
+            if (stepElement.tagName() != QStringLiteral("Step")) {
+                if (error)
+                    *error = QStringLiteral("Cycle只允许直接包含Step，禁止嵌套循环");
+                return false;
+            }
+            RelayWorkflowStep step;
+            if (!parseWorkflowStep(stepElement,
+                                   true,
+                                   expectedOrder,
+                                   ruleSources,
+                                   &step,
+                                   error)) {
+                return false;
+            }
+            parsedWorkflow.steps.append(step);
+            ++expectedOrder;
+        }
+        parsedWorkflow.cycleLastOrder = expectedOrder - 1;
+        if (parsedWorkflow.cycleLastOrder < parsedWorkflow.cycleFirstOrder) {
+            if (error)
+                *error = QStringLiteral("Cycle循环体不能为空");
+            return false;
+        }
+    }
+    if (parsedWorkflow.steps.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("Workflow至少需要一个Step");
+        return false;
+    }
+
+    if (parsed.mode == RelayCaseRule::Mode::Aging) {
+        if (!parsedWorkflow.hasCycle
+            || parsedWorkflow.cycleLastOrder - parsedWorkflow.cycleFirstOrder + 1 != 3) {
+            if (error)
+                *error = QStringLiteral("AGING必须包含由三个步骤组成的Cycle");
+            return false;
+        }
+        const int offset = parsedWorkflow.cycleFirstOrder - 1;
+        const RelayWorkflowStep &closeNmos = parsedWorkflow.steps.at(offset);
+        const RelayWorkflowStep &measure = parsedWorkflow.steps.at(offset + 1);
+        const RelayWorkflowStep &openNmos = parsedWorkflow.steps.at(offset + 2);
+        if (closeNmos.code != QStringLiteral("SET_NMOS") || closeNmos.state != 1
+            || measure.code != QStringLiteral("MEASURE_METRICS")
+            || openNmos.code != QStringLiteral("SET_NMOS") || openNmos.state != 0) {
+            if (error)
+                *error = QStringLiteral("AGING循环必须是SET_NMOS(1)、MEASURE_METRICS、SET_NMOS(0)");
+            return false;
+        }
+    } else if (parsedWorkflow.hasCycle) {
+        if (error)
+            *error = QStringLiteral("非AGING模式不允许Cycle");
+        return false;
+    }
+
+    const QDomElement safetyElement = root.firstChildElement(QStringLiteral("SafetyFinalize"));
+    const QString expectedSafety = parsed.mode == RelayCaseRule::Mode::StepUp
+                                       ? QStringLiteral("NMOS_OFF,POWER_ZERO,K0_OFF")
+                                       : QStringLiteral("NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF");
+    if (safetyElement.isNull()
+        || !validateAttributes(safetyElement,
+                               {QStringLiteral("order")},
+                               QStringLiteral("SafetyFinalize"),
+                               error)
+        || safetyElement.attribute(QStringLiteral("order")) != expectedSafety) {
+        if (error && error->isEmpty())
+            *error = QStringLiteral("SafetyFinalize安全顺序与当前模式不一致");
+        return false;
+    }
+
+    *rule = parsed;
+    *workflow = parsedWorkflow;
+    return true;
+}

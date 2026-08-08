@@ -1,0 +1,327 @@
+#include "RelayWorkstationCard.h"
+
+#include "ui/Theme.h"
+
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QSignalBlocker>
+#include <QStackedWidget>
+#include <QStyle>
+#include <QVBoxLayout>
+
+/**
+ * @brief 卡片内部使用的紧凑继电器示意图。
+ *
+ * 该控件只绘制线圈和4组COM/NC/NO转换触点，适合4×2卡片布局，
+ * 不依赖协议或测试业务状态。
+ */
+class RelayContactSketch : public QWidget
+{
+public:
+    explicit RelayContactSketch(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setMinimumHeight(92);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    }
+
+    /** @brief 设置触点当前是否吸合并触发重绘。 */
+    void setEnergized(bool energized)
+    {
+        if (m_energized == energized)
+            return;
+        m_energized = energized;
+        update();
+    }
+
+protected:
+    /** @brief 绘制线圈和4组转换触点。 */
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF canvas = rect().adjusted(8, 8, -8, -8);
+        const qreal coilWidth = qMin<qreal>(70.0, canvas.width() * 0.22);
+        const QRectF coilRect(canvas.left(), canvas.center().y() - 28.0, coilWidth, 56.0);
+
+        painter.setPen(QPen(QColor(255, 207, 90, 110), 1.2));
+        painter.setBrush(QColor(255, 207, 90, 15));
+        painter.drawRoundedRect(coilRect, 8, 8);
+        painter.setPen(Theme::TextDim);
+        painter.drawText(coilRect.adjusted(0, 7, 0, -27), Qt::AlignCenter, QStringLiteral("线圈"));
+        painter.setPen(Theme::Amber);
+        painter.drawText(coilRect.adjusted(0, 26, 0, -7), Qt::AlignCenter, m_coilText);
+
+        const qreal contactsLeft = coilRect.right() + 28.0;
+        const qreal available = qMax<qreal>(80.0, canvas.right() - contactsLeft);
+        const qreal spacing = available / 4.0;
+        for (int i = 0; i < 4; ++i) {
+            const qreal x = contactsLeft + spacing * (i + 0.5);
+            const qreal topY = canvas.center().y() - 29.0;
+            const qreal bottomY = canvas.center().y() + 25.0;
+            const QPointF com(x, topY);
+            const QPointF nc(x - 10.0, bottomY);
+            const QPointF no(x + 10.0, bottomY);
+
+            painter.setBrush(QColor("#08111f"));
+            painter.setPen(QPen(Theme::Cyan, 2));
+            painter.drawEllipse(com, 4.2, 4.2);
+            painter.setPen(QPen(Theme::Lime, 2));
+            painter.drawEllipse(nc, 4.0, 4.0);
+            painter.setPen(QPen(Theme::Cyan, 2));
+            painter.drawEllipse(no, 4.0, 4.0);
+
+            painter.setPen(QPen(m_energized ? Theme::Cyan : Theme::Lime, 2.3,
+                                Qt::SolidLine, Qt::RoundCap));
+            painter.drawLine(com + QPointF(0, 5),
+                             (m_energized ? no : nc) - QPointF(0, 5));
+
+            painter.setPen(Theme::TextDim);
+            const QRectF labelRect(x - spacing / 2.0, bottomY + 7.0, spacing, 16.0);
+            painter.drawText(labelRect, Qt::AlignCenter, QStringLiteral("G%1").arg(i + 1));
+        }
+    }
+
+public:
+    /** @brief 设置线圈电阻显示文本。 */
+    void setCoilText(const QString &text)
+    {
+        m_coilText = text;
+        update();
+    }
+
+private:
+    bool m_energized = false;             ///< 是否吸合
+    QString m_coilText = QStringLiteral("—"); ///< 线圈电阻文本
+};
+
+RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
+    : QFrame(parent), m_slotIndex(slotIndex)
+{
+    setObjectName(QStringLiteral("RelayWorkstationCard"));
+    setProperty("selected", false);
+    setProperty("state", QStringLiteral("idle"));
+    setCursor(Qt::PointingHandCursor);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(11, 9, 11, 10);
+    root->setSpacing(6);
+
+    auto *header = new QHBoxLayout();
+    header->setSpacing(6);
+    auto *slotLabel = new QLabel(QStringLiteral("#%1").arg(slotIndex + 1), this);
+    slotLabel->setObjectName(QStringLiteral("WorkstationSlot"));
+    m_stateLabel = new QLabel(QStringLiteral("未识别"), this);
+    m_stateLabel->setObjectName(QStringLiteral("WorkstationState"));
+    m_stateLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    header->addWidget(slotLabel);
+    header->addStretch(1);
+    header->addWidget(m_stateLabel);
+    root->addLayout(header);
+
+    m_bodyStack = new QStackedWidget(this);
+
+    auto *placeholderPage = new QWidget(m_bodyStack);
+    auto *placeholderLayout = new QVBoxLayout(placeholderPage);
+    placeholderLayout->setContentsMargins(0, 0, 0, 0);
+    placeholderLayout->addStretch(1);
+    m_placeholder = new QLabel(QStringLiteral("⌗\n\n未识别"), placeholderPage);
+    m_placeholder->setObjectName(QStringLiteral("WorkstationPlaceholder"));
+    m_placeholder->setAlignment(Qt::AlignCenter);
+    placeholderLayout->addWidget(m_placeholder);
+    placeholderLayout->addStretch(1);
+    m_bodyStack->addWidget(placeholderPage);
+
+    auto *recognizedPage = new QWidget(m_bodyStack);
+    auto *recognizedLayout = new QVBoxLayout(recognizedPage);
+    recognizedLayout->setContentsMargins(0, 0, 0, 0);
+    recognizedLayout->setSpacing(6);
+
+    auto *modelBar = new QFrame(recognizedPage);
+    modelBar->setObjectName(QStringLiteral("WorkstationModelBar"));
+    auto *modelLayout = new QHBoxLayout(modelBar);
+    modelLayout->setContentsMargins(9, 0, 9, 0);
+    m_modelLabel = new QLabel(QStringLiteral("—"), modelBar);
+    m_modelLabel->setObjectName(QStringLiteral("WorkstationModel"));
+    m_voltageLabel = new QLabel(QStringLiteral("—"), modelBar);
+    m_voltageLabel->setObjectName(QStringLiteral("WorkstationVoltage"));
+    modelLayout->addWidget(m_modelLabel);
+    modelLayout->addStretch(1);
+    modelLayout->addWidget(m_voltageLabel);
+    recognizedLayout->addWidget(modelBar);
+
+    auto *diagramFrame = new QFrame(recognizedPage);
+    diagramFrame->setObjectName(QStringLiteral("WorkstationDiagram"));
+    auto *diagramLayout = new QVBoxLayout(diagramFrame);
+    diagramLayout->setContentsMargins(5, 3, 5, 3);
+    m_sketch = new RelayContactSketch(diagramFrame);
+    diagramLayout->addWidget(m_sketch);
+    recognizedLayout->addWidget(diagramFrame, 1);
+
+    // 任务快照区只展示已校验的业务数据，不包含协议字节。
+    auto *profileFrame = new QFrame(recognizedPage);
+    profileFrame->setObjectName(QStringLiteral("WorkstationProfilePanel"));
+    auto *profileLayout = new QVBoxLayout(profileFrame);
+    profileLayout->setContentsMargins(8, 5, 8, 5);
+    profileLayout->setSpacing(2);
+    auto *profileHeader = new QHBoxLayout();
+    profileHeader->setSpacing(6);
+    m_profileModeLabel = new QLabel(QStringLiteral("等待解析"), profileFrame);
+    m_profileModeLabel->setObjectName(QStringLiteral("WorkstationProfileMode"));
+    m_profileParameterLabel = new QLabel(QStringLiteral("—"), profileFrame);
+    m_profileParameterLabel->setObjectName(QStringLiteral("WorkstationProfileParameter"));
+    m_profileParameterLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    profileHeader->addWidget(m_profileModeLabel);
+    profileHeader->addStretch(1);
+    profileHeader->addWidget(m_profileParameterLabel);
+    m_profileMetricLabel = new QLabel(QStringLiteral("指标：—"), profileFrame);
+    m_profileMetricLabel->setObjectName(QStringLiteral("WorkstationProfileMetrics"));
+    m_profileMetricLabel->setToolTip(QStringLiteral("尚未生成任务快照"));
+    profileLayout->addLayout(profileHeader);
+    profileLayout->addWidget(m_profileMetricLabel);
+    recognizedLayout->addWidget(profileFrame);
+
+    auto *selectors = new QHBoxLayout();
+    selectors->setSpacing(6);
+    m_typeCombo = new QComboBox(recognizedPage);
+    m_typeCombo->setObjectName(QStringLiteral("WorkstationCombo"));
+    // 型号选项由业务层从数据库加载，UI不维护硬编码型号清单。
+    m_planCombo = new QComboBox(recognizedPage);
+    m_planCombo->setObjectName(QStringLiteral("WorkstationCombo"));
+    selectors->addWidget(m_typeCombo, 1);
+    selectors->addWidget(m_planCombo, 1);
+    recognizedLayout->addLayout(selectors);
+    m_bodyStack->addWidget(recognizedPage);
+
+    root->addWidget(m_bodyStack, 1);
+
+    connect(m_typeCombo, &QComboBox::currentTextChanged, this,
+            [this](const QString &text) { emit relayTypeChanged(m_slotIndex, text); });
+    connect(m_planCombo, &QComboBox::currentTextChanged, this,
+            [this](const QString &text) { emit testPlanChanged(m_slotIndex, text); });
+
+    setRecognized(false);
+}
+
+void RelayWorkstationCard::setRecognized(bool recognized)
+{
+    m_recognized = recognized;
+    m_bodyStack->setCurrentIndex(recognized ? 1 : 0);
+    setProperty("recognized", recognized);
+    if (!recognized)
+        setState(State::Idle, QStringLiteral("未识别"));
+    refreshStyle();
+}
+
+void RelayWorkstationCard::setSelected(bool selected)
+{
+    setProperty("selected", selected);
+    refreshStyle();
+}
+
+void RelayWorkstationCard::setRelay(const QString &model,
+                                    const QString &voltage,
+                                    const QString &coilResistance,
+                                    const QString &sampleCode,
+                                    const QStringList &plans)
+{
+    m_sampleCode = sampleCode;
+    m_modelLabel->setText(model);
+    m_voltageLabel->setText(voltage);
+    m_sketch->setCoilText(coilResistance);
+
+    {
+        const QSignalBlocker blocker(m_typeCombo);
+        const int index = m_typeCombo->findText(model);
+        if (index < 0)
+            m_typeCombo->addItem(model);
+        m_typeCombo->setCurrentText(model);
+    }
+    {
+        const QSignalBlocker blocker(m_planCombo);
+        m_planCombo->clear();
+        m_planCombo->addItems(plans);
+    }
+
+    setProfileSummary(QStringLiteral("等待解析"),
+                      QStringLiteral("—"),
+                      QStringLiteral("指标：—"));
+
+    setRecognized(true);
+    setState(State::Idle, QStringLiteral("已匹配 · 方案已加载"));
+}
+
+void RelayWorkstationCard::setState(State state, const QString &text)
+{
+    QString propertyValue = QStringLiteral("idle");
+    switch (state) {
+    case State::Checking:  propertyValue = QStringLiteral("checking"); break;
+    case State::Validated: propertyValue = QStringLiteral("validated"); break;
+    case State::Running:   propertyValue = QStringLiteral("running"); break;
+    case State::Completed: propertyValue = QStringLiteral("completed"); break;
+    case State::Stopped:   propertyValue = QStringLiteral("stopped"); break;
+    case State::Failed:    propertyValue = QStringLiteral("failed"); break;
+    case State::Idle:      break;
+    }
+    setProperty("state", propertyValue);
+    m_stateLabel->setProperty("state", propertyValue);
+    m_stateLabel->setText(text);
+    refreshStyle();
+}
+
+void RelayWorkstationCard::setProfileSummary(const QString &modeText,
+                                             const QString &parameterText,
+                                             const QString &metricText)
+{
+    m_profileModeLabel->setText(modeText.isEmpty() ? QStringLiteral("等待解析") : modeText);
+    m_profileParameterLabel->setText(parameterText.isEmpty() ? QStringLiteral("—") : parameterText);
+    const QString metrics = metricText.isEmpty() ? QStringLiteral("指标：—") : metricText;
+    m_profileMetricLabel->setText(metrics);
+    m_profileMetricLabel->setToolTip(metrics);
+}
+
+void RelayWorkstationCard::setRelayTypes(const QStringList &models)
+{
+    const QString previous = m_typeCombo->currentText();
+    const QSignalBlocker blocker(m_typeCombo);
+    m_typeCombo->clear();
+    m_typeCombo->addItems(models);
+    if (models.contains(previous))
+        m_typeCombo->setCurrentText(previous);
+}
+
+void RelayWorkstationCard::setEnergized(bool energized)
+{
+    m_sketch->setEnergized(energized);
+}
+
+QString RelayWorkstationCard::selectedPlan() const
+{
+    return m_planCombo->currentText();
+}
+
+QString RelayWorkstationCard::selectedModel() const
+{
+    return m_typeCombo->currentText();
+}
+
+void RelayWorkstationCard::mousePressEvent(QMouseEvent *event)
+{
+    if (m_recognized && event->button() == Qt::LeftButton)
+        emit selected(m_slotIndex);
+    QFrame::mousePressEvent(event);
+}
+
+void RelayWorkstationCard::refreshStyle()
+{
+    style()->unpolish(this);
+    style()->polish(this);
+    m_stateLabel->style()->unpolish(m_stateLabel);
+    m_stateLabel->style()->polish(m_stateLabel);
+    update();
+}

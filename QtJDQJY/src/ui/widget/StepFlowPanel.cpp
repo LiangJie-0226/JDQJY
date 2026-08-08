@@ -1,3 +1,10 @@
+/**
+ * @file StepFlowPanel.cpp
+ * @brief 步进升压流程步骤指示面板实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "StepFlowPanel.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>

@@ -1,3 +1,10 @@
+/**
+ * @file RelayDiagramWidget.cpp
+ * @brief 继电器结构自绘示意图控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "RelayDiagramWidget.h"
 #include "ui/Theme.h"
 #include <QPainter>

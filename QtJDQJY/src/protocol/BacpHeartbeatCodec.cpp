@@ -1,3 +1,10 @@
+/**
+ * @file BacpHeartbeatCodec.cpp
+ * @brief BACP 心跳帧编解码实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "BacpHeartbeatCodec.h"
 
 namespace {

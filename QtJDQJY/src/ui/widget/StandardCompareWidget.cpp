@@ -1,3 +1,10 @@
+/**
+ * @file StandardCompareWidget.cpp
+ * @brief 标准值对比展示控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "StandardCompareWidget.h"
 #include <QHBoxLayout>
 #include <QLabel>

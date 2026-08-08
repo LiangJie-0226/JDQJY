@@ -1,3 +1,10 @@
+/**
+ * @file GlassPanel.cpp
+ * @brief 玻璃拟态面板容器控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "GlassPanel.h"
 #include <QHBoxLayout>
 #include <QFrame>

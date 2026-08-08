@@ -1,3 +1,10 @@
+/**
+ * @file CreateTaskDialog.cpp
+ * @brief 新建测试任务对话框实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "CreateTaskDialog.h"
 
 #include <QVBoxLayout>

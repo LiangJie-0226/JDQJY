@@ -1,3 +1,10 @@
+/**
+ * @file VoltageChartWidget.cpp
+ * @brief 电压曲线自绘图表控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "VoltageChartWidget.h"
 #include "ui/Theme.h"
 #include <QPainter>

@@ -1,3 +1,10 @@
+/**
+ * @file DataStreamPanel.cpp
+ * @brief 实时数据帧流表格控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "DataStreamPanel.h"
 #include "ui/Theme.h"
 #include <QHeaderView>

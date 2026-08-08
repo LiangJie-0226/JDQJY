@@ -1,3 +1,10 @@
+/**
+ * @file ContactStateWidget.cpp
+ * @brief 触点状态矩阵展示控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "ContactStateWidget.h"
 #include <QGridLayout>
 #include <QHBoxLayout>

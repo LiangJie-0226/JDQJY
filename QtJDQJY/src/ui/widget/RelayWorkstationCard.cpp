@@ -1,3 +1,10 @@
+/**
+ * @file RelayWorkstationCard.cpp
+ * @brief 工位继电器状态卡片控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "RelayWorkstationCard.h"
 
 #include "ui/Theme.h"

@@ -1,3 +1,10 @@
+/**
+ * @file ResultListPanel.cpp
+ * @brief 测试结果列表与迷你趋势图控件实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-05-07
+ */
 #include "ResultListPanel.h"
 #include "ui/Theme.h"
 

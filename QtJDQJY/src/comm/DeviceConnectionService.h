@@ -6,69 +6,94 @@
 #include <QByteArray>
 /* QString用于向界面上报可读的监听或套接字错误信息。 */
 #include <QString>
+/* QMap用于按QTcpSocket指针索引多路嵌入式客户端。 */
+#include <QMap>
+/* 引入多客户端TCP服务端链路（与本文件同目录）。 */
+#include "TcpLink.h"
+/* 内嵌会话需要 BacpHeartbeatCodec 完整类型。 */
 #include "protocol/BacpHeartbeatCodec.h"
-
-/* 前置声明底层链路，避免向界面暴露QTcpServer细节。 */
-class LinkBase;
-/* 前置声明通信线程。 */
-class QThread;
 
 /**
  * @file DeviceConnectionService.h
- * @brief Qt服务端连接管理服务。
+ * @brief Qt多客户端连接管理服务。
  *
- * 本类只负责创建TCP服务端链路、管理通信线程以及报告监听和连接状态；
- * 内置 BacpHeartbeatCodec 自动应答嵌入式BACP心跳，不解析业务协议。
+ * 本类基于单一 TCP 服务端（一个监听端口）接收 N 个嵌入式客户端连接，
+ * 每个客户端独立维护一路 BacpHeartbeatCodec 会话，按嵌入式心跳帧上报的
+ * 设备号(0..N-1) 路由到对应槽位；信号全部携带 slot 以区分不同设备。
+ * 内置 BacpHeartbeatCodec 自动应答嵌入式 BACP 心跳，不解析业务协议。
  */
 class DeviceConnectionService final : public QObject
 {
     Q_OBJECT
 public:
+    /** @brief 单台上位机支持的最大嵌入式设备数量。 */
+    static constexpr int kMaxSlots = 8;
+
     /** @brief 创建尚未启动监听的连接服务。 */
     explicit DeviceConnectionService(QObject *parent = nullptr);
-    /** @brief 析构前停止监听并回收通信线程。 */
+    /** @brief 析构前停止全部监听并回收通信线程。 */
     ~DeviceConnectionService() override;
 
-    /** @brief 启动Qt TCP服务端，监听成功不等于嵌入式已经连接。 */
+    /**
+     * @brief 在指定端口启动单一 TCP 服务端，可接收多个嵌入式客户端。
+     * @param port 监听端口，默认 6000。
+     * @return 成功启动监听返回 true。
+     */
     bool startTcpServer(quint16 port = 6000U);
-    /** @brief 停止监听并断开当前嵌入式客户端。 */
+    /** @brief 停止监听并断开所有嵌入式客户端。 */
     void stop();
-    /** @brief 向当前已连接的嵌入式客户端发送原始二进制数据。 */
-    bool sendRawData(const QByteArray &data);
-    /** @brief 返回Qt TCP服务端是否正在监听。 */
-    bool isListening() const { return m_listening; }
-    /** @brief 返回嵌入式TCP客户端是否已经连接。 */
-    bool isConnected() const { return m_connected; }
-    /** @brief 返回当前监听端口，未监听时返回0。 */
-    quint16 listenPort() const { return m_listenPort; }
+    /**
+     * @brief 向指定 slot 的已连接嵌入式客户端发送原始二进制数据。
+     * @param slot 设备槽位（0..N-1，由嵌入式心跳帧上报的设备号决定）。
+     * @param data 待发送字节。
+     */
+    bool sendRawData(int slot, const QByteArray &data);
+    /** @brief 返回服务端是否正在监听。 */
+    bool isListening() const;
+    /** @brief 返回指定 slot 的嵌入式客户端是否已连接。 */
+    bool isConnected(int slot) const;
+    /** @brief 返回实际监听端口，未监听时返回0。 */
+    quint16 listenPort() const;
 
 signals:
-    /** @brief TCP监听状态发生变化。 */
+    /** @brief TCP 服务端监听状态发生变化。 */
     void tcpServerStateChanged(bool listening, quint16 port);
-    /** @brief 嵌入式客户端连接状态发生变化。 */
-    void connectionStateChanged(bool connected);
-    /** @brief 监听器或客户端套接字发生错误。 */
-    void errorOccurred(const QString &message);
-    /** @brief 收到嵌入式客户端发来的原始二进制数据，不做协议解析。 */
-    void rawDataReceived(const QByteArray &data);
-    /** @brief 原始二进制数据已经成功写入Qt套接字发送缓冲区。 */
-    void rawDataSent(const QByteArray &data);
+    /** @brief 第 slot 路嵌入式客户端连接状态发生变化（含首次心跳识别设备号）。 */
+    void connectionStateChanged(int slot, bool connected);
+    /** @brief 监听器或客户端套接字发生错误（携带 slot 以便区分设备，未定位时 slot 为 -1）。 */
+    void errorOccurred(int slot, const QString &message);
+    /** @brief 收到第 slot 路嵌入式客户端发来的原始二进制数据，不做协议解析。 */
+    void rawDataReceived(int slot, const QByteArray &data);
+    /** @brief 第 slot 路原始二进制数据已成功写入 Qt 套接字发送缓冲区。 */
+    void rawDataSent(int slot, const QByteArray &data);
 
 private slots:
-    /** @brief 记录嵌入式客户端已经接入。 */
-    void onConnected();
-    /** @brief 记录嵌入式客户端已经离线。 */
-    void onDisconnected();
-    /** @brief 转发原始字节，并让独立协议层生成BACP心跳应答。 */
-    void onRawDataReceived(const QByteArray &data);
+    /** @brief 新的嵌入式客户端已接入，初始化独立 codec 会话。 */
+    void onClientConnected(QTcpSocket *socket);
+    /** @brief 嵌入式客户端已离线，清理其会话并广播断线。 */
+    void onClientDisconnected(QTcpSocket *socket);
+    /** @brief 嵌入式客户端到达原始字节：转发、按设备号路由、自动回复心跳。 */
+    void onClientDataReceived(QTcpSocket *socket, const QByteArray &data);
+    /** @brief 把链路错误转换为带 slot 的统一错误信号（未定位 slot 时取 -1）。 */
+    void onLinkError(const QString &message);
 
 private:
-    LinkBase *m_link = nullptr; ///< 当前TCP服务端链路，运行在独立线程。
-    QThread *m_thread = nullptr; ///< TCP监听和套接字事件线程。
-    bool m_listening = false;   ///< 当前端口是否已成功监听。
-    bool m_connected = false;   ///< 当前是否已有嵌入式客户端连接。
-    quint16 m_listenPort = 0U;  ///< 当前实际监听端口。
-    BacpHeartbeatCodec m_heartbeatCodec; ///< 不接触UI和socket的BACP心跳解析器。
+    /** @brief 单路嵌入式会话的全部运行上下文。 */
+    struct ClientSession {
+        int slot = -1;                  ///< 已识别的槽位；-1 表示尚未从心跳帧解析出设备号。
+        BacpHeartbeatCodec codec;       ///< 不接触 UI 和 socket 的 BACP 心跳解析器。
+        bool connected = false;         ///< 当前是否已连接并识别设备号。
+    };
+
+    /** @brief 根据 socket 找到已连接槽位，未识别时返回 -1。 */
+    int slotOf(QTcpSocket *socket) const;
+    /** @brief 停止监听并回收所有客户端会话。 */
+    void stopAll();
+
+    TcpLink *m_link = nullptr;          ///< 多客户端 TCP 服务端链路，运行在独立线程。
+    QThread *m_thread = nullptr;        ///< TCP 监听和套接字事件线程。
+    QMap<QTcpSocket *, ClientSession> m_clients;  ///< 按 socket 索引的多路客户端会话。
+    quint16 m_listenPort = 0U;         ///< 当前实际监听端口。
 };
 
 #endif // DEVICECONNECTIONSERVICE_H

@@ -25,6 +25,17 @@
 #include <stdio.h>
 #include <string.h>
 
+/*
+ * 板卡 ID（1 基，范围 1..8）。
+ * 与 Qt 端 BacpHeartbeatCodec::parseSlot 约定的心跳帧 param[0] 一致：
+ * 上位机按此值 - 1 得到 0 基槽位(0..7) 路由到对应工位卡片。
+ * 实际部署中每块 GD32H7 物理板应填入各自拨码/配置对应的 1..8，
+ * 建议在 app_net_config.h 中按板卡分别定义。
+ */
+#ifndef APP_NET_BOARD_ID
+#define APP_NET_BOARD_ID 1U
+#endif
+
 #if (APP_NET_ENABLE_RMII != 0)
 #include "netconf.h"
 #include "lwip/netif.h"
@@ -437,6 +448,8 @@ static void app_net_poll_heartbeat(app_net_link_t *link)
     header.flags = BUS_FLAG_ACK_REQ;
     header.seq_no = link->heartbeat_seq;
     header.payload_len = 0U;
+    /* 板卡 ID 写入 param[0]，供上位机按槽位路由（约定 1..8，1 基）。 */
+    header.param[0] = (uint8_t)APP_NET_BOARD_ID;
 
     frame_len = bus_protocol_pack(&header, NULL, frame, (uint16_t)sizeof(frame));
     if((frame_len > 0) &&

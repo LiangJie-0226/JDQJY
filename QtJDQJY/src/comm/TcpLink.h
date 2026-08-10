@@ -7,13 +7,16 @@
 #include <QTcpServer>
 /* QTcpSocket负责已建立连接上的异步收发。 */
 #include <QTcpSocket>
+/* QMap用于按socket指针索引多路客户端。 */
+#include <QMap>
 
 /**
  * @file TcpLink.h
- * @brief Qt侧单连接TCP服务端链路。
+ * @brief Qt侧多客户端TCP服务端链路。
  *
- * 本类只负责监听、接受一个嵌入式客户端以及传输原始字节，不解析BACP，
- * 不发送旧Frame心跳，也不执行任何继电器测试动作。
+ * 本类监听单一端口，可同时接受多个嵌入式客户端连接，每个客户端维护
+ * 独立的 QTcpSocket，不解析 BACP，不发送旧 Frame 心跳，也不执行任何
+ * 继电器测试动作。连接、断开与数据信号均携带 socket 指针以便上层区分。
  */
 class TcpLink final : public LinkBase
 {
@@ -21,17 +24,17 @@ class TcpLink final : public LinkBase
 public:
     /** @brief 创建尚未开始监听的TCP服务端链路。 */
     explicit TcpLink(QObject *parent = nullptr);
-    /** @brief 停止监听并关闭当前嵌入式客户端连接。 */
+    /** @brief 停止监听并关闭所有嵌入式客户端连接。 */
     ~TcpLink() override;
 
     /** @brief 在全部IPv4网卡上开始监听配置端口。 */
     bool open() override;
-    /** @brief 停止监听并断开当前客户端。 */
+    /** @brief 停止监听并断开所有客户端。 */
     void close() override;
-    /** @brief 返回当前是否已经接受一个有效客户端连接。 */
+    /** @brief 返回是否有任意嵌入式客户端处于已连接状态。 */
     bool isOpen() const override;
-    /** @brief 向当前嵌入式客户端异步写入原始字节。 */
-    bool write(const QByteArray &data) override;
+    /** @brief 向指定嵌入式客户端异步写入原始字节。 */
+    bool write(QTcpSocket *socket, const QByteArray &data) override;
 
     /** @brief 设置本机监听端口；必须在open之前调用。 */
     void setListenPort(quint16 port);
@@ -40,25 +43,33 @@ public:
     /** @brief 返回当前实际监听端口，未监听时返回配置端口。 */
     quint16 listenPort() const;
 
+signals:
+    /** @brief 新的嵌入式客户端已连接，携带其socket指针。 */
+    void clientConnected(QTcpSocket *socket);
+    /** @brief 指定的嵌入式客户端已断开，携带其socket指针。 */
+    void clientDisconnected(QTcpSocket *socket);
+    /** @brief 指定客户端到达原始字节，携带其socket指针。 */
+    void clientDataReceived(QTcpSocket *socket, const QByteArray &data);
+    /** @brief 指定客户端套接字错误，携带其socket指针。 */
+    void clientError(QTcpSocket *socket, const QString &message);
+
 private slots:
-    /** @brief 接收新连接，并确保同一时刻只保留一个嵌入式客户端。 */
+    /** @brief 接收新连接并保留所有嵌入式客户端。 */
     void onNewConnection();
-    /** @brief 读取当前客户端到达的全部原始字节。 */
+    /** @brief 读取指定客户端到达的全部原始字节。 */
     void onReadyRead();
-    /** @brief 当前客户端断开时清理套接字并通知上层。 */
+    /** @brief 指定客户端断开时清理套接字并通知上层。 */
     void onSocketDisconnected();
     /** @brief 把客户端套接字错误转换为统一链路错误信号。 */
     void onSocketError(QAbstractSocket::SocketError error);
-    /** @brief 把监听错误转换为统一链路错误信号。 */
-    void onServerError(QAbstractSocket::SocketError error);
 
 private:
-    /** @brief 关闭并延迟释放当前客户端套接字。 */
-    void releaseClient();
+    /** @brief 关闭并延迟释放指定客户端套接字。 */
+    void releaseClient(QTcpSocket *socket);
 
-    QTcpServer *m_server = nullptr; ///< Qt TCP监听器，生命周期跟随本对象。
-    QTcpSocket *m_socket = nullptr; ///< 当前唯一嵌入式客户端连接。
-    quint16 m_port = 6000U;         ///< 与嵌入式APP_NET_TCP_REMOTE_PORT一致。
+    QTcpServer *m_server = nullptr;        ///< Qt TCP监听器，生命周期跟随本对象。
+    QMap<QTcpSocket *, int> m_clients;      ///< 当前所有嵌入式客户端及其连接序号。
+    quint16 m_port = 6000U;                ///< 与嵌入式APP_NET_TCP_REMOTE_PORT一致。
 };
 
 #endif // TCPLINK_H

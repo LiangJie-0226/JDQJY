@@ -25,11 +25,33 @@
 | channel_id | `0xFF` | 与请求一致 |
 | flags | `ACK_REQ(bit0)` | `IS_ACK(bit1)` |
 | seq_no | 每次递增 | 与请求一致 |
-| param | 当前全部为 0 | 与请求一致 |
+| param[0] | 板卡 ID（1 基，1..8） | 与请求一致 |
+| param[1..7] | 当前为 0（保留） | 与请求一致 |
 | payload_len | `0` | 与请求一致 |
 | CRC16 | 对帧头计算 | 重新计算 |
 
 空负载心跳帧固定为 20 字节。所有多字节字段及 CRC 的字节序继续使用当前 BACP 实现规定的小端序。
+
+### 3.1 多设备槽位路由（param[0] = 板卡 ID）
+
+单台 Qt 上位机通过**单一 TCP 服务端端口**接收最多 8 个嵌入式客户端（每块 GD32H7 物理板一个客户端）连接。为区分各设备，约定：
+
+- 嵌入式心跳请求帧 `param[0]` 携带**板卡 ID**，取值 `1..8`（1 基），由每片固件的 `APP_NET_BOARD_ID` 配置（建议按硬件拨码/编译配置分别设定，禁止 8 片固件使用同一 ID）。
+- Qt 端 `BacpHeartbeatCodec::parseSlot()` 读取 `param[0]`，转换为 0 基槽位 `slot = boardId - 1`（范围 0..7），作为该设备的路由键。
+- `DeviceConnectionService` 按 `slot` 把连接状态、原始业务数据路由到对应工位卡片（`#1..#8` 对应 slot 0..7）。
+- 该字段为**协议双端同步字段**：Qt 端解析与嵌入式端填充必须一致，改动需两端同步并更新本文档。
+
+### 3.2 按槽位落库（slot 写入结果表）
+
+为避免 8 个工位的测试数据相互混淆，结果库以 0 基 `slot` 作为工位区分键：
+
+- `sub_task`（每只继电器一次执行）增加 `slot INTEGER DEFAULT -1` 列，记录该子任务归属的槽位。
+  - 由 `TaskExecuteView::onTestStarted(int slot)` 在启动执行时写入：关联批次号（`lotNumber`，作为 `calib_task_id` 关联键）、`test_case_id`、`relay_sn`（样品编号）、`cycle_count`（`rounds`）与开始时间。
+  - 由 `TaskExecuteView::onTestFinished(int slot, bool)` 在结束时调用 `SubTaskRepo::markFinished()` 写入 `result`/`pass_count`/`fail_count`/`fail_items` 与完成时间。
+- `measure_record`（每条测量值）增加 `slot INTEGER DEFAULT -1` 列，记录该测量值归属的槽位。
+  - 由 `TaskExecuteView::onMeasurement(int slot, int channel, int itemType, double value, const QString &unit)` 写入：绑定当前槽位 `m_slotSubTaskId[slot]` 对应的 `sub_task_id`，并落库 `value`/`unit`/`item_name`/`cycle_no`。
+- 旧库通过 `Schema.cpp` 的 `ALTER TABLE ... ADD COLUMN slot` 幂等迁移；新库由 `db/schema.sql` 建表自带 `[idx]_slot` 索引。
+- `slot == -1` 表示未绑定位（兼容早期单设备无槽位数据的记录）。
 
 ## 4. 时间参数
 
@@ -43,11 +65,12 @@
 
 ## 5. 分层职责
 
-- Qt `TcpLink`：只负责 TCP 原始字节收发，不解析协议。
-- Qt `BacpHeartbeatCodec`：负责心跳帧的粘包、拆包、CRC 校验和应答组包。
-- Qt `DeviceConnectionService`：把收到的原始字节交给心跳编解码器，并发送生成的应答。
-- Embedded `app_net`：负责定时发送心跳、识别应答、超时断开及自动重连。
+- Qt `TcpLink`：单一 TCP 服务端、多客户端模式，只负责原始字节收发，不解析协议，保留所有嵌入式客户端 socket。
+- Qt `BacpHeartbeatCodec`：负责心跳帧的粘包、拆包、CRC 校验、应答组包，并从心跳帧解析板卡 ID（`parseSlot`）。
+- Qt `DeviceConnectionService`：管理多路客户端会话，把收到的原始字节交给各路独立的心跳编解码器，按解析出的 `slot` 把连接状态与业务数据路由到对应工位卡片，并发送生成的应答。
+- Embedded `app_net`：负责定时发送心跳（含 `param[0]=APP_NET_BOARD_ID`）、识别应答、超时断开及自动重连。
 - Embedded `bus_protocol`：负责统一 BACP 封包、流式解析和 CRC16。
+- Qt `TaskExecuteView`：按 `slot` 维护 8 张工位卡片，并在 `onTestStarted(slot)` / `onMeasurement(slot,...)` / `onTestFinished(slot,...)` 中把 `slot` 写入 `sub_task` / `measure_record`（经 `SubTaskRepo` / `MeasureRecordRepo`），实现多工位数据落库隔离。
 
 ## 6. 异常处理
 

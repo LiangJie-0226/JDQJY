@@ -22,6 +22,7 @@
 #include "service/ReportService.h"
 #include "service/TestCaseService.h"
 #include "service/RelayTestProfileService.h"
+#include "service/RelayTestCommandService.h"
 #include "util/Logger.h"
 #include "util/Settings.h"
 #include "util/ThemeManager.h"
@@ -278,8 +279,9 @@ void MainWindow::showEvent(QShowEvent *e)
  */
 void MainWindow::setupServices()
 {
-    /* 当前阶段只创建TCP连接服务，不创建任何BACP或继电器测试业务对象。 */
+    /* 连接服务只维护TCP；继电器命令服务负责BACP业务帧编码与发送。 */
     m_connection = new DeviceConnectionService(this);
+    m_relayTestCommand = new RelayTestCommandService(m_connection, this);
     m_templateSvc = new TemplateService(this);
     m_historySvc = new HistoryService(this);
     m_reportSvc = new ReportService(this);
@@ -602,16 +604,22 @@ void MainWindow::appendConnectionLog(const QString &category,
                  message));
 }
 
-/** @brief 显示嵌入式到Qt方向的原始字节。 */
-void MainWindow::onRawDataReceived(const QByteArray &data)
+/** @brief 显示嵌入式到Qt方向的原始字节，按槽位区分设备。 */
+void MainWindow::onRawDataReceived(int slot, const QByteArray &data)
 {
-    appendCommunicationLog(QStringLiteral("客户端 → 服务端"), data);
+    const QString tag = slot >= 0
+        ? QStringLiteral("客户端#%1 → 服务端").arg(slot + 1)
+        : QStringLiteral("客户端 → 服务端");
+    appendCommunicationLog(tag, data);
 }
 
-/** @brief 显示Qt到嵌入式方向的原始字节。 */
-void MainWindow::onRawDataSent(const QByteArray &data)
+/** @brief 显示Qt到嵌入式方向的原始字节，按槽位区分设备。 */
+void MainWindow::onRawDataSent(int slot, const QByteArray &data)
 {
-    appendCommunicationLog(QStringLiteral("服务端 → 客户端"), data);
+    const QString tag = slot >= 0
+        ? QStringLiteral("服务端 → 客户端#%1").arg(slot + 1)
+        : QStringLiteral("服务端 → 客户端");
+    appendCommunicationLog(tag, data);
 }
 
 /**
@@ -691,21 +699,34 @@ void MainWindow::onCreateTaskRequested()
 }
 
 /**
- * @brief 响应「开始执行」：检查设备连接状态。
- *
- * 当前阶段只验证 TCP 连接，不读取配置、不编码协议，也不发送测试命令。
+ * @brief 响应「开始执行」：向当前工位下发BACP老化联调开始命令。
  */
 void MainWindow::onStartExecutionRequested()
 {
-    // 先检查设备连接状态
-    if (!m_connection->isConnected()) {
-        QMessageBox::information(this, tr("未连接"),
-            tr("设备未连接 — 请先启动 MockDevice 或检查网络。"));
+    const int slot = m_taskExec->currentSlot();
+    if (slot < 0 || !m_connection->isConnected(slot)) {
+        statusBar()->showMessage(tr("当前工位未连接，无法开始任务"), 5000);
         return;
     }
-    /* 当前阶段只验证TCP连接，不读取配置、不编码协议，也不发送测试命令。 */
-    QMessageBox::information(this, tr("基础链路已连接"),
-        tr("服务端与客户端连接正常；当前版本尚未接入测试业务。"));
+
+    const RelayTestProfile &profile = m_taskExec->currentProfile();
+    if (profile.caseRule.mode != RelayCaseRule::Mode::Aging) {
+        statusBar()->showMessage(tr("当前阶段只接通老化试验开始命令"), 5000);
+        return;
+    }
+
+    static quint32 nextTaskId = 1U;
+    QString errorText;
+    const quint32 taskId = nextTaskId++;
+    if (!m_relayTestCommand->startAgingTest(slot, taskId, &errorText)) {
+        statusBar()->showMessage(errorText, 5000);
+        return;
+    }
+
+    m_taskExec->onTestStarted(slot);
+    statusBar()->showMessage(
+        tr("已向工位 #%1 下发老化任务，任务号=%2").arg(slot + 1).arg(taskId),
+        5000);
 }
 
 /** @brief 响应「导出结果」（当前为占位提示，功能未上线）。 */
@@ -716,26 +737,36 @@ void MainWindow::onExportResultsRequested()
 
 /**
  * @brief 设备连接状态变化：记录链路日志并在状态栏提示。
+ * @param slot 设备槽位(0..N-1，-1表示未定位)
  * @param connected true 已连接，false 已断开
  */
-void MainWindow::onConnectionStateChanged(bool connected)
+void MainWindow::onConnectionStateChanged(int slot, bool connected)
 {
-    appendConnectionLog(QStringLiteral("CLIENT"),
+    const QString who = slot >= 0
+        ? QStringLiteral("CLIENT#%1").arg(slot + 1)
+        : QStringLiteral("CLIENT");
+    appendConnectionLog(who,
                         connected
                             ? QStringLiteral("客户端已连接")
                             : QStringLiteral("客户端已断开，服务端继续等待自动重连"));
-    statusBar()->showMessage(connected ? tr("TCP客户端已连接")
-                                       : tr("客户端已断开，服务端继续等待重连"),
-                             3000);
+    if (slot >= 0) {
+        statusBar()->showMessage(connected
+            ? tr("TCP客户端 #%1 已连接").arg(slot + 1)
+            : tr("客户端 #%1 已断开，服务端继续等待重连").arg(slot + 1), 3000);
+    }
 }
 
 /**
  * @brief 处理网络错误：写日志、记链路日志并在状态栏提示 5 秒。
+ * @param slot 设备槽位(未定位时为-1)
  * @param msg 错误描述文本
  */
-void MainWindow::onErrorOccurred(const QString &msg)
+void MainWindow::onErrorOccurred(int slot, const QString &msg)
 {
     Logger::error("MainWindow", msg);
-    appendConnectionLog(QStringLiteral("ERROR"), msg);
+    const QString who = slot >= 0
+        ? QStringLiteral("ERROR#%1").arg(slot + 1)
+        : QStringLiteral("ERROR");
+    appendConnectionLog(who, msg);
     statusBar()->showMessage("错误: " + msg, 5000);
 }

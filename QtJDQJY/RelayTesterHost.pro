@@ -30,20 +30,26 @@ SOURCES += \
     src/comm/DeviceConnectionService.cpp \
     src/comm/TcpLink.cpp \
     src/model/Measurement.cpp \
+    src/model/SubTask.cpp \
+    src/model/MeasureRecord.cpp \
     src/model/TestSession.cpp \
     src/persist/Database.cpp \
     src/persist/Schema.cpp \
     src/persist/Repository/ResultRepo.cpp \
     src/persist/Repository/SessionRepo.cpp \
+    src/persist/Repository/SubTaskRepo.cpp \
+    src/persist/Repository/MeasureRecordRepo.cpp \
     src/persist/Repository/SystemConfigAuditRepo.cpp \
     src/persist/Repository/SystemConfigRepo.cpp \
     src/persist/Repository/TemplateRepo.cpp \
     src/persist/Repository/TestCaseRepo.cpp \
     src/persist/Repository/UserRepo.cpp \
     src/protocol/BacpHeartbeatCodec.cpp \
+    src/protocol/BacpRelayTestCodec.cpp \
     src/service/AuthService.cpp \
     src/service/HistoryService.cpp \
     src/service/RelayTestProfileService.cpp \
+    src/service/RelayTestCommandService.cpp \
     src/service/ReportService.cpp \
     src/service/TemplateService.cpp \
     src/service/TestCaseService.cpp \
@@ -74,6 +80,8 @@ HEADERS += \
     src/comm/LinkBase.h \
     src/comm/TcpLink.h \
     src/model/Measurement.h \
+    src/model/SubTask.h \
+    src/model/MeasureRecord.h \
     src/model/RelayTemplate.h \
     src/model/RelayTestProfile.h \
     src/model/TemplateCaseMetricSelection.h \
@@ -87,15 +95,19 @@ HEADERS += \
     src/persist/Schema.h \
     src/persist/Repository/ResultRepo.h \
     src/persist/Repository/SessionRepo.h \
+    src/persist/Repository/SubTaskRepo.h \
+    src/persist/Repository/MeasureRecordRepo.h \
     src/persist/Repository/SystemConfigAuditRepo.h \
     src/persist/Repository/SystemConfigRepo.h \
     src/persist/Repository/TemplateRepo.h \
     src/persist/Repository/TestCaseRepo.h \
     src/persist/Repository/UserRepo.h \
     src/protocol/BacpHeartbeatCodec.h \
+    src/protocol/BacpRelayTestCodec.h \
     src/service/AuthService.h \
     src/service/HistoryService.h \
     src/service/RelayTestProfileService.h \
+    src/service/RelayTestCommandService.h \
     src/service/ReportService.h \
     src/service/TemplateService.h \
     src/service/TestCaseService.h \

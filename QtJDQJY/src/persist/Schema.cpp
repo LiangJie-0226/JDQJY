@@ -87,6 +87,21 @@ bool Schema::ensureInitialized(const QString &dbPath, QString *error)
         Logger::info("Schema", "template_item 旧结构已删除，相关表将重建");
     }
 
+    // 迁移③：sub_task / measure_record 新增 slot 列（多设备槽位路由，0基）
+    // 已上线库无 slot 列，ALTER TABLE 幂等追加；新库由 schema.sql 建表自带。
+    auto q3 = db->exec(
+        "SELECT COUNT(*) FROM pragma_table_info('sub_task') WHERE name='slot'");
+    if (q3.next() && q3.value(0).toInt() == 0) {
+        db->exec("ALTER TABLE sub_task ADD COLUMN slot INTEGER DEFAULT -1");
+        Logger::info("Schema", "sub_task 已追加 slot 列");
+    }
+    auto q4 = db->exec(
+        "SELECT COUNT(*) FROM pragma_table_info('measure_record') WHERE name='slot'");
+    if (q4.next() && q4.value(0).toInt() == 0) {
+        db->exec("ALTER TABLE measure_record ADD COLUMN slot INTEGER DEFAULT -1");
+        Logger::info("Schema", "measure_record 已追加 slot 列");
+    }
+
     for (const QString &sql : createStatements())
         db->exec(sql);
     for (const QString &sql : seedStatements())

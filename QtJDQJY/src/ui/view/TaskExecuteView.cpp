@@ -6,6 +6,9 @@
 
 #include "service/RelayTestProfileService.h"
 #include "ui/widget/RelayWorkstationCard.h"
+#include "persist/Repository/SubTaskRepo.h"
+#include "persist/Repository/MeasureRecordRepo.h"
+#include "persist/Database.h"
 
 #include <QFrame>
 #include <QGridLayout>
@@ -89,6 +92,8 @@ TaskExecuteView::TaskExecuteView(RelayTestProfileService *profileService,
     : QWidget(parent)
     , m_profileService(profileService)
     , m_validationTimer(new QTimer(this))
+    , m_subTaskRepo(new SubTaskRepo(this))
+    , m_measureRepo(new MeasureRecordRepo(this))
 {
     m_validationTimer->setInterval(500);
     connect(m_validationTimer, &QTimer::timeout, this, &TaskExecuteView::advanceValidation);
@@ -500,32 +505,60 @@ void TaskExecuteView::setPlan(const TestPlan &plan)
     reloadCatalog();
 }
 
-void TaskExecuteView::onConnectionStateChanged(bool connected)
+void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
 {
-    m_deviceConnected = connected;
+    /* 仅处理本视图管理的槽位范围。 */
+    if (slot < 0 || slot >= m_cards.size())
+        return;
+
+    m_slotConnected[slot] = connected;
+    /* 当前选中槽位的状态同步到快捷状态变量，保持单设备逻辑兼容。 */
+    if (slot == m_currentSlot)
+        m_deviceConnected = connected;
+
     if (!connected && m_validationTimer->isActive())
         cancelValidation();
-    m_actionButton->setEnabled(connected && !m_running);
+
+    /* 仅根据当前选中槽位的连接状态控制开始执行按钮。 */
+    if (slot == m_currentSlot)
+        m_actionButton->setEnabled(connected && !m_running);
+
     if (!connected && !m_running) {
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Stopped,
-                                         QStringLiteral("设备未连接 · 等待通信恢复"));
+        m_cards[slot]->setState(RelayWorkstationCard::State::Stopped,
+                                QStringLiteral("设备未连接 · 等待通信恢复"));
     } else if (connected && !m_running && !m_validated) {
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Idle,
-                                         m_profileLoaded
-                                             ? QStringLiteral("配置已生成 · 待确认")
-                                             : QStringLiteral("已匹配 · 方案已加载"));
+        m_cards[slot]->setState(RelayWorkstationCard::State::Idle,
+                                m_profileLoaded
+                                    ? QStringLiteral("配置已生成 · 待确认")
+                                    : QStringLiteral("已匹配 · 方案已加载"));
     }
 }
 
-void TaskExecuteView::onTestStarted()
+void TaskExecuteView::onTestStarted(int slot)
 {
+    if (slot < 0 || slot >= m_cards.size())
+        slot = m_currentSlot;
     m_running = true;
     m_validated = false;
     m_actionButton->setEnabled(false);
     m_actionButton->setText(QStringLiteral("任务执行中"));
-    m_cards[m_currentSlot]->setEnergized(false);
-    m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Running,
-                                     QStringLiteral("执行 1/8 · %1").arg(executionStepText(1)));
+    m_cards[slot]->setEnergized(false);
+    m_cards[slot]->setState(RelayWorkstationCard::State::Running,
+                            QStringLiteral("执行 1/8 · %1").arg(executionStepText(1)));
+
+    /* 落库：为本次执行建立 sub_task 记录，写入槽位 slot（0基，对应板卡ID-1）。 */
+    auto *task = new SubTask(this);
+    /* TestPlan 未持有 calib_task_id，以批次号作为批次关联键（calib_task.calib_task_id）。 */
+    task->setCalibTaskId(m_plan.lotNumber.isEmpty()
+                             ? QStringLiteral("LOCAL") : m_plan.lotNumber);
+    task->setTestCaseId(m_plan.testCaseId);
+    task->setSlot(slot);
+    task->setRelaySn(m_cards[slot]->sampleCode());
+    task->setCycleCount(m_plan.rounds > 0 ? m_plan.rounds : 0);
+    task->setStartedAt(QDateTime::currentDateTime());
+    const QString id = m_subTaskRepo->insert(task);
+    if (!id.isEmpty())
+        m_slotSubTaskId[slot] = id;
 }
 
 void TaskExecuteView::onTestStateChanged(int state)
@@ -541,24 +574,56 @@ void TaskExecuteView::onTestStateChanged(int state)
     }
 }
 
-void TaskExecuteView::onMeasurement(int channel, int itemType, double value, const QString &unit)
+void TaskExecuteView::onMeasurement(int slot, int channel, int itemType,
+                                     double value, const QString &unit)
 {
-    Q_UNUSED(channel)
-    Q_UNUSED(itemType)
-    Q_UNUSED(value)
-    Q_UNUSED(unit)
+    if (slot < 0 || slot >= m_cards.size())
+        slot = m_currentSlot;
+
+    /* 落库：将实测值写入 measure_record，绑定所属槽位 slot。 */
+    const QString subTaskId = m_slotSubTaskId.value(slot);
+    if (subTaskId.isEmpty())
+        return;  // 该槽位尚未开始执行，丢弃孤立测量值
+
+    auto *rec = new MeasureRecord(this);
+    rec->setSubTaskId(subTaskId);
+    rec->setSlot(slot);
+    /* 当前业务测量帧尚未在协议层解析，channel/itemType 由上层调用方填充：
+     * 这里复用 measure_record.cycle_no 承载轮次号（channel），item_name
+     * 以 "item_<itemType>" 快照，待协议层落地后可替换为真实指标名与轮次。 */
+    rec->setCycleNo(channel);
+    rec->setItemName(QStringLiteral("item_%1").arg(itemType));
+    rec->setUnit(unit);
+    rec->setValue(value);
+    rec->setResult(QStringLiteral("PENDING"));
+    m_measureRepo->insert(rec);
+    rec->deleteLater();
 }
 
-void TaskExecuteView::onTestFinished(bool overallPass)
+void TaskExecuteView::onTestFinished(int slot, bool overallPass)
 {
+    if (slot < 0 || slot >= m_cards.size())
+        slot = m_currentSlot;
     m_running = false;
     m_validated = false;
-    m_cards[m_currentSlot]->setEnergized(false);
-    m_cards[m_currentSlot]->setState(
+    m_cards[slot]->setEnergized(false);
+    m_cards[slot]->setState(
         overallPass ? RelayWorkstationCard::State::Completed
                     : RelayWorkstationCard::State::Failed,
         overallPass ? QStringLiteral("执行完成 · 测试通过")
                     : QStringLiteral("执行完成 · 测试不合格"));
     m_actionButton->setText(QStringLiteral("▶ 校验并开始任务"));
     m_actionButton->setEnabled(m_deviceConnected);
+
+    /* 落库：更新该槽位 sub_task 结论与计数。 */
+    const QString subTaskId = m_slotSubTaskId.value(slot);
+    if (!subTaskId.isEmpty()) {
+        const int passCount = overallPass ? qMax(1, m_plan.rounds) : 0;
+        const int failCount = overallPass ? 0 : qMax(1, m_plan.rounds);
+        m_subTaskRepo->markFinished(
+            subTaskId,
+            overallPass ? QStringLiteral("PASS") : QStringLiteral("FAIL"),
+            passCount, failCount, overallPass ? 0 : 1);
+        m_slotSubTaskId.remove(slot);
+    }
 }

@@ -26,6 +26,23 @@ public:
     /** @brief 构造测试或诊断使用的空负载BACP心跳请求。 */
     static QByteArray buildHeartbeatRequest(quint8 sequence);
 
+    /**
+     * @brief 从心跳帧中解析嵌入式上报的板卡槽位(设备号)。
+     * @param frame 已校验完整的BACP心跳帧字节。
+     * @param[out] slot 输出 0 基槽位 0..N-1；解析失败或字段缺失时置为 -1。
+     * @return 成功解析返回 true。
+     *
+     * 约定：心跳帧头 param[0] (帧偏移 8 的 param 区首字节) 携带 1 基板卡 ID(1..8)，
+     * 解析时转换为 0 基槽位(0..7)。与嵌入式端 bus_protocol 约定一致，属协议双端同步字段。
+     */
+    static bool parseSlot(const QByteArray &frame, int &slot);
+
+    /**
+     * @brief 取出最近一次 process() 解析到的板卡槽位，并清除待读取标志。
+     * @return 最近解析到的槽位 0..N-1；本帧未携带设备号时返回 -1。
+     */
+    int takeSlot();
+
 private:
     /** @brief 计算与嵌入式bus_protocol_crc16一致的CRC-16/MODBUS。 */
     static quint16 crc16(const QByteArray &data);
@@ -33,6 +50,8 @@ private:
     static QByteArray buildHeartbeatAck(const QByteArray &request);
 
     QByteArray m_receiveBuffer; ///< 保存TCP拆包后尚未接收完整的尾部字节。
+    int m_lastSlot = -1;        ///< process()最近一次解析到的板卡槽位。
+    bool m_slotPending = false; ///< 是否存在待上层读取的槽位。
 };
 
 #endif // BACPHEARTBEATCODEC_H

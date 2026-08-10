@@ -13,6 +13,7 @@ class HistoryService;
 class ReportService;
 class TestCaseService;
 class RelayTestProfileService;
+class RelayTestCommandService;
 
 class TaskExecuteView;
 class TemplateView;
@@ -64,21 +65,23 @@ private slots:
 
     /**
      * @brief 设备连接状态变化时在底部状态栏显示简要提示。
+     * @param slot 设备槽位(0..N-1，-1表示未定位)
      * @param connected true 表示设备已连接，false 表示断开
      */
-    void onConnectionStateChanged(bool connected);
+    void onConnectionStateChanged(int slot, bool connected);
 
     /**
      * @brief 接收并记录错误信息，同时在状态栏显示5秒提示。
+     * @param slot 设备槽位(未定位时为-1)
      * @param msg 错误描述文本
      */
-    void onErrorOccurred(const QString &msg);
+    void onErrorOccurred(int slot, const QString &msg);
 
     /** @brief 把客户端发来的原始字节追加到临时通信日志窗口。 */
-    void onRawDataReceived(const QByteArray &data);
+    void onRawDataReceived(int slot, const QByteArray &data);
 
     /** @brief 把Qt发出的原始字节追加到临时通信日志窗口。 */
-    void onRawDataSent(const QByteArray &data);
+    void onRawDataSent(int slot, const QByteArray &data);
 
 private:
     /**
@@ -138,6 +141,7 @@ private:
 
     // 业务服务
     DeviceConnectionService *m_connection = nullptr; ///< Qt TCP服务端连接管理。
+    RelayTestCommandService *m_relayTestCommand = nullptr; ///< BACP继电器任务命令服务。
     TemplateService *m_templateSvc = nullptr;  ///< 型号库 CRUD
     HistoryService  *m_historySvc = nullptr;   ///< 历史记录搜索
     ReportService   *m_reportSvc = nullptr;    ///< 报告渲染/导出

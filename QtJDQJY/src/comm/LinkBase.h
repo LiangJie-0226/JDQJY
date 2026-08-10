@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QByteArray>
 #include <QString>
+/* QTcpSocket前向声明，用于多客户端链路按socket区分。 */
+class QTcpSocket;
 
 /**
  * @file LinkBase.h
@@ -44,17 +46,15 @@ public:
     virtual bool isOpen() const = 0;
 
     /**
-     * @brief 向链路写入数据
+     * @brief 向指定嵌入式客户端写入数据（多客户端链路通用接口）
+     * @param socket 目标客户端套接字，单客户端链路可忽略
      * @param data 待发送的字节数据
      * @return bool 写入成功返回 true
      */
-    virtual bool write(const QByteArray &data) = 0;
+    virtual bool write(QTcpSocket *socket, const QByteArray &data) = 0;
 
 signals:
-    void connected();                           ///< 链路已连接信号
-    void disconnected();                        ///< 链路已断开信号
     void errorOccurred(const QString &message); ///< 错误发生信号，携带错误描述
-    void dataReceived(const QByteArray &data);  ///< 收到数据信号
 };
 
 #endif // LINKBASE_H

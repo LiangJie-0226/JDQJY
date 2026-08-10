@@ -209,6 +209,7 @@ CREATE TABLE IF NOT EXISTS sub_task (
     calib_task_id TEXT     NOT NULL,                   -- 关联 calib_task.calib_task_id
     test_case_id  INTEGER,                             -- 覆盖父任务测试案例（NULL=沿用父任务）
     relay_sn      TEXT,                                -- 继电器铭牌序号
+    slot          INTEGER  DEFAULT -1,                 -- 槽位（0基，对应板卡ID-1；-1=未绑定）
     cycle_count   INTEGER  DEFAULT 0,                  -- 实际已执行轮次数
     pass_count    INTEGER  DEFAULT 0,                  -- 合格轮次数
     fail_count    INTEGER  DEFAULT 0,                  -- 不合格轮次数
@@ -225,6 +226,7 @@ CREATE TABLE IF NOT EXISTS sub_task (
 
 CREATE INDEX IF NOT EXISTS idx_sub_task_task   ON sub_task(calib_task_id);
 CREATE INDEX IF NOT EXISTS idx_sub_task_result ON sub_task(result);
+CREATE INDEX IF NOT EXISTS idx_sub_task_slot   ON sub_task(slot);
 
 -- ============================================================
 -- 测量记录表（子任务每轮次每测试项的实测值）
@@ -243,6 +245,7 @@ CREATE TABLE IF NOT EXISTS measure_record (
     std_max_snap      REAL,                            -- 标准上限快照（NULL=无上限要求）
     value             REAL,                            -- 实测值
     result            TEXT     DEFAULT 'PENDING',      -- PENDING / PASS / FAIL
+    slot              INTEGER  DEFAULT -1,             -- 槽位（0基，对应板卡ID-1；-1=未绑定）
     created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (sub_task_id)
         REFERENCES sub_task(sub_task_id)               ON DELETE CASCADE,
@@ -253,6 +256,7 @@ CREATE TABLE IF NOT EXISTS measure_record (
 CREATE INDEX IF NOT EXISTS idx_measure_sub    ON measure_record(sub_task_id);
 CREATE INDEX IF NOT EXISTS idx_measure_cycle  ON measure_record(sub_task_id, cycle_no);
 CREATE INDEX IF NOT EXISTS idx_measure_result ON measure_record(result);
+CREATE INDEX IF NOT EXISTS idx_measure_slot   ON measure_record(slot);
 
 -- ============================================================
 -- 系统配置表（键值对，配置键为自然主键）

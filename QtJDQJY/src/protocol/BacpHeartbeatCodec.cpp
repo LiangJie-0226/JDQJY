@@ -18,6 +18,7 @@ constexpr quint8 kIsAck = 0x02U;             ///< flags.bit1：当前帧是应�
 constexpr qsizetype kHeaderSize = 18;        ///< 不含CRC的固定帧头长度。
 constexpr qsizetype kCrcSize = 2;            ///< 帧尾CRC长度。
 constexpr qsizetype kMaximumPayload = 2048;  ///< 与嵌入式BACP最大负载保持一致。
+constexpr int kMaxSlots = 8;                 ///< 单台上位机支持的最大嵌入式设备数量。
 }
 
 /** @brief 丢弃当前连接遗留的半帧，避免新客户端继承旧字节。 */
@@ -76,11 +77,43 @@ QByteArray BacpHeartbeatCodec::process(const QByteArray &data)
         const bool isHeartbeat = quint8(frame.at(2)) == kHeartbeat;
         const bool isGlobal = quint8(frame.at(5)) == kGlobalChannel;
         const bool requestsAck = (quint8(frame.at(6)) & kAckRequired) != 0U;
-        if (isHeartbeat && isGlobal && requestsAck)
+        if (isHeartbeat && isGlobal && requestsAck) {
+            int slot = -1;
+            /* 缓存设备号，供上层按slot路由到对应工位卡片。 */
+            if (parseSlot(frame, slot)) {
+                m_lastSlot = slot;
+                m_slotPending = true;
+            }
             responses.append(buildHeartbeatAck(frame));
+        }
     }
 
     return responses;
+}
+
+/** @brief 取出最近解析到的槽位并清除待读取标志。 */
+int BacpHeartbeatCodec::takeSlot()
+{
+    if (!m_slotPending)
+        return -1;
+    m_slotPending = false;
+    return m_lastSlot;
+}
+
+/** @brief 从已校验完整帧的 param[0] 解析板卡槽位。 */
+bool BacpHeartbeatCodec::parseSlot(const QByteArray &frame, int &slot)
+{
+    /* 帧头param区至少需9字节(偏移0..8)才能取到param[0]。 */
+    if (frame.size() < kHeaderSize)
+        return false;
+    /* 约定：嵌入式心跳帧 param[0] 携带 1 基板卡 ID(1..8)，转 0 基槽位(0..7)。 */
+    const int boardId = quint8(frame.at(8));
+    if (boardId < 1 || boardId > kMaxSlots) {
+        slot = -1;
+        return false;
+    }
+    slot = boardId - 1;
+    return true;
 }
 
 /** @brief 生成固定20字节的空负载心跳请求，供自动测试复用。 */

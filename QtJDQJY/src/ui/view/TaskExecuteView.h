@@ -3,9 +3,13 @@
 
 #include <QWidget>
 #include <QVector>
+#include <QMap>
+#include <QString>
 
 #include "model/RelayTestProfile.h"
 #include "model/TestPlan.h"
+#include "model/SubTask.h"
+#include "model/MeasureRecord.h"
 
 class QLabel;
 class QPushButton;
@@ -13,6 +17,8 @@ class QGridLayout;
 class QTimer;
 class RelayWorkstationCard;
 class RelayTestProfileService;
+class SubTaskRepo;
+class MeasureRecordRepo;
 
 /**
  * @file TaskExecuteView.h
@@ -46,6 +52,9 @@ public:
     /** @brief 返回当前数据库选择解析出的完整任务配置快照。 */
     const RelayTestProfile &currentProfile() const { return m_profile; }
 
+    /** @brief 返回当前选中工位（0基槽位）。 */
+    int currentSlot() const { return m_currentSlot; }
+
 public slots:
     /** @brief 重新读取数据库型号、案例关联和指标配置。 */
     void reloadCatalog();
@@ -64,17 +73,24 @@ public slots:
     /** @brief 根据测试控制器状态码更新当前卡片顶部执行过程。 */
     void onTestStateChanged(int state);
 
-    /** @brief 接收测量结果；当前界面阶段仅保留接口兼容。 */
-    void onMeasurement(int channel, int itemType, double value, const QString &unit);
+    /**
+     * @brief 接收某槽位测量结果并落库（measure_record 含 slot）。
+     * @param slot    槽位（0基，对应板卡ID-1）
+     * @param channel 通道号
+     * @param itemType 指标类型
+     * @param value   实测值
+     * @param unit    单位
+     */
+    void onMeasurement(int slot, int channel, int itemType, double value, const QString &unit);
 
-    /** @brief 测试开始时切换当前卡片为执行状态。 */
-    void onTestStarted();
+    /** @brief 第 slot 路测试开始：建立 sub_task 记录（含 slot）并切换卡片状态。 */
+    void onTestStarted(int slot);
 
-    /** @brief 测试结束时显示通过或失败结论。 */
-    void onTestFinished(bool overallPass);
+    /** @brief 第 slot 路测试结束：更新 sub_task 结论并写入落库。 */
+    void onTestFinished(int slot, bool overallPass);
 
-    /** @brief 更新设备连接状态及组合按钮可用性。 */
-    void onConnectionStateChanged(bool connected);
+    /** @brief 第 slot 路嵌入式设备连接状态变化，按槽位更新对应卡片。 */
+    void onConnectionStateChanged(int slot, bool connected);
 
 private:
     /** @brief 构建工作台整体布局。 */
@@ -123,7 +139,8 @@ private:
     bool m_singleMode = false;          ///< 是否为单台铺满模式
     bool m_validated = false;           ///< 当前工位是否已经校验通过
     bool m_running = false;             ///< 当前工位是否正在执行
-    bool m_deviceConnected = false;     ///< 嵌入式设备连接状态
+    bool m_deviceConnected = false;     ///< 当前选中槽位的嵌入式设备连接状态
+    QVector<bool> m_slotConnected = QVector<bool>(8, false);  ///< 各槽位连接状态
     bool m_profileLoaded = false;       ///< 型号、案例和指标是否成功解析
 
     QGridLayout *m_cardGrid = nullptr;  ///< 卡片网格布局
@@ -133,6 +150,10 @@ private:
     QLabel *m_currentSubtitle = nullptr;///< 电压、触点和样品摘要
     QPushButton *m_modeButton = nullptr;///< 单台/8工位切换按钮
     QPushButton *m_actionButton = nullptr; ///< 校验并开始任务按钮
+
+    SubTaskRepo *m_subTaskRepo = nullptr;       ///< sub_task 落库（含 slot）
+    MeasureRecordRepo *m_measureRepo = nullptr; ///< measure_record 落库（含 slot）
+    QMap<int, QString> m_slotSubTaskId;         ///< 各槽位当前执行 sub_task_id
 };
 
 #endif // TASKEXECUTEVIEW_H

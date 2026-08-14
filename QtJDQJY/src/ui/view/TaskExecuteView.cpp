@@ -958,3 +958,35 @@ void TaskExecuteView::onTestFinished(int slot,
     if (slot == m_currentSlot)
         refreshActionButton();
 }
+
+void TaskExecuteView::onStateChanged(int slot,
+                                     quint8 state,
+                                     quint8 stepOrder,
+                                     quint16 cycleIndex,
+                                     quint16 progressPermille)
+{
+    Q_UNUSED(stepOrder);
+    Q_UNUSED(cycleIndex);
+    if (slot < 0 || slot >= m_cards.size())
+        return;
+
+    SlotExecutionContext &context = m_slotContexts[slot];
+    if (!context.running && state >= 1U && state <= 8U)
+        return;
+
+    if (state == 9U) {
+        m_cards[slot]->setState(RelayWorkstationCard::State::Validated,
+                                QStringLiteral("已完成"));
+    } else if (state == 10U) {
+        m_cards[slot]->setState(RelayWorkstationCard::State::Failed,
+                                QStringLiteral("故障告警"));
+    } else if (state >= 1U && state <= 8U) {
+        const QString step = executionStepText(slot, state);
+        const QString progress = QStringLiteral("%1%")
+            .arg(double(progressPermille) / 10.0, 0, 'f', 1);
+        m_cards[slot]->setState(
+            RelayWorkstationCard::State::Running,
+            step.isEmpty() ? QStringLiteral("执行中 · %1").arg(progress)
+                           : QStringLiteral("%1 · %2").arg(step, progress));
+    }
+}

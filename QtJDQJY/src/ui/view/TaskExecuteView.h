@@ -84,6 +84,13 @@ public slots:
                         int completedCycles,
                         quint16 failMetricMask);
 
+    /** @brief 接收 STATE_CHANGED 事件并刷新卡片状态/步骤文本。 */
+    void onStateChanged(int slot,
+                        quint8 state,
+                        quint8 stepOrder,
+                        quint16 cycleIndex,
+                        quint16 progressPermille);
+
     /** @brief 第 slot 路嵌入式设备连接状态变化，按槽位更新对应卡片。 */
     void onConnectionStateChanged(int slot, bool connected);
 

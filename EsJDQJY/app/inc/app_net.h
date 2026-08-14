@@ -156,6 +156,9 @@ int32_t app_net_send_bytes(app_net_port_t port,
                            const uint8_t *data,
                            uint16_t len);
 
+/** @brief 返回指标结果队列满导致的累计丢弃数量。 */
+uint32_t app_net_relay_result_drop_count(void);
+
 /*
  * 函数名称：app_net_post_message
  * 功能说明：兼容旧接口，等价于 app_net_send(APP_NET_PORT_ACTIVE, type, payload)。

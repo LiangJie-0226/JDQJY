@@ -208,6 +208,10 @@ static volatile uint32_t s_active_task_id; /* 0为空闲，非0表示正在运�
 static volatile uint32_t s_last_task_id; /* 保存最近完成任务号用于幂等应答。 */
 static app_relay_test_result_handler_t s_result_handler; /* 当前指标输出回调。 */
 static void *s_result_context; /* 注册回调时由使用方提供的透明上下文。 */
+static app_relay_test_state_handler_t s_state_handler; /* 试验状态事件回调。 */
+static void *s_state_context;
+static app_relay_test_finished_handler_t s_finished_handler; /* 完成事件回调。 */
+static void *s_finished_context;
 static app_relay_test_config_t s_test_config; /* Qt最近一次完整下发的不可变配置快照。 */
 static uint8_t s_test_config_valid; /* 1表示s_test_config已经完成结构校验。 */
 
@@ -361,6 +365,35 @@ static void app_relay_test_publish_result(const app_relay_test_request_t *reques
     result.fault_flags = fault_flags;
     /* Note 97: 通过注册回调发布，算法层不感知串口和BACP传输细节。 */
     s_result_handler(&result, s_result_context);
+}
+
+/** @brief 统一发布试验状态事件；未注册回调时静默。 */
+static void app_relay_test_emit_state(const app_relay_test_request_t *request,
+                                      uint8_t state,
+                                      uint8_t step_order,
+                                      uint16_t cycle_index,
+                                      uint16_t progress_permille)
+{
+    if(s_state_handler != NULL) {
+        s_state_handler(request->task_id, request->mode, state, step_order,
+                        cycle_index, progress_permille, s_state_context);
+    }
+}
+
+/** @brief 统一发布试验完成事件；未注册回调时静默。 */
+static void app_relay_test_emit_finished(const app_relay_test_request_t *request,
+                                         uint8_t result,
+                                         uint8_t final_state,
+                                         uint16_t completed_cycles,
+                                         uint16_t pass_metric_mask,
+                                         uint16_t fail_metric_mask,
+                                         uint16_t fault_code)
+{
+    if(s_finished_handler != NULL) {
+        s_finished_handler(request->task_id, result, final_state,
+                           completed_cycles, pass_metric_mask,
+                           fail_metric_mask, fault_code, s_finished_context);
+    }
 }
 
 /** @brief 最长等待10秒，取得AMC131M02产生的第一份有效线圈物理量。 */
@@ -1077,6 +1110,7 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
     bsp_edge_capture_status_t capture_status;
     /* Note 219: cycle保存老化试验当前轮次。 */
     uint16_t cycle;
+    uint16_t completed_cycles = 0U;
     /* 正式配置使用Qt案例轮次；单板联调仍使用固件默认5轮。 */
     uint16_t aging_cycles = APP_RELAY_TEST_AGING_CYCLES;
 
@@ -1093,8 +1127,10 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
                        (unsigned long)request->task_id,
                        (unsigned int)request->mode,
                        (unsigned int)APP_RELAY_TEST_POWER_DELAY_MS);
+    app_relay_test_emit_state(request, BUS_RELAY_STATE_LOAD_CONFIG, 1U, 0U, 0U);
     /* Note 222: 当前用固定延时模拟Qt将程控电源设置到目标电压并稳定。 */
     vTaskDelay(pdMS_TO_TICKS(APP_RELAY_TEST_POWER_DELAY_MS));
+    app_relay_test_emit_state(request, BUS_RELAY_STATE_SAFETY_CHECK, 3U, 0U, 100U);
     /* Note 223: 线圈ADC没有有效数据时禁止闭合K0。 */
     if(app_relay_test_wait_coil_measurement(&measurement) == 0U) {
         /* Note 224: 记录终止原因后跳转统一清理出口。 */
@@ -1115,15 +1151,18 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
         app_relay_test_log("[继电器试验] 比较器捕获未启用，状态=%d，时间类指标无效\r\n",
                            (int)capture_status);
     }
+    app_relay_test_emit_state(request, BUS_RELAY_STATE_RUN_TEST, 6U, 1U, 300U);
 
     /* Note 229: 模式1执行NMOS持续闭合的单向步进升压流程。 */
     if(request->mode == APP_RELAY_TEST_MODE_STEP_VOLTAGE) {
         app_relay_test_run_step_voltage(request,
             (uint8_t)(capture_status == BSP_EDGE_CAPTURE_OK));
+        completed_cycles = 1U;
     /* Note 230: 模式2在额定电压下仅执行一轮闭合与断开。 */
     } else if(request->mode == APP_RELAY_TEST_MODE_RATED) {
         (void)app_relay_test_run_cycle(request, 1U,
             (uint8_t)(capture_status == BSP_EDGE_CAPTURE_OK), NULL);
+        completed_cycles = 1U;
     /* Note 231: 其余合法模式为老化试验，重复执行额定动作循环。 */
     } else {
         /* Note 232: 老化轮次从1开始，便于Qt直接显示当前进度。 */
@@ -1133,6 +1172,7 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
                 (uint8_t)(capture_status == BSP_EDGE_CAPTURE_OK), &statistics) == 0U) {
                 break;
             }
+            completed_cycles = cycle;
         }
         /* Note 234: 至少有一轮有效线圈数据时才计算平均值，避免除零。 */
         if(statistics.valid_count != 0U) {
@@ -1153,6 +1193,8 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
     }
 
 cleanup:
+    app_relay_test_emit_state(request, BUS_RELAY_STATE_FINALIZE, 8U,
+                              completed_cycles, 800U);
     /* Note 236: 无论正常结束还是goto异常退出，都先停止比较器捕获。 */
     if(bsp_edge_capture_is_active() != 0U) {
         bsp_edge_capture_stop();
@@ -1163,6 +1205,11 @@ cleanup:
     app_relay_test_log("[继电器试验] task=%lu mode=%u结束，NMOS和K0已断开\r\n",
                        (unsigned long)request->task_id,
                        (unsigned int)request->mode);
+    app_relay_test_emit_state(request, BUS_RELAY_STATE_COMPLETED, 9U,
+                              completed_cycles, 1000U);
+    app_relay_test_emit_finished(request, BUS_RELAY_METRIC_RESULT_UNKNOWN,
+                                 BUS_RELAY_STATE_COMPLETED, completed_cycles,
+                                 0U, 0U, 0U);
 }
 
 uint8_t app_relay_test_init(void)
@@ -1180,6 +1227,11 @@ uint8_t app_relay_test_init(void)
     s_result_handler = app_relay_test_serial_result_handler;
     /* Note 244: 默认串口处理器不需要用户上下文。 */
     s_result_context = NULL;
+    /* 默认不注册状态/完成回调，由网络层按需接管。 */
+    s_state_handler = NULL;
+    s_state_context = NULL;
+    s_finished_handler = NULL;
+    s_finished_context = NULL;
     /* 启动时没有Qt配置快照；CRC=0仍可用于单板串口联调。 */
     (void)memset(&s_test_config, 0, sizeof(s_test_config));
     s_test_config_valid = 0U;
@@ -1233,6 +1285,25 @@ void app_relay_test_set_result_handler(app_relay_test_result_handler_t handler,
     /* Note 248: 保存协议层或测试层提供的透明上下文。 */
     s_result_context = user_context;
     /* Note 249: 指针和上下文均写入完成后退出临界区。 */
+    taskEXIT_CRITICAL();
+}
+
+void app_relay_test_set_state_handler(app_relay_test_state_handler_t handler,
+                                      void *user_context)
+{
+    taskENTER_CRITICAL();
+    s_state_handler = handler;
+    s_state_context = user_context;
+    taskEXIT_CRITICAL();
+}
+
+void app_relay_test_set_finished_handler(
+    app_relay_test_finished_handler_t handler,
+    void *user_context)
+{
+    taskENTER_CRITICAL();
+    s_finished_handler = handler;
+    s_finished_context = user_context;
     taskEXIT_CRITICAL();
 }
 

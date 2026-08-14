@@ -16,6 +16,7 @@
  */
 #include "Application.h"
 #include "persist/Schema.h"
+#include "persist/Repository/CalibTaskRepo.h"
 #include "persist/Repository/UserRepo.h"
 #include "persist/Repository/SystemConfigRepo.h"
 #include "service/AuthService.h"
@@ -73,6 +74,10 @@ int main(int argc, char *argv[])
         // 从 system_config 表读取所有配置并同步到 INI
         Settings::instance()->syncSystemConfigFromDb();
         Logger::info("Main", "system_config 已同步到 INI");
+
+        // 掉电/异常退出恢复：残留未完成任务统一标记 ABORTED
+        CalibTaskRepo::recoverInterruptedTasks();
+        Logger::info("Main", "残留 PENDING/RUNNING 任务已恢复为 ABORTED");
     } else {
         Logger::error("Main", "数据库初始化失败：" + dbError);
         // 数据库失败时仍继续启动，登录界面会因查询失败给出提示

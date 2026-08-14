@@ -135,6 +135,11 @@ static bool verifyConnectionServiceLifecycle()
                           }, 1000),
                           QStringLiteral("连接服务未识别板卡ID并标记槽位在线")))
         return false;
+    if (!requireCondition(waitUntil([&]() {
+                              return embeddedClient.bytesAvailable() >= 20;
+                          }, 1000),
+                          QStringLiteral("初始心跳应答未及时到达")))
+        return false;
     embeddedClient.readAll(); // 丢弃初始心跳应答，避免影响后续字节比对。
     serviceReceived.clear();
 

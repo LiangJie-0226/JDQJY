@@ -945,11 +945,61 @@ void MainWindow::setupConnections()
                          const QString &subTaskId) {
         Q_UNUSED(testMode);
         m_taskExec->onTestStarted(slot, taskId, calibTaskId, subTaskId);
+        const RelayTestProfile &profile = m_taskExec->profileForSlot(slot);
+        m_sbSession->setText(QStringLiteral("任务 #%1").arg(taskId));
+        m_sbModel->setText(QStringLiteral("型号 %1")
+                               .arg(profile.templateCode.isEmpty()
+                                        ? QStringLiteral("—")
+                                        : profile.templateCode));
+        m_sbLot->setText(QStringLiteral("批次 %1").arg(calibTaskId.left(8)));
+        m_sbRound->setText(QStringLiteral("轮次 0/%1")
+                               .arg(profile.caseRule.cycleCount));
     });
     /* 任一启动阶段失败时，工作台统一恢复卡片选择和操作状态。 */
     connect(m_testWorkflow, &RelayTestWorkflowService::testStartFailed,
             this, [this](int slot, const QString &reason) {
         m_taskExec->onTestStartFailed(slot, reason);
+    });
+    connect(m_testWorkflow, &RelayTestWorkflowService::stateChanged,
+            this, [this](int slot,
+                         quint8 state,
+                         quint8 stepOrder,
+                         quint16 cycleIndex,
+                         quint16 progressPermille) {
+        m_taskExec->onStateChanged(slot, state, stepOrder,
+                                   cycleIndex, progressPermille);
+        m_sbRound->setText(QStringLiteral("轮次 %1 · %2%")
+                               .arg(cycleIndex)
+                               .arg(double(progressPermille) / 10.0, 0, 'f', 1));
+    });
+    connect(m_testWorkflow, &RelayTestWorkflowService::testFinished,
+            m_taskExec, [this](int slot,
+                               bool passed,
+                               int completedCycles,
+                               quint16 failMetricMask) {
+        m_taskExec->onTestFinished(slot, passed, completedCycles, failMetricMask);
+        m_sbRound->setText(QStringLiteral("轮次 %1 · 完成")
+                               .arg(completedCycles));
+    });
+    connect(m_testWorkflow, &RelayTestWorkflowService::powerAppliedRequired,
+            this, [this](int slot,
+                         quint32 taskId,
+                         quint32 requestId,
+                         qint32 targetVoltageMv,
+                         quint32 timeoutMs) {
+        Q_UNUSED(timeoutMs);
+        appendConnectionLog(
+            QStringLiteral("电源握手"),
+            QStringLiteral("工位#%1 任务%2 请求%3 目标%4 mV")
+                .arg(slot + 1)
+                .arg(taskId)
+                .arg(requestId)
+                .arg(targetVoltageMv));
+    });
+    connect(m_testWorkflow, &RelayTestWorkflowService::faultEventOccurred,
+            this, [this](int, quint32, quint16, const QString &message) {
+        appendConnectionLog(QStringLiteral("试验故障"), message);
+        statusBar()->showMessage(message, 5000);
     });
 
     // 设备连接状态同时转发给任务执行视图，控制「开始执行」按钮使能

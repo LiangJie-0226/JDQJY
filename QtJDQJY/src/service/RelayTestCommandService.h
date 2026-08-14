@@ -44,6 +44,15 @@ public:
                    const RelayTestProfile &profile,
                    QString *errorText = nullptr);
 
+    /** @brief 向指定槽位发送 POWER_APPLIED，回送电源到位结果。 */
+    bool sendPowerApplied(int slot,
+                          quint32 taskId,
+                          quint32 requestId,
+                          qint32 targetVoltageMv,
+                          qint32 actualVoltageMv,
+                          quint8 applied,
+                          QString *errorText = nullptr);
+
 signals:
     /** @brief MCU已接受任务，或确认该任务是已存在的幂等重复请求。 */
     void testStartAccepted(int slot, quint32 taskId, quint8 testMode);
@@ -53,6 +62,22 @@ signals:
     /** @brief 收到MCU异步指标结果，单位和值保持BACP定点定义。 */
     void metricResultReceived(int slot,
                               const BacpRelayTestCodec::MetricResult &result);
+
+    /** @brief 收到MCU异步状态事件。 */
+    void stateChangedReceived(int slot,
+                              const BacpRelayTestCodec::StateChanged &state);
+
+    /** @brief 收到MCU最终结论。 */
+    void testFinishedReceived(int slot,
+                              const BacpRelayTestCodec::TestFinished &finished);
+
+    /** @brief 收到MCU电源设置请求。 */
+    void powerRequestReceived(int slot,
+                              const BacpRelayTestCodec::PowerRequest &request);
+
+    /** @brief 收到MCU保护/流程故障事件。 */
+    void faultEventReceived(int slot,
+                            const BacpRelayTestCodec::FaultEvent &fault);
 
 private slots:
     /** @brief 将指定槽位TCP字节交给开始应答及指标结果流式解析器。 */

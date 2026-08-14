@@ -119,6 +119,35 @@ bool RelayTestCommandService::startTest(int slot,
     return true;
 }
 
+bool RelayTestCommandService::sendPowerApplied(int slot,
+                                               quint32 taskId,
+                                               quint32 requestId,
+                                               qint32 targetVoltageMv,
+                                               qint32 actualVoltageMv,
+                                               quint8 applied,
+                                               QString *errorText)
+{
+    if (m_connection == nullptr || !m_connection->isConnected(slot)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("当前工位的嵌入式客户端未连接");
+        return false;
+    }
+    const QByteArray frame = BacpRelayTestCodec::buildPowerApplied(
+        taskId, requestId, targetVoltageMv, actualVoltageMv, applied,
+        ++m_sequence);
+    if (frame.isEmpty()) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("POWER_APPLIED 编码失败");
+        return false;
+    }
+    if (!m_connection->sendRawData(slot, frame)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("POWER_APPLIED 发送失败");
+        return false;
+    }
+    return true;
+}
+
 void RelayTestCommandService::onRawDataReceived(int slot, const QByteArray &data)
 {
     /* [任务步骤11] 接收指定工位字节流，并从粘包/拆包数据中提取开始应答。 */
@@ -148,6 +177,14 @@ void RelayTestCommandService::onRawDataReceived(int slot, const QByteArray &data
     /* 先处理ACK以建立数据库子任务，再交付同一TCP包内可能紧随其后的指标。 */
     for (const BacpRelayTestCodec::MetricResult &result : decoded.metricResults)
         emit metricResultReceived(slot, result);
+    for (const BacpRelayTestCodec::StateChanged &state : decoded.stateChanges)
+        emit stateChangedReceived(slot, state);
+    for (const BacpRelayTestCodec::TestFinished &finished : decoded.testFinished)
+        emit testFinishedReceived(slot, finished);
+    for (const BacpRelayTestCodec::PowerRequest &request : decoded.powerRequests)
+        emit powerRequestReceived(slot, request);
+    for (const BacpRelayTestCodec::FaultEvent &fault : decoded.faultEvents)
+        emit faultEventReceived(slot, fault);
 }
 
 QString RelayTestCommandService::submitResultText(quint8 result)

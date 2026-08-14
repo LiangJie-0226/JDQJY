@@ -43,6 +43,9 @@ public:
      */
     static bool refreshSummary(const QString &taskId);
 
+    /** @brief 启动时把残留 PENDING/RUNNING 任务统一标记为 ABORTED。 */
+    static bool recoverInterruptedTasks();
+
 private:
     CalibTaskRepo() = delete;
 };

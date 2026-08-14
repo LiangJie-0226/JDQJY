@@ -145,6 +145,27 @@ typedef void (*app_relay_test_result_handler_t)(
     const app_relay_test_result_t *result,
     void *user_context);
 
+/** @brief 试验状态事件接收器，用于 BACP STATE_CHANGED 上送。 */
+typedef void (*app_relay_test_state_handler_t)(
+    uint32_t task_id,
+    uint8_t mode,
+    uint8_t state,
+    uint8_t step_order,
+    uint16_t cycle_index,
+    uint16_t progress_permille,
+    void *user_context);
+
+/** @brief 试验完成事件接收器，用于 BACP TEST_FINISHED 上送。 */
+typedef void (*app_relay_test_finished_handler_t)(
+    uint32_t task_id,
+    uint8_t result,
+    uint8_t final_state,
+    uint16_t completed_cycles,
+    uint16_t pass_metric_mask,
+    uint16_t fail_metric_mask,
+    uint16_t fault_code,
+    void *user_context);
+
 typedef enum
 {
     APP_RELAY_TEST_SUBMIT_OK = 0,             /**< 新任务已成功写入执行队列。 */
@@ -169,6 +190,14 @@ uint8_t app_relay_test_init(void);
  */
 void app_relay_test_set_result_handler(app_relay_test_result_handler_t handler,
                                        void *user_context);
+
+/** @brief 注册试验状态事件接收器；传NULL恢复默认空处理。 */
+void app_relay_test_set_state_handler(app_relay_test_state_handler_t handler,
+                                      void *user_context);
+
+/** @brief 注册试验完成事件接收器；传NULL恢复默认空处理。 */
+void app_relay_test_set_finished_handler(app_relay_test_finished_handler_t handler,
+                                         void *user_context);
 
 /**
  * @brief 保存Qt下发并已完成线路校验的测试配置快照。

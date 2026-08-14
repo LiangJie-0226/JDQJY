@@ -119,3 +119,18 @@ bool CalibTaskRepo::refreshSummary(const QString &taskId)
         " updated_at=CURRENT_TIMESTAMP WHERE calib_task_id=?",
         {passed, failed, progress, status, pending, taskId});
 }
+
+bool CalibTaskRepo::recoverInterruptedTasks()
+{
+    const bool subtasksUpdated = DaoHelper::execUpdate(
+        Database::instance(),
+        "UPDATE sub_task SET result='ABORTED', finished_at=CURRENT_TIMESTAMP"
+        " WHERE result='PENDING'",
+        {});
+    const bool tasksUpdated = DaoHelper::execUpdate(
+        Database::instance(),
+        "UPDATE calib_task SET status='ABORTED', end_time=CURRENT_TIMESTAMP"
+        " WHERE status IN ('PENDING','RUNNING')",
+        {});
+    return subtasksUpdated && tasksUpdated;
+}

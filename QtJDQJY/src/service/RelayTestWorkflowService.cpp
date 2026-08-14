@@ -158,6 +158,14 @@ RelayTestWorkflowService::RelayTestWorkflowService(
                 this, [this, slot](const QString &reason) {
             handlePowerPreparationFailed(slot, reason);
         });
+        connect(powerSupply, &PowerSupplyService::voltageReady,
+                this, [this, slot](double targetVoltageV, double measuredVoltageV) {
+            handlePowerRequestReady(slot, targetVoltageV, measuredVoltageV);
+        });
+        connect(powerSupply, &PowerSupplyService::preparationFailed,
+                this, [this, slot](const QString &reason) {
+            handlePowerRequestFailed(slot, reason);
+        });
         connect(powerSupply, &PowerSupplyService::logGenerated,
                 this, [this, slot](const QString &message) {
             emit logGenerated(QStringLiteral("卡槽%1电源").arg(slot + 1), message);
@@ -261,6 +269,15 @@ RelayTestWorkflowService::RelayTestWorkflowService(
                     .arg(measurementValid ? QStringLiteral("是") : QStringLiteral("否"))
                     .arg(result.faultFlags, 8, 16, QLatin1Char('0')));
         });
+
+        connect(m_command, &RelayTestCommandService::stateChangedReceived,
+                this, &RelayTestWorkflowService::handleStateChanged);
+        connect(m_command, &RelayTestCommandService::testFinishedReceived,
+                this, &RelayTestWorkflowService::handleTestFinished);
+        connect(m_command, &RelayTestCommandService::powerRequestReceived,
+                this, &RelayTestWorkflowService::handlePowerRequest);
+        connect(m_command, &RelayTestCommandService::faultEventReceived,
+                this, &RelayTestWorkflowService::handleFaultEvent);
     }
 }
 
@@ -542,4 +559,164 @@ void RelayTestWorkflowService::handleTestStartRejected(
             .arg(reason)
             .arg(taskId)
             .arg(result));
+}
+
+void RelayTestWorkflowService::handleStateChanged(
+    int slot,
+    const BacpRelayTestCodec::StateChanged &state)
+{
+    const auto active = m_activeTasks.constFind(state.taskId);
+    if (active == m_activeTasks.cend() || active->slot != slot) {
+        emit logGenerated(QStringLiteral("试验状态"),
+                          QStringLiteral("忽略未关联任务%1的状态事件")
+                              .arg(state.taskId));
+        return;
+    }
+    emit stateChanged(slot, state.state, state.stepOrder,
+                      state.cycleIndex, state.progressPermille);
+    emit logGenerated(QStringLiteral("试验状态"),
+                      QStringLiteral("工位#%1 任务=%2 状态=%3 步骤=%4 轮次=%5 进度=%6‰")
+                          .arg(slot + 1)
+                          .arg(state.taskId)
+                          .arg(state.state)
+                          .arg(state.stepOrder)
+                          .arg(state.cycleIndex)
+                          .arg(state.progressPermille));
+}
+
+void RelayTestWorkflowService::handleTestFinished(
+    int slot,
+    const BacpRelayTestCodec::TestFinished &finished)
+{
+    const auto active = m_activeTasks.find(finished.taskId);
+    if (active == m_activeTasks.end() || active->slot != slot) {
+        emit logGenerated(QStringLiteral("试验状态"),
+                          QStringLiteral("忽略未关联任务%1的完成事件")
+                              .arg(finished.taskId));
+        return;
+    }
+    const bool passed = finished.result == 1U;
+    emit testFinished(slot, passed, int(finished.completedCycles),
+                      finished.failMetricMask);
+    m_activeTasks.erase(active);
+    emit statusChanged(
+        QStringLiteral("工位 #%1 任务结束：%2，完成轮次=%3")
+            .arg(slot + 1)
+            .arg(passed ? QStringLiteral("通过") : QStringLiteral("不通过"))
+            .arg(finished.completedCycles));
+}
+
+void RelayTestWorkflowService::handlePowerRequest(
+    int slot,
+    const BacpRelayTestCodec::PowerRequest &request)
+{
+    const auto active = m_activeTasks.constFind(request.taskId);
+    if (active == m_activeTasks.cend() || active->slot != slot) {
+        emit logGenerated(QStringLiteral("试验状态"),
+                          QStringLiteral("忽略未关联任务%1的电源请求")
+                              .arg(request.taskId));
+        return;
+    }
+
+    PendingPowerRequest pending;
+    pending.taskId = request.taskId;
+    pending.requestId = request.requestId;
+    pending.targetVoltageMv = request.targetVoltageMv;
+    pending.timeoutMs = request.timeoutMs;
+    m_powerRequests.insert(slot, pending);
+
+    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
+    const double targetVoltageV = double(request.targetVoltageMv) / 1000.0;
+    if (powerSupply == nullptr
+        || !powerSupply->prepareVoltage(targetVoltageV)) {
+        m_powerRequests.remove(slot);
+        QString errorText;
+        (void)m_command->sendPowerApplied(
+            slot, request.taskId, request.requestId,
+            request.targetVoltageMv, 0, 0, &errorText);
+        emit powerAppliedRequired(slot, request.taskId, request.requestId,
+                                  request.targetVoltageMv, request.timeoutMs);
+        emit statusChanged(
+            QStringLiteral("工位 #%1 运行中电源请求启动失败：%2")
+                .arg(slot + 1)
+                .arg(errorText.isEmpty() ? QStringLiteral("电源服务不可用") : errorText));
+        return;
+    }
+
+    emit powerAppliedRequired(slot, request.taskId, request.requestId,
+                              request.targetVoltageMv, request.timeoutMs);
+    emit statusChanged(
+        QStringLiteral("工位 #%1 正在准备运行中电源 %2 V")
+            .arg(slot + 1)
+            .arg(targetVoltageV, 0, 'f', 3));
+}
+
+void RelayTestWorkflowService::handleFaultEvent(
+    int slot,
+    const BacpRelayTestCodec::FaultEvent &fault)
+{
+    const auto active = m_activeTasks.constFind(fault.taskId);
+    if (active == m_activeTasks.cend() || active->slot != slot) {
+        emit logGenerated(QStringLiteral("试验状态"),
+                          QStringLiteral("忽略未关联任务%1的故障事件")
+                              .arg(fault.taskId));
+        return;
+    }
+    const QString message =
+        QStringLiteral("工位#%1 任务%2 故障码0x%3 状态%4 步骤%5")
+            .arg(slot + 1)
+            .arg(fault.taskId)
+            .arg(fault.faultCode, 4, 16, QLatin1Char('0'))
+            .arg(fault.state)
+            .arg(fault.stepOrder);
+    emit faultEventOccurred(slot, fault.taskId, fault.faultCode, message);
+    emit logGenerated(QStringLiteral("试验故障"), message);
+}
+
+void RelayTestWorkflowService::handlePowerRequestReady(
+    int slot,
+    double targetVoltageV,
+    double measuredVoltageV)
+{
+    const auto request = m_powerRequests.find(slot);
+    if (request == m_powerRequests.end())
+        return;
+    const PendingPowerRequest pending = request.value();
+    m_powerRequests.erase(request);
+
+    const qint32 actualVoltageMv = qint32(measuredVoltageV * 1000.0);
+    QString errorText;
+    if (!m_command->sendPowerApplied(slot, pending.taskId, pending.requestId,
+                                     pending.targetVoltageMv,
+                                     actualVoltageMv, 1, &errorText)) {
+        emit statusChanged(
+            QStringLiteral("工位 #%1 电源到位但 POWER_APPLIED 发送失败：%2")
+                .arg(slot + 1).arg(errorText));
+        return;
+    }
+    emit logGenerated(
+        QStringLiteral("卡槽%1电源").arg(slot + 1),
+        QStringLiteral("运行中到压：目标%1 V，实测%2 V，已回送 POWER_APPLIED")
+            .arg(targetVoltageV, 0, 'f', 3)
+            .arg(measuredVoltageV, 0, 'f', 3));
+}
+
+void RelayTestWorkflowService::handlePowerRequestFailed(int slot,
+                                                        const QString &reason)
+{
+    const auto request = m_powerRequests.find(slot);
+    if (request == m_powerRequests.end())
+        return;
+    const PendingPowerRequest pending = request.value();
+    m_powerRequests.erase(request);
+
+    QString errorText;
+    (void)m_command->sendPowerApplied(
+        slot, pending.taskId, pending.requestId,
+        pending.targetVoltageMv, 0, 0, &errorText);
+    emit statusChanged(
+        QStringLiteral("工位 #%1 运行中电源准备失败：%2")
+            .arg(slot + 1).arg(reason));
+    emit faultEventOccurred(slot, pending.taskId, 0U,
+                            QStringLiteral("运行中电源准备失败：%1").arg(reason));
 }

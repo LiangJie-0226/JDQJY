@@ -16,6 +16,7 @@
 #include <QList>
 
 #include "model/RelayTestProfile.h"
+#include "protocol/BacpRelayTestCodec.h"
 
 class DeviceConnectionService;
 class PowerSupplyService;
@@ -94,6 +95,32 @@ signals:
     /** @brief 供独立通信日志窗口显示的分类日志。 */
     void logGenerated(const QString &category, const QString &message);
 
+    /** @brief MCU 状态事件，工作台按槽位刷新 8 步流程。 */
+    void stateChanged(int slot,
+                      quint8 state,
+                      quint8 stepOrder,
+                      quint16 cycleIndex,
+                      quint16 progressPermille);
+
+    /** @brief MCU 最终结论，工作台闭合数据库任务。 */
+    void testFinished(int slot,
+                      bool passed,
+                      int completedCycles,
+                      quint16 failMetricMask);
+
+    /** @brief MCU 请求设置程控电源，业务层需要回 POWER_APPLIED。 */
+    void powerAppliedRequired(int slot,
+                              quint32 taskId,
+                              quint32 requestId,
+                              qint32 targetVoltageMv,
+                              quint32 timeoutMs);
+
+    /** @brief MCU 保护/流程故障事件。 */
+    void faultEventOccurred(int slot,
+                            quint32 taskId,
+                            quint16 faultCode,
+                            const QString &message);
+
     /** @brief 底层服务错误，主窗口可统一写入应用日志。 */
     void errorOccurred(const QString &message);
 
@@ -117,6 +144,15 @@ private:
         QString calibTaskId;       ///< calib_task UUID。
         QString subTaskId;         ///< sub_task UUID。
         RelayTestProfile profile;  ///< 启动时冻结的判定规则。
+    };
+
+    /** @brief 运行中等待 Qt 电源到位的请求。 */
+    struct PendingPowerRequest
+    {
+        quint32 taskId = 0U;
+        quint32 requestId = 0U;
+        qint32 targetVoltageMv = 0;
+        quint32 timeoutMs = 0U;
     };
 
     /** @brief 指定卡槽电源到压后，仅向该卡槽下发BACP START_TEST命令。 */
@@ -146,6 +182,30 @@ private:
                                  quint8 result,
                                  const QString &reason);
 
+    /** @brief 处理 MCU 状态事件。 */
+    void handleStateChanged(int slot,
+                            const BacpRelayTestCodec::StateChanged &state);
+
+    /** @brief 处理 MCU 最终结论。 */
+    void handleTestFinished(int slot,
+                            const BacpRelayTestCodec::TestFinished &finished);
+
+    /** @brief 处理 MCU 电源设置请求。 */
+    void handlePowerRequest(int slot,
+                            const BacpRelayTestCodec::PowerRequest &request);
+
+    /** @brief 处理 MCU 故障事件。 */
+    void handleFaultEvent(int slot,
+                          const BacpRelayTestCodec::FaultEvent &fault);
+
+    /** @brief 运行中电源到压后回送 POWER_APPLIED。 */
+    void handlePowerRequestReady(int slot,
+                                 double targetVoltageV,
+                                 double measuredVoltageV);
+
+    /** @brief 运行中电源准备失败后回送 applied=0。 */
+    void handlePowerRequestFailed(int slot, const QString &reason);
+
     DeviceConnectionService *m_connection = nullptr; ///< TCP设备连接服务。
     RelayTestCommandService *m_command = nullptr;     ///< BACP开始命令服务。
     QList<PowerSupplyService *> m_powerSupplies;       ///< 按卡槽排列的独立电源服务。
@@ -153,6 +213,7 @@ private:
     quint32 m_nextTaskId = 1U;                         ///< 下一个非零任务号。
     QHash<quint32, PendingStartContext> m_waitingStarts; ///< 已下发、等待ACK的任务。
     QHash<quint32, ActiveTaskContext> m_activeTasks;     ///< MCU已接受的运行任务。
+    QHash<int, PendingPowerRequest> m_powerRequests;     ///< 运行中等待电源到位的请求。
 };
 
 #endif // RELAYTESTWORKFLOWSERVICE_H

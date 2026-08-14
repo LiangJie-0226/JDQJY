@@ -81,11 +81,63 @@ public:
         quint32 faultFlags = 0U;
     };
 
+    /** @brief MCU 异步上报的试验状态事件。 */
+    struct StateChanged
+    {
+        quint32 taskId = 0U;
+        quint8 state = 0U;
+        quint8 stepOrder = 0U;
+        quint16 cycleIndex = 0U;
+        quint16 progressPermille = 0U;
+        quint8 result = 0U;
+        quint8 reserved = 0U;
+        quint32 timestampUs = 0U;
+    };
+
+    /** @brief MCU 上报的最终结论。 */
+    struct TestFinished
+    {
+        quint32 taskId = 0U;
+        quint8 result = 0U;
+        quint8 finalState = 0U;
+        quint16 completedCycles = 0U;
+        quint16 passMetricMask = 0U;
+        quint16 failMetricMask = 0U;
+        quint16 faultCode = 0U;
+        quint16 reserved = 0U;
+    };
+
+    /** @brief MCU 请求 Qt 设置程控电源。 */
+    struct PowerRequest
+    {
+        quint32 taskId = 0U;
+        quint32 requestId = 0U;
+        qint32 targetVoltageMv = 0;
+        quint32 timeoutMs = 0U;
+    };
+
+    /** @brief MCU 上报保护或流程故障。 */
+    struct FaultEvent
+    {
+        quint32 taskId = 0U;
+        quint16 faultCode = 0U;
+        quint8 state = 0U;
+        quint8 stepOrder = 0U;
+        quint32 detail = 0U;
+        quint16 cycleIndex = 0U;
+        quint8 severity = 0U;
+        quint8 reserved = 0U;
+    };
+
     /** @brief 一次TCP输入中解析到的全部业务帧。 */
     struct DecodedFrames
     {
         QList<StartTestAck> acknowledgements;
         QList<MetricResult> metricResults;
+        QList<StateChanged> stateChanges;
+        QList<TestFinished> testFinished;
+        QList<PowerRequest> powerRequests;
+        QList<FaultEvent> faultEvents;
     };
 
     /** @brief 编码完整SET_TEST_CONFIG帧并返回业务配置CRC32。 */
@@ -105,6 +157,14 @@ public:
                                      quint8 testMode,
                                      quint32 configCrc32,
                                      quint8 sequence);
+
+    /** @brief 编码 POWER_APPLIED(0x25) 帧，20 字节负载。 */
+    static QByteArray buildPowerApplied(quint32 taskId,
+                                        quint32 requestId,
+                                        qint32 targetVoltageMv,
+                                        qint32 actualVoltageMv,
+                                        quint8 applied,
+                                        quint8 sequence);
 
     /** @brief 清空当前TCP会话尚未组成完整帧的尾部缓存。 */
     void reset();

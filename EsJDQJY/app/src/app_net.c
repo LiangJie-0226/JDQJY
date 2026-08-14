@@ -111,6 +111,8 @@ static tcp_client_port_t s_rx_port = TCP_CLIENT_PORT_LWIP;
 static uint8_t s_relay_event_sequence;
 /** @brief 试验任务到网络任务的紧凑结构化指标队列。 */
 static QueueHandle_t s_relay_result_queue;
+/** @brief 指标结果因队列满而丢弃的累计计数。 */
+static uint32_t s_relay_result_drop_count;
 
 /** @brief 计算配置快照使用的CRC-32/ISO-HDLC。 */
 static uint32_t app_net_crc32_iso_hdlc(const uint8_t *data, uint16_t length)
@@ -141,7 +143,9 @@ static void app_net_relay_result_handler(const app_relay_test_result_t *result,
      * 每轮每项指标都必须进入上报队列。预留20 ms仅用于吸收网络任务临时
      * 占用；正常情况下队列有空间会立即返回，不改变继电器动作时间戳。
      */
-    (void)xQueueSend(s_relay_result_queue, result, pdMS_TO_TICKS(20U));
+    if(xQueueSend(s_relay_result_queue, result, pdMS_TO_TICKS(20U)) != pdPASS) {
+        s_relay_result_drop_count++;
+    }
 }
 
 /** @brief 从紧凑结果队列取一项并编码为BACP METRIC_RESULT。 */
@@ -178,6 +182,83 @@ static void app_net_process_relay_result_queue(void)
     header.seq_no = ++s_relay_event_sequence;
     header.param[BUS_RELAY_PARAM_TEST_MODE_INDEX] = result.mode;
     header.payload_len = BUS_RELAY_METRIC_RESULT_PAYLOAD_SIZE;
+    frame_length = bus_protocol_pack(&header, payload, frame,
+                                     (uint16_t)sizeof(frame));
+    if(frame_length > 0) {
+        (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
+                                 (uint16_t)frame_length);
+    }
+}
+
+/** @brief 试验状态回调：编码 STATE_CHANGED(0x30) 上送。 */
+static void app_net_relay_state_handler(uint32_t task_id,
+                                        uint8_t mode,
+                                        uint8_t state,
+                                        uint8_t step_order,
+                                        uint16_t cycle_index,
+                                        uint16_t progress_permille,
+                                        void *user_context)
+{
+    bus_frame_header_t header;
+    uint8_t payload[BUS_RELAY_STATE_PAYLOAD_SIZE];
+    uint8_t frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_STATE_PAYLOAD_SIZE];
+    int32_t frame_length;
+
+    (void)user_context;
+    (void)memset(payload, 0, sizeof(payload));
+    bus_relay_write_le32(&payload[0], task_id);
+    payload[4] = state;
+    payload[5] = step_order;
+    bus_relay_write_le16(&payload[6], cycle_index);
+    bus_relay_write_le16(&payload[8], progress_permille);
+    payload[10] = BUS_RELAY_METRIC_RESULT_UNKNOWN;
+    bus_relay_write_le32(&payload[12],
+        (uint32_t)(xTaskGetTickCount() * (TickType_t)portTICK_PERIOD_MS * 1000U));
+
+    (void)memset(&header, 0, sizeof(header));
+    header.cmd = BUS_RELAY_CMD_STATE_CHANGED;
+    header.channel_id = BUS_PROTOCOL_GLOBAL_CHANNEL;
+    header.seq_no = ++s_relay_event_sequence;
+    header.param[BUS_RELAY_PARAM_TEST_MODE_INDEX] = mode;
+    header.payload_len = BUS_RELAY_STATE_PAYLOAD_SIZE;
+    frame_length = bus_protocol_pack(&header, payload, frame,
+                                     (uint16_t)sizeof(frame));
+    if(frame_length > 0) {
+        (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
+                                 (uint16_t)frame_length);
+    }
+}
+
+/** @brief 试验完成回调：编码 TEST_FINISHED(0x36) 上送。 */
+static void app_net_relay_finished_handler(uint32_t task_id,
+                                           uint8_t result,
+                                           uint8_t final_state,
+                                           uint16_t completed_cycles,
+                                           uint16_t pass_metric_mask,
+                                           uint16_t fail_metric_mask,
+                                           uint16_t fault_code,
+                                           void *user_context)
+{
+    bus_frame_header_t header;
+    uint8_t payload[BUS_RELAY_TEST_FINISHED_PAYLOAD_SIZE];
+    uint8_t frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_TEST_FINISHED_PAYLOAD_SIZE];
+    int32_t frame_length;
+
+    (void)user_context;
+    (void)memset(payload, 0, sizeof(payload));
+    bus_relay_write_le32(&payload[0], task_id);
+    payload[4] = result;
+    payload[5] = final_state;
+    bus_relay_write_le16(&payload[6], completed_cycles);
+    bus_relay_write_le16(&payload[8], pass_metric_mask);
+    bus_relay_write_le16(&payload[10], fail_metric_mask);
+    bus_relay_write_le16(&payload[12], fault_code);
+
+    (void)memset(&header, 0, sizeof(header));
+    header.cmd = BUS_RELAY_CMD_TEST_FINISHED;
+    header.channel_id = BUS_PROTOCOL_GLOBAL_CHANNEL;
+    header.seq_no = ++s_relay_event_sequence;
+    header.payload_len = BUS_RELAY_TEST_FINISHED_PAYLOAD_SIZE;
     frame_length = bus_protocol_pack(&header, payload, frame,
                                      (uint16_t)sizeof(frame));
     if(frame_length > 0) {
@@ -937,6 +1018,8 @@ uint8_t app_net_init(void)
         return 0U;
     }
     app_relay_test_set_result_handler(app_net_relay_result_handler, NULL);
+    app_relay_test_set_state_handler(app_net_relay_state_handler, NULL);
+    app_relay_test_set_finished_handler(app_net_relay_finished_handler, NULL);
 
     return 1U;
 }
@@ -959,6 +1042,11 @@ void app_net_poll(void)
     app_net_poll_link(&s_rmii);
 #endif
 
+}
+
+uint32_t app_net_relay_result_drop_count(void)
+{
+    return s_relay_result_drop_count;
 }
 
 /*

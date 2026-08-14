@@ -15,6 +15,15 @@ constexpr quint8 kVersion = 0x01U;           ///< 当前BACP协议版本。
 constexpr quint8 kStartTest = 0x22U;         ///< 三模式共用的开始任务命令字（双端同步）。
 constexpr quint8 kStartTestAck = 0xA2U;      ///< START_TEST按cmd|0x80规则得到的即时应答。
 constexpr quint8 kSetTestConfig = 0x20U;     ///< 下发不可变测试配置快照。
+constexpr quint8 kValidateConfig = 0x21U;    ///< 请求校验配置。
+constexpr quint8 kPowerApplied = 0x25U;      ///< Qt 回送电源到位结果。
+constexpr quint8 kSetTestPlan = 0x26U;       ///< 下发编译后的执行计划。
+constexpr quint8 kStateChanged = 0x30U;      ///< MCU 上报状态事件。
+constexpr quint8 kPowerRequest = 0x31U;      ///< MCU 请求设置电源。
+constexpr quint8 kSampleSnapshot = 0x32U;    ///< MCU 上报降采样曲线。
+constexpr quint8 kContactEvent = 0x33U;      ///< MCU 上报触点边沿。
+constexpr quint8 kFaultEvent = 0x35U;        ///< MCU 上报保护/流程故障。
+constexpr quint8 kTestFinished = 0x36U;      ///< MCU 上报最终结论。
 constexpr quint8 kMetricResult = 0x34U;      ///< MCU异步上报单项指标。
 constexpr quint8 kGlobalChannel = 0xFFU;     ///< 全局通道（不绑定具体继电器通道）。
 constexpr quint8 kAckRequired = 0x01U;       ///< flags.bit0：要求嵌入式回传应答。
@@ -25,6 +34,11 @@ constexpr qsizetype kMaximumPayload = 2048;  ///< 与嵌入式BACP接收上限�
 constexpr qsizetype kConfigHeaderSize = 64;  ///< SET_TEST_CONFIG固定头长度。
 constexpr qsizetype kMetricRuleSize = 16;    ///< 单条指标规则长度。
 constexpr qsizetype kMetricResultSize = 24;  ///< METRIC_RESULT负载长度。
+constexpr qsizetype kStateChangedSize = 16;  ///< STATE_CHANGED负载长度。
+constexpr qsizetype kTestFinishedSize = 16;  ///< TEST_FINISHED负载长度。
+constexpr qsizetype kPowerRequestSize = 16;  ///< POWER_REQUEST负载长度。
+constexpr qsizetype kFaultEventSize = 16;    ///< FAULT_EVENT负载长度。
+constexpr qsizetype kPowerAppliedSize = 20;  ///< POWER_APPLIED负载长度。
 
 /** @brief 按BACP小端序写入16位无符号整数。 */
 void writeLe16(QByteArray &bytes, qsizetype offset, quint16 value)
@@ -180,6 +194,33 @@ QByteArray BacpRelayTestCodec::buildStartTest(quint32 taskId,
     return frame;
 }
 
+QByteArray BacpRelayTestCodec::buildPowerApplied(quint32 taskId,
+                                                 quint32 requestId,
+                                                 qint32 targetVoltageMv,
+                                                 qint32 actualVoltageMv,
+                                                 quint8 applied,
+                                                 quint8 sequence)
+{
+    QByteArray payload(kPowerAppliedSize, char(0));
+    writeLe32(payload, 0, taskId);
+    writeLe32(payload, 4, requestId);
+    writeLe32(payload, 8, quint32(targetVoltageMv));
+    writeLe32(payload, 12, quint32(actualVoltageMv));
+    payload[16] = char(applied);
+
+    QByteArray frame(kHeaderSize + payload.size() + kCrcSize, char(0));
+    frame[0] = char(kMagic);
+    frame[1] = char(kVersion);
+    frame[2] = char(kPowerApplied);
+    frame[5] = char(kGlobalChannel);
+    frame[7] = char(sequence);
+    writeLe16(frame, 16, quint16(payload.size()));
+    frame.replace(kHeaderSize, payload.size(), payload);
+    const quint16 checksum = crc16(frame.first(frame.size() - kCrcSize));
+    writeLe16(frame, frame.size() - kCrcSize, checksum);
+    return frame;
+}
+
 void BacpRelayTestCodec::reset()
 {
     m_receiveBuffer.clear();
@@ -249,6 +290,46 @@ BacpRelayTestCodec::process(const QByteArray &data)
             result.timestampUs = readLe32(frame, kHeaderSize + 16);
             result.faultFlags = readLe32(frame, kHeaderSize + 20);
             decoded.metricResults.append(result);
+        } else if (command == kStateChanged && payloadLength == kStateChangedSize) {
+            StateChanged state;
+            state.taskId = readLe32(frame, kHeaderSize);
+            state.state = quint8(frame.at(kHeaderSize + 4));
+            state.stepOrder = quint8(frame.at(kHeaderSize + 5));
+            state.cycleIndex = readLe16(frame, kHeaderSize + 6);
+            state.progressPermille = readLe16(frame, kHeaderSize + 8);
+            state.result = quint8(frame.at(kHeaderSize + 10));
+            state.reserved = quint8(frame.at(kHeaderSize + 11));
+            state.timestampUs = readLe32(frame, kHeaderSize + 12);
+            decoded.stateChanges.append(state);
+        } else if (command == kTestFinished && payloadLength == kTestFinishedSize) {
+            TestFinished finished;
+            finished.taskId = readLe32(frame, kHeaderSize);
+            finished.result = quint8(frame.at(kHeaderSize + 4));
+            finished.finalState = quint8(frame.at(kHeaderSize + 5));
+            finished.completedCycles = readLe16(frame, kHeaderSize + 6);
+            finished.passMetricMask = readLe16(frame, kHeaderSize + 8);
+            finished.failMetricMask = readLe16(frame, kHeaderSize + 10);
+            finished.faultCode = readLe16(frame, kHeaderSize + 12);
+            finished.reserved = readLe16(frame, kHeaderSize + 14);
+            decoded.testFinished.append(finished);
+        } else if (command == kPowerRequest && payloadLength == kPowerRequestSize) {
+            PowerRequest request;
+            request.taskId = readLe32(frame, kHeaderSize);
+            request.requestId = readLe32(frame, kHeaderSize + 4);
+            request.targetVoltageMv = qint32(readLe32(frame, kHeaderSize + 8));
+            request.timeoutMs = readLe32(frame, kHeaderSize + 12);
+            decoded.powerRequests.append(request);
+        } else if (command == kFaultEvent && payloadLength == kFaultEventSize) {
+            FaultEvent fault;
+            fault.taskId = readLe32(frame, kHeaderSize);
+            fault.faultCode = readLe16(frame, kHeaderSize + 4);
+            fault.state = quint8(frame.at(kHeaderSize + 6));
+            fault.stepOrder = quint8(frame.at(kHeaderSize + 7));
+            fault.detail = readLe32(frame, kHeaderSize + 8);
+            fault.cycleIndex = readLe16(frame, kHeaderSize + 12);
+            fault.severity = quint8(frame.at(kHeaderSize + 14));
+            fault.reserved = quint8(frame.at(kHeaderSize + 15));
+            decoded.faultEvents.append(fault);
         }
     }
     return decoded;

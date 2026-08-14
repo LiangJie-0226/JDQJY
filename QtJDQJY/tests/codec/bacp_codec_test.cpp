@@ -221,6 +221,32 @@ bool testBuildPowerApplied()
                   QStringLiteral("POWER_APPLIED 负载/结果"));
 }
 
+bool testBuildControlCommands()
+{
+    const QByteArray validate = BacpRelayTestCodec::buildValidateConfig(
+        0x6006U, 0x12345678U, 0x0AU);
+    if (!expect(validate.size() == 18 + 8 + 2
+                    && quint8(validate.at(2)) == 0x21U,
+                QStringLiteral("VALIDATE_CONFIG 帧")))
+        return false;
+
+    const QByteArray stop = BacpRelayTestCodec::buildStopTest(
+        0x6006U, 1U, 0x0BU);
+    if (!expect(stop.size() == 18 + 8 + 2
+                    && quint8(stop.at(2)) == 0x23U
+                    && quint8(stop.at(18 + 4)) == 1U,
+                QStringLiteral("STOP_TEST 帧")))
+        return false;
+
+    const QByteArray status = BacpRelayTestCodec::buildGetTestStatus(
+        0x6006U, 0x0CU);
+    if (!expect(status.size() == 18 + 4 + 2
+                    && quint8(status.at(2)) == 0x24U,
+                QStringLiteral("GET_TEST_STATUS 帧")))
+        return false;
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
@@ -232,7 +258,8 @@ int main(int argc, char *argv[])
         || !testTestFinished()
         || !testPowerRequest()
         || !testFaultEvent()
-        || !testBuildPowerApplied()) {
+        || !testBuildPowerApplied()
+        || !testBuildControlCommands()) {
         return 1;
     }
     QTextStream(stdout)

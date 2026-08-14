@@ -166,6 +166,20 @@ public:
                                         quint8 applied,
                                         quint8 sequence);
 
+    /** @brief 编码 VALIDATE_CONFIG(0x21) 帧，8 字节负载。 */
+    static QByteArray buildValidateConfig(quint32 taskId,
+                                          quint32 configCrc32,
+                                          quint8 sequence);
+
+    /** @brief 编码 STOP_TEST(0x23) 帧，8 字节负载。 */
+    static QByteArray buildStopTest(quint32 taskId,
+                                    quint8 reason,
+                                    quint8 sequence);
+
+    /** @brief 编码 GET_TEST_STATUS(0x24) 帧，4 字节负载。 */
+    static QByteArray buildGetTestStatus(quint32 taskId,
+                                         quint8 sequence);
+
     /** @brief 清空当前TCP会话尚未组成完整帧的尾部缓存。 */
     void reset();
 

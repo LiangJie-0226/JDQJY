@@ -16,6 +16,8 @@ constexpr quint8 kStartTest = 0x22U;         ///< 三模式共用的开始任务
 constexpr quint8 kStartTestAck = 0xA2U;      ///< START_TEST按cmd|0x80规则得到的即时应答。
 constexpr quint8 kSetTestConfig = 0x20U;     ///< 下发不可变测试配置快照。
 constexpr quint8 kValidateConfig = 0x21U;    ///< 请求校验配置。
+constexpr quint8 kStopTest = 0x23U;          ///< 请求停止试验。
+constexpr quint8 kGetTestStatus = 0x24U;     ///< 查询试验状态。
 constexpr quint8 kPowerApplied = 0x25U;      ///< Qt 回送电源到位结果。
 constexpr quint8 kSetTestPlan = 0x26U;       ///< 下发编译后的执行计划。
 constexpr quint8 kStateChanged = 0x30U;      ///< MCU 上报状态事件。
@@ -39,6 +41,9 @@ constexpr qsizetype kTestFinishedSize = 16;  ///< TEST_FINISHED负载长度。
 constexpr qsizetype kPowerRequestSize = 16;  ///< POWER_REQUEST负载长度。
 constexpr qsizetype kFaultEventSize = 16;    ///< FAULT_EVENT负载长度。
 constexpr qsizetype kPowerAppliedSize = 20;  ///< POWER_APPLIED负载长度。
+constexpr qsizetype kValidateSize = 8;       ///< VALIDATE_CONFIG负载长度。
+constexpr qsizetype kStopSize = 8;           ///< STOP_TEST负载长度。
+constexpr qsizetype kStatusSize = 4;         ///< GET_TEST_STATUS负载长度。
 
 /** @brief 按BACP小端序写入16位无符号整数。 */
 void writeLe16(QByteArray &bytes, qsizetype offset, quint16 value)
@@ -70,6 +75,39 @@ quint16 readLe16(const QByteArray &bytes, qsizetype offset)
 {
     return quint16(quint8(bytes.at(offset)))
         | (quint16(quint8(bytes.at(offset + 1))) << 8U);
+}
+
+/** @brief 本地 CRC-16/MODBUS 计算，供通用命令帧构造使用。 */
+quint16 crc16Modbus(const QByteArray &data)
+{
+    quint16 crc = 0xFFFFU;
+    for (const char value : data) {
+        crc ^= quint8(value);
+        for (quint8 bit = 0U; bit < 8U; ++bit)
+            crc = (crc & 1U) != 0U ? quint16((crc >> 1U) ^ 0xA001U)
+                                   : quint16(crc >> 1U);
+    }
+    return crc;
+}
+
+/** @brief 构造通用 BACP 命令帧。 */
+QByteArray buildCommandFrame(quint8 command,
+                             const QByteArray &payload,
+                             quint8 sequence,
+                             quint8 param0 = 0U)
+{
+    QByteArray frame(kHeaderSize + payload.size() + kCrcSize, char(0));
+    frame[0] = char(kMagic);
+    frame[1] = char(kVersion);
+    frame[2] = char(command);
+    frame[5] = char(kGlobalChannel);
+    frame[7] = char(sequence);
+    frame[8] = char(param0);
+    writeLe16(frame, 16, quint16(payload.size()));
+    frame.replace(kHeaderSize, payload.size(), payload);
+    const quint16 checksum = crc16Modbus(frame.first(frame.size() - kCrcSize));
+    writeLe16(frame, frame.size() - kCrcSize, checksum);
+    return frame;
 }
 }
 
@@ -219,6 +257,34 @@ QByteArray BacpRelayTestCodec::buildPowerApplied(quint32 taskId,
     const quint16 checksum = crc16(frame.first(frame.size() - kCrcSize));
     writeLe16(frame, frame.size() - kCrcSize, checksum);
     return frame;
+}
+
+QByteArray BacpRelayTestCodec::buildValidateConfig(quint32 taskId,
+                                                   quint32 configCrc32,
+                                                   quint8 sequence)
+{
+    QByteArray payload(kValidateSize, char(0));
+    writeLe32(payload, 0, taskId);
+    writeLe32(payload, 4, configCrc32);
+    return buildCommandFrame(kValidateConfig, payload, sequence);
+}
+
+QByteArray BacpRelayTestCodec::buildStopTest(quint32 taskId,
+                                             quint8 reason,
+                                             quint8 sequence)
+{
+    QByteArray payload(kStopSize, char(0));
+    writeLe32(payload, 0, taskId);
+    payload[4] = char(reason);
+    return buildCommandFrame(kStopTest, payload, sequence);
+}
+
+QByteArray BacpRelayTestCodec::buildGetTestStatus(quint32 taskId,
+                                                  quint8 sequence)
+{
+    QByteArray payload(kStatusSize, char(0));
+    writeLe32(payload, 0, taskId);
+    return buildCommandFrame(kGetTestStatus, payload, sequence);
 }
 
 void BacpRelayTestCodec::reset()

@@ -7,12 +7,15 @@
  * Updated: 2026-05-07  改为 TemplateItemConfig 接口
  */
 #include "TemplateService.h"
+#include "persist/Database.h"
 #include "persist/Repository/TemplateCaseLinkRepo.h"
 #include "persist/Repository/TemplateMetricRepo.h"
 #include "persist/Repository/TemplateRepo.h"
 #include "persist/Repository/TestCaseRepo.h"
 #include "model/RelayTemplate.h"
 #include "model/TemplateItemConfig.h"
+
+#include <QSqlQuery>
 
 TemplateService::TemplateService(QObject *parent)
     : QObject(parent) {}
@@ -46,8 +49,21 @@ bool TemplateService::updateTemplate(RelayTemplate *t)
  * @param id relay_template_id。
  * @return 删除成功返回 true。
  */
-bool TemplateService::deleteTemplate(int id)
+bool TemplateService::deleteTemplate(int id, QString *errorText)
 {
+    QSqlQuery query = Database::instance()->prepare(
+        "SELECT COUNT(*) FROM calib_task WHERE relay_template_id=?");
+    query.addBindValue(id);
+    if (!query.exec() || !query.next()) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("删除前引用检查失败");
+        return false;
+    }
+    if (query.value(0).toInt() > 0) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("该型号已被批次任务引用，禁止删除");
+        return false;
+    }
     bool ok = TemplateRepo::remove(id);
     if (ok) emit templatesChanged();
     return ok;

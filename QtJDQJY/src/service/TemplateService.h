@@ -40,7 +40,7 @@ public:
     /** @brief 更新型号，成功后发射 templatesChanged。 */
     bool updateTemplate(RelayTemplate *t);
     /** @brief 删除指定型号，成功后发射 templatesChanged。 */
-    bool deleteTemplate(int id);
+    bool deleteTemplate(int id, QString *errorText = nullptr);
     /** @brief 按主键取单条型号记录。 */
     RelayTemplate *getTemplate(int id, QObject *parent = nullptr);
 

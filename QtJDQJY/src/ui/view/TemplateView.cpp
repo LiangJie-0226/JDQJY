@@ -473,7 +473,12 @@ void TemplateView::onDeleteClicked(int templateId)
         QString("确定删除型号 ID=%1 吗？关联的指标行与案例绑定将一并删除，操作不可撤销。")
             .arg(templateId));
     if (ans != QMessageBox::Yes) return;
-    m_svc->deleteTemplate(templateId);
+    QString errorText;
+    if (!m_svc->deleteTemplate(templateId, &errorText)) {
+        QMessageBox::warning(this, "无法删除",
+                             errorText.isEmpty() ? QStringLiteral("删除失败")
+                                                 : errorText);
+    }
 }
 
 void TemplateView::onSearchEdited()

@@ -1,0 +1,545 @@
+/**
+ * @file RelayTestWorkflowService.cpp
+ * @brief 继电器试验启动流程编排服务实现。
+ */
+#include "RelayTestWorkflowService.h"
+
+#include "comm/DeviceConnectionService.h"
+#include "model/CalibTask.h"
+#include "model/MeasureRecord.h"
+#include "model/SubTask.h"
+#include "persist/Database.h"
+#include "persist/Repository/CalibTaskRepo.h"
+#include "persist/Repository/MeasureRecordRepo.h"
+#include "persist/Repository/SubTaskRepo.h"
+#include "persist/TransactionGuard.h"
+#include "service/AuthService.h"
+#include "service/PowerSupplyService.h"
+#include "service/RelayTestCommandService.h"
+
+#include <QDateTime>
+
+#include <utility>
+
+namespace {
+/** @brief 将BACP指标位转换为现场可读名称。 */
+QString metricName(quint8 itemBit)
+{
+    static const char *const names[] = {
+        "线圈功率", "线圈阻抗", "吸合电压", "保持电压",
+        "释放电压", "接触电阻", "吸合时间", "释放时间",
+        "吸合回跳时间", "吸合断开时间", "释放断开时间", "释放回跳时间"
+    };
+    return itemBit < 12U ? QString::fromUtf8(names[itemBit])
+                         : QStringLiteral("未知指标bit%1").arg(itemBit);
+}
+
+/** @brief 将线路定点值转换为便于联调核对的物理量文本。 */
+QString metricValueText(qint32 value, quint8 unit)
+{
+    switch (unit) {
+    case 1U: return QStringLiteral("%1 mV").arg(double(value) / 1000.0, 0, 'f', 3);
+    case 2U: return QStringLiteral("%1 mA").arg(double(value) / 1000.0, 0, 'f', 3);
+    case 3U: return QStringLiteral("%1 mΩ").arg(value);
+    case 4U: return QStringLiteral("%1 mW").arg(value);
+    case 5U: return QStringLiteral("%1 ms").arg(double(value) / 1000.0, 0, 'f', 3);
+    default: return QStringLiteral("%1（未知单位%2）").arg(value).arg(unit);
+    }
+}
+
+/** @brief 把MCU定点数转换到数据库规则声明的工程单位。 */
+bool convertMetricValue(qint32 wireValue,
+                        quint8 wireUnit,
+                        const QString &targetUnit,
+                        double *value)
+{
+    if (value == nullptr)
+        return false;
+    if (wireUnit == 1U && targetUnit.compare(QStringLiteral("V"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000000.0;
+    else if (wireUnit == 1U && targetUnit.compare(QStringLiteral("mV"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000.0;
+    else if (wireUnit == 2U && targetUnit.compare(QStringLiteral("A"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000000.0;
+    else if (wireUnit == 2U && targetUnit.compare(QStringLiteral("mA"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000.0;
+    else if (wireUnit == 3U && targetUnit.compare(QStringLiteral("mΩ"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue);
+    else if (wireUnit == 3U && targetUnit.compare(QStringLiteral("Ω"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000.0;
+    else if (wireUnit == 4U && targetUnit.compare(QStringLiteral("mW"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue);
+    else if (wireUnit == 4U && targetUnit.compare(QStringLiteral("W"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000.0;
+    else if (wireUnit == 5U && targetUnit.compare(QStringLiteral("ms"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000.0;
+    else if ((wireUnit == 1U && targetUnit.compare(QStringLiteral("uV"), Qt::CaseInsensitive) == 0)
+             || (wireUnit == 2U && targetUnit.compare(QStringLiteral("uA"), Qt::CaseInsensitive) == 0)
+             || (wireUnit == 5U && targetUnit.compare(QStringLiteral("us"), Qt::CaseInsensitive) == 0))
+        *value = double(wireValue);
+    else
+        return false;
+    return true;
+}
+
+/**
+ * @brief 将MCU数值通道转换为数据库和界面使用的业务通道。
+ *
+ * 接触电阻使用NO/NC；时间指标使用G1～G4表示4组触点，0xFF表示ALL全局汇总；
+ * 线圈功率、阻抗和电压等天然全局指标保持空通道。
+ */
+QString resultRuleChannel(const BacpRelayTestCodec::MetricResult &result)
+{
+    if (result.itemBit == 5U) {
+        return (result.channel & 1U) == 0U ? QStringLiteral("NO")
+                                          : QStringLiteral("NC");
+    }
+    if (result.itemBit >= 6U && result.itemBit <= 11U) {
+        return result.channel == 0xFFU
+                   ? QStringLiteral("ALL")
+                   : QStringLiteral("G%1").arg(int(result.channel) + 1);
+    }
+    return QString();
+}
+
+/** @brief 生成写入测量记录和弹框的具体通道名称，保留4组触点身份。 */
+QString resultRecordChannel(const BacpRelayTestCodec::MetricResult &result)
+{
+    if (result.itemBit == 5U) {
+        const QString contact = (result.channel & 1U) == 0U
+                                    ? QStringLiteral("NO") : QStringLiteral("NC");
+        return QStringLiteral("%1%2")
+            .arg(contact).arg(int(result.channel / 2U) + 1);
+    }
+    if (result.itemBit >= 6U && result.itemBit <= 11U) {
+        return result.channel == 0xFFU
+                   ? QStringLiteral("ALL")
+                   : QStringLiteral("G%1").arg(int(result.channel) + 1);
+    }
+    return QString();
+}
+}
+
+RelayTestWorkflowService::RelayTestWorkflowService(
+    DeviceConnectionService *connection,
+    RelayTestCommandService *command,
+    const QList<PowerSupplyService *> &powerSupplies,
+    QObject *parent)
+    : QObject(parent),
+      m_connection(connection),
+      m_command(command),
+      m_powerSupplies(powerSupplies)
+{
+    /* 使用当前毫秒低32位生成进程内任务号起点，并确保0永不作为任务号。 */
+    m_nextTaskId = quint32(QDateTime::currentMSecsSinceEpoch() & 0xFFFFFFFFU);
+    if (m_nextTaskId == 0U)
+        m_nextTaskId = 1U;
+
+    /* 连接服务仅向本编排器提供在线状态，UI无需处理启动阶段掉线保护。 */
+    if (m_connection != nullptr) {
+        connect(m_connection, &DeviceConnectionService::connectionStateChanged,
+                this, &RelayTestWorkflowService::handleConnectionStateChanged);
+    }
+
+    /* 每台电源的无槽位底层信号在此补充槽位身份，避免UI和状态机混淆来源。 */
+    for (PowerSupplyService *powerSupply : std::as_const(m_powerSupplies)) {
+        if (powerSupply == nullptr)
+            continue;
+        const int slot = powerSupply->slot();
+        connect(powerSupply, &PowerSupplyService::measuredVoltageChanged,
+                this, [this, slot](double voltageV) {
+            emit measuredVoltageChanged(slot, voltageV);
+        });
+        connect(powerSupply, &PowerSupplyService::voltageReady,
+                this, [this, slot](double targetVoltageV, double measuredVoltageV) {
+            handleVoltageReady(slot, targetVoltageV, measuredVoltageV);
+        });
+        connect(powerSupply, &PowerSupplyService::preparationFailed,
+                this, [this, slot](const QString &reason) {
+            handlePowerPreparationFailed(slot, reason);
+        });
+        connect(powerSupply, &PowerSupplyService::logGenerated,
+                this, [this, slot](const QString &message) {
+            emit logGenerated(QStringLiteral("卡槽%1电源").arg(slot + 1), message);
+        });
+        connect(powerSupply, &PowerSupplyService::errorOccurred,
+                this, [this, slot](const QString &message) {
+            emit logGenerated(QStringLiteral("卡槽%1电源错误").arg(slot + 1), message);
+            emit errorOccurred(message);
+        });
+    }
+
+    /* BACP命令服务负责协议和应答匹配，本编排器只接收最终业务结果。 */
+    if (m_command != nullptr) {
+        connect(m_command, &RelayTestCommandService::testStartAccepted,
+                this, &RelayTestWorkflowService::handleTestStartAccepted);
+        connect(m_command, &RelayTestCommandService::testStartRejected,
+                this, &RelayTestWorkflowService::handleTestStartRejected);
+        /* 指标结果统一写入既有通信日志窗口，UI不解析协议字段。 */
+        connect(m_command, &RelayTestCommandService::metricResultReceived,
+                this, [this](int slot,
+                             const BacpRelayTestCodec::MetricResult &result) {
+            const auto active = m_activeTasks.constFind(result.taskId);
+            if (active == m_activeTasks.cend() || active->slot != slot) {
+                emit logGenerated(QStringLiteral("试验结果"),
+                                  QStringLiteral("忽略未关联任务%1的指标").arg(result.taskId));
+                return;
+            }
+
+            const QString ruleChannel = resultRuleChannel(result);
+            const QString recordChannel = resultRecordChannel(result);
+            const RelayMetricRule *matchedRule = nullptr;
+            for (const RelayMetricRule &rule : active->profile.metrics) {
+                if (rule.itemBit == int(result.itemBit)
+                    && (rule.channel.isEmpty()
+                        || rule.channel.compare(ruleChannel, Qt::CaseInsensitive) == 0)) {
+                    matchedRule = &rule;
+                    break;
+                }
+            }
+            if (matchedRule == nullptr) {
+                emit logGenerated(QStringLiteral("试验结果"),
+                                  QStringLiteral("任务%1收到未启用指标bit%2")
+                                      .arg(result.taskId).arg(result.itemBit));
+                return;
+            }
+
+            double engineeringValue = 0.0;
+            const bool unitValid = convertMetricValue(
+                result.value, result.unit, matchedRule->unit, &engineeringValue);
+            const bool measurementValid = result.valid != 0U
+                && result.faultFlags == 0U && unitValid;
+            bool judged = measurementValid && (matchedRule->hasMin || matchedRule->hasMax);
+            bool passed = judged;
+            if (judged && matchedRule->hasMin && engineeringValue < matchedRule->minValue)
+                passed = false;
+            if (judged && matchedRule->hasMax && engineeringValue > matchedRule->maxValue)
+                passed = false;
+            if (!measurementValid) {
+                judged = true;
+                passed = false;
+            }
+
+            MeasureRecord record;
+            record.setSubTaskId(active->subTaskId);
+            record.setTemplateLinkId(matchedRule->linkId);
+            record.setCycleNo(qMax(1, int(result.cycleIndex)));
+            record.setItemBit(result.itemBit);
+            record.setChannel(recordChannel);
+            record.setItemName(matchedRule->name);
+            record.setUnit(matchedRule->unit);
+            if (matchedRule->hasMin)
+                record.setMinimum(matchedRule->minValue);
+            if (matchedRule->hasMax)
+                record.setMaximum(matchedRule->maxValue);
+            record.setValue(engineeringValue);
+            record.setValid(measurementValid);
+            record.setOutcome(judged ? (passed ? TestOutcome::Pass : TestOutcome::Fail)
+                                     : TestOutcome::Pending);
+            record.setSlot(slot);
+            record.setTimestampUs(result.timestampUs);
+            record.setFaultFlags(result.faultFlags);
+            record.setCreatedAt(QDateTime::currentDateTime());
+            if (!MeasureRecordRepo::insert(&record)) {
+                emit errorOccurred(QStringLiteral("任务%1指标bit%2写入数据库失败")
+                                       .arg(result.taskId).arg(result.itemBit));
+                return;
+            }
+
+            emit logGenerated(
+                QStringLiteral("试验结果"),
+                QStringLiteral("工位#%1 任务=%2 轮次=%3 指标=%4 通道=%5 "
+                               "值=%6 判定=%7 有效=%8 故障=0x%9")
+                    .arg(slot + 1)
+                    .arg(result.taskId)
+                    .arg(result.cycleIndex)
+                    .arg(metricName(result.itemBit))
+                    .arg(result.channel)
+                    .arg(metricValueText(result.value, result.unit))
+                    .arg(judged ? (passed ? QStringLiteral("通过") : QStringLiteral("不通过"))
+                                : QStringLiteral("仅记录"))
+                    .arg(measurementValid ? QStringLiteral("是") : QStringLiteral("否"))
+                    .arg(result.faultFlags, 8, 16, QLatin1Char('0')));
+        });
+    }
+}
+
+bool RelayTestWorkflowService::startTest(int slot,
+                                         const RelayTestProfile &profile)
+{
+    return startBatch(QList<int>{slot}, QList<RelayTestProfile>{profile});
+}
+
+bool RelayTestWorkflowService::startBatch(
+    const QList<int> &slotIndices,
+    const QList<RelayTestProfile> &profiles)
+{
+    /* [批次步骤01] 校验批次参数和依赖服务，禁止建立空批次。 */
+    if (m_connection == nullptr || m_command == nullptr || m_powerSupplies.isEmpty()) {
+        for (int slot : slotIndices)
+            emit testStartFailed(slot, QStringLiteral("试验启动服务尚未完整初始化"));
+        return false;
+    }
+    if (slotIndices.isEmpty() || slotIndices.size() != profiles.size()) {
+        emit errorOccurred(QStringLiteral("批次卡槽与配置快照数量不一致"));
+        return false;
+    }
+
+    /* [批次步骤02] 当前产品一次只运行一个共享calib_task批次。 */
+    if (!m_pendingPowerItems.isEmpty() || !m_waitingStarts.isEmpty()
+        || !m_activeTasks.isEmpty()) {
+        for (int slot : slotIndices)
+            emit testStartFailed(slot, QStringLiteral("已有实验批次正在准备或执行"));
+        return false;
+    }
+
+    /* [批次步骤03] 校验每个卡槽、配置和本槽独立程控电源。 */
+    QList<int> uniqueSlots;
+    for (qsizetype index = 0; index < slotIndices.size(); ++index) {
+        const int slot = slotIndices.at(index);
+        const RelayTestProfile &profile = profiles.at(index);
+        const qint32 targetMv = profile.caseRule.mode == RelayCaseRule::Mode::StepUp
+            ? profile.caseRule.startVoltageMv : profile.caseRule.ratedVoltageMv;
+        QString reason;
+        if (slot < 0 || uniqueSlots.contains(slot))
+            reason = QStringLiteral("批次包含无效或重复卡槽");
+        else if (!m_connection->isConnected(slot))
+            reason = QStringLiteral("当前工位未连接，无法开始任务");
+        else if (!profile.isValid())
+            reason = QStringLiteral("型号、案例或指标配置快照无效");
+        else if (targetMv < 0)
+            reason = QStringLiteral("案例中的程控电源目标电压不能为负数");
+        else if (powerSupplyForSlot(slot) == nullptr)
+            reason = QStringLiteral("当前卡槽未配置独立程控电源服务");
+        if (!reason.isEmpty()) {
+            for (int failedSlot : slotIndices)
+                emit testStartFailed(failedSlot, reason);
+            return false;
+        }
+        uniqueSlots.append(slot);
+    }
+
+    /* [批次步骤04] 在一项事务中先创建唯一主任务及全部卡槽子任务。 */
+    TransactionGuard transaction(Database::instance());
+    CalibTask task;
+    const RelayTestProfile &firstProfile = profiles.first();
+    bool sameTemplate = true;
+    bool sameCase = true;
+    int maximumCycles = 1;
+    for (const RelayTestProfile &profile : profiles) {
+        sameTemplate = sameTemplate && profile.templateId == firstProfile.templateId;
+        sameCase = sameCase && profile.testCaseId == firstProfile.testCaseId;
+        maximumCycles = qMax(maximumCycles, int(profile.caseRule.cycleCount));
+    }
+    task.setRelayTemplateId(sameTemplate ? firstProfile.templateId : -1);
+    task.setRelayModel(sameTemplate ? firstProfile.templateName
+                                    : QStringLiteral("多型号批次"));
+    task.setTestCaseId(sameCase ? firstProfile.testCaseId : -1);
+    task.setOperatorName(AuthService::instance()->currentUser().username);
+    task.setCycleCount(maximumCycles);
+    task.setStatus(QStringLiteral("RUNNING"));
+    task.setStartTime(QDateTime::currentDateTime());
+    if (!transaction || !CalibTaskRepo::insert(&task)) {
+        for (int slot : slotIndices)
+            emit testStartFailed(slot, QStringLiteral("创建实验批次数据库记录失败"));
+        return false;
+    }
+
+    QList<PendingStartContext> pendingItems;
+    for (qsizetype index = 0; index < slotIndices.size(); ++index) {
+        PendingStartContext item;
+        item.slot = slotIndices.at(index);
+        item.taskId = m_nextTaskId++;
+        if (m_nextTaskId == 0U)
+            m_nextTaskId = 1U;
+        item.testMode = static_cast<quint8>(profiles.at(index).caseRule.mode);
+        item.calibTaskId = task.id();
+        item.profile = profiles.at(index);
+        const qint32 targetMv = item.profile.caseRule.mode == RelayCaseRule::Mode::StepUp
+            ? item.profile.caseRule.startVoltageMv
+            : item.profile.caseRule.ratedVoltageMv;
+        item.targetVoltageV = double(targetMv) / 1000.0;
+
+        SubTask subTask;
+        subTask.setCalibTaskId(task.id());
+        subTask.setTestCaseId(item.profile.testCaseId);
+        subTask.setProtocolTaskId(item.taskId);
+        subTask.setSlot(item.slot);
+        item.subTaskId = SubTaskRepo::insert(&subTask);
+        if (item.subTaskId.isEmpty()) {
+            transaction.rollback();
+            for (int slot : slotIndices)
+                emit testStartFailed(slot, QStringLiteral("创建卡槽子任务数据库记录失败"));
+            return false;
+        }
+        pendingItems.append(item);
+    }
+    if (!transaction.commit()) {
+        for (int slot : slotIndices)
+            emit testStartFailed(slot, QStringLiteral("提交实验批次数据库事务失败"));
+        return false;
+    }
+    for (const PendingStartContext &item : std::as_const(pendingItems))
+        m_pendingPowerItems.insert(item.slot, item);
+
+    emit statusChanged(
+        QStringLiteral("实验批次%1包含%2个卡槽，各卡槽正在独立准备程控电源")
+            .arg(task.taskNo()).arg(pendingItems.size()));
+
+    /* [批次步骤05] 并行设置各卡槽独立电源；每槽到压后立即独立下发任务。 */
+    bool anyPreparationStarted = false;
+    for (const PendingStartContext &item : std::as_const(pendingItems)) {
+        PowerSupplyService *powerSupply = powerSupplyForSlot(item.slot);
+        if (powerSupply != nullptr && powerSupply->prepareVoltage(item.targetVoltageV)) {
+            anyPreparationStarted = true;
+            continue;
+        }
+        if (m_pendingPowerItems.contains(item.slot))
+            failPendingPowerItem(item.slot, QStringLiteral("本卡槽程控电源启动失败"));
+    }
+    return anyPreparationStarted;
+}
+
+void RelayTestWorkflowService::reloadPowerSupplySettings()
+{
+    for (PowerSupplyService *powerSupply : std::as_const(m_powerSupplies)) {
+        if (powerSupply != nullptr)
+            powerSupply->reloadSettings();
+    }
+}
+
+bool RelayTestWorkflowService::isPreparing() const
+{
+    return !m_pendingPowerItems.isEmpty();
+}
+
+PowerSupplyService *RelayTestWorkflowService::powerSupplyForSlot(int slot) const
+{
+    for (PowerSupplyService *powerSupply : m_powerSupplies) {
+        if (powerSupply != nullptr && powerSupply->slot() == slot)
+            return powerSupply;
+    }
+    return nullptr;
+}
+
+void RelayTestWorkflowService::sendPendingStartCommand(int slot)
+{
+    const PendingStartContext item = m_pendingPowerItems.take(slot);
+    if (item.subTaskId.isEmpty())
+        return;
+
+    QString errorText;
+    if (!m_command->startTest(item.slot, item.taskId, item.testMode,
+                              item.profile, &errorText)) {
+        SubTaskRepo::markAborted(item.subTaskId);
+        CalibTaskRepo::refreshSummary(item.calibTaskId);
+        emit testStartFailed(item.slot, errorText);
+        return;
+    }
+    m_waitingStarts.insert(item.taskId, item);
+    emit statusChanged(
+        QStringLiteral("卡槽%1电源已到位，开始命令已下发并等待下位机确认")
+            .arg(slot + 1));
+}
+
+void RelayTestWorkflowService::failPendingPowerItem(int slot,
+                                                    const QString &reason)
+{
+    const PendingStartContext item = m_pendingPowerItems.take(slot);
+    if (item.subTaskId.isEmpty())
+        return;
+    SubTaskRepo::markAborted(item.subTaskId);
+    CalibTaskRepo::refreshSummary(item.calibTaskId);
+    emit testStartFailed(item.slot, reason);
+    emit statusChanged(QStringLiteral("卡槽%1程控电源准备失败：%2")
+                           .arg(slot + 1).arg(reason));
+}
+
+void RelayTestWorkflowService::handleVoltageReady(int slot,
+                                                  double targetVoltageV,
+                                                  double measuredVoltageV)
+{
+    if (!m_pendingPowerItems.contains(slot))
+        return;
+
+    /* [启动步骤07] 本槽连续稳定样本达标后，仅推进本槽协议状态机。 */
+    emit logGenerated(
+        QStringLiteral("卡槽%1电源").arg(slot + 1),
+        QStringLiteral("到压确认：目标%1 V，实测%2 V，准备下发本槽开始任务")
+            .arg(targetVoltageV, 0, 'f', 3)
+            .arg(measuredVoltageV, 0, 'f', 3));
+    sendPendingStartCommand(slot);
+}
+
+void RelayTestWorkflowService::handlePowerPreparationFailed(
+    int slot,
+    const QString &reason)
+{
+    failPendingPowerItem(slot, reason);
+}
+
+void RelayTestWorkflowService::handleConnectionStateChanged(int slot,
+                                                            bool connected)
+{
+    if (connected)
+        return;
+
+    if (m_pendingPowerItems.contains(slot)) {
+        /* 只取消掉线卡槽的电源，不影响同一批次内其他卡槽继续准备和运行。 */
+        PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
+        if (powerSupply != nullptr)
+            powerSupply->cancelPreparation();
+        failPendingPowerItem(slot, QStringLiteral("电源准备期间下位机断开连接"));
+    }
+}
+
+void RelayTestWorkflowService::handleTestStartAccepted(int slot,
+                                                       quint32 taskId,
+                                                       quint8 testMode)
+{
+    const auto waiting = m_waitingStarts.find(taskId);
+    if (waiting == m_waitingStarts.end() || waiting->slot != slot) {
+        emit testStartFailed(slot, QStringLiteral("开始应答未找到对应任务快照"));
+        return;
+    }
+
+    const PendingStartContext accepted = *waiting;
+    m_waitingStarts.erase(waiting);
+    SubTaskRepo::markStarted(accepted.subTaskId);
+
+    ActiveTaskContext active;
+    active.slot = slot;
+    active.calibTaskId = accepted.calibTaskId;
+    active.subTaskId = accepted.subTaskId;
+    active.profile = accepted.profile;
+    m_activeTasks.insert(taskId, active);
+    /* [启动步骤10] 只有MCU明确接受任务后，工作台才能进入运行状态。 */
+    emit testStarted(slot, taskId, testMode,
+                     accepted.calibTaskId, accepted.subTaskId);
+    emit statusChanged(
+        QStringLiteral("工位 #%1 已接受任务，任务号=%2，模式=%3")
+            .arg(slot + 1)
+            .arg(taskId)
+            .arg(testMode));
+}
+
+void RelayTestWorkflowService::handleTestStartRejected(
+    int slot,
+    quint32 taskId,
+    quint8 result,
+    const QString &reason)
+{
+    const PendingStartContext rejected = m_waitingStarts.take(taskId);
+    if (!rejected.subTaskId.isEmpty()) {
+        SubTaskRepo::markAborted(rejected.subTaskId);
+        CalibTaskRepo::refreshSummary(rejected.calibTaskId);
+    }
+    /* MCU拒绝或应答超时时统一恢复工作台，不让UI解释协议结果码。 */
+    emit testStartFailed(slot, reason);
+    emit statusChanged(
+        QStringLiteral("工位 #%1 开始任务失败：%2（任务号=%3，结果=%4）")
+            .arg(slot + 1)
+            .arg(reason)
+            .arg(taskId)
+            .arg(result));
+}

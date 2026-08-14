@@ -1,14 +1,13 @@
+/**
+ * @file RelayTestProfileService.h
+ * @brief 将数据库型号、关联案例和指标配置组装为工作台任务快照。
+ */
 #ifndef RELAYTESTPROFILESERVICE_H
 #define RELAYTESTPROFILESERVICE_H
 
 #include <QObject>
 
 #include "model/RelayTestProfile.h"
-
-/**
- * @file RelayTestProfileService.h
- * @brief 将数据库型号、关联案例和指标配置组装为工作台任务快照。
- */
 
 /**
  * @class RelayTestProfileService

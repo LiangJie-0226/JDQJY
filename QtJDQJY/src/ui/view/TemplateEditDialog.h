@@ -61,26 +61,26 @@ public:
     void persistChildren(TemplateService *service, int templateId);
 
 private:
-    /// 构建对话框整体 UI（页眉 + 三标签页 + 页脚按钮）
+    /** @brief 构建对话框整体 UI（页眉 + 三标签页 + 页脚按钮）。 */
     void buildUi(const RelayTemplate *initial);
-    /// 构建标签页①：基本信息表单
+    /** @brief 构建标签页①：基本信息表单。 */
     void buildTabBasic(QWidget *tab, const RelayTemplate *initial);
-    /// 构建标签页②：测试项目表格（接触电阻按 NC/NO 拆分）
+    /** @brief 构建标签页②：测试项目表格（接触电阻按 NC/NO 拆分）。 */
     void buildTabItems(QWidget *tab, const RelayTemplate *initial);
-    /// 构建标签页③：关联案例列表与指标勾选
+    /** @brief 构建标签页③：关联案例列表与指标勾选。 */
     void buildTabCases(QWidget *tab, const RelayTemplate *initial);
 
-    /// 从指标表聚合 12 bit 启用掩码
+    /** @brief 从指标表聚合 12 bit 启用掩码。 */
     int  enabledItemsMask() const;
-    /// 从指标表聚合 12 bit 必测掩码
+    /** @brief 从指标表聚合 12 bit 必测掩码。 */
     int  requiredItemsMask() const;
-    /// 收集当前已启用指标，供案例指标勾选使用
+    /** @brief 收集当前已启用指标，供案例指标勾选使用。 */
     QList<TemplateCaseMetricSelection> availableCaseMetrics() const;
-    /// 把当前选中案例的指标勾选状态暂存到 m_caseMetrics
+    /** @brief 把当前选中案例的指标勾选状态暂存到 m_caseMetrics。 */
     void commitCurrentCaseMetrics();
-    /// 在右侧面板渲染指定案例的可选指标
+    /** @brief 在右侧面板渲染指定案例的可选指标。 */
     void showCaseMetrics(int caseId);
-    /// 校验每个关联案例至少绑定一个已启用指标；message 返回首个错误
+    /** @brief 校验每个关联案例至少绑定一个已启用指标；message 返回首个错误。 */
     bool validateCaseMetrics(QString *message);
 
     // 标签页①：基本信息

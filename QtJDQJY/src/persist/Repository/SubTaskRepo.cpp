@@ -7,91 +7,32 @@
  */
 #include "SubTaskRepo.h"
 #include "model/SubTask.h"
+#include "persist/DaoHelper.h"
 #include "persist/Database.h"
 
 #include <QSqlQuery>
-#include <QSqlRecord>
 #include <QVariant>
 #include <QDateTime>
 #include <QUuid>
 
-QString SubTaskRepo::insert(SubTask *task)
-{
-    if (!task) return QString();
-    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    task->setId(id);
-    if (!task->createdAt().isValid()) task->setCreatedAt(QDateTime::currentDateTime());
-    // 说明：sub_task.calib_task_id 为外键，关联 calib_task.calib_task_id。
-    // 调用方（TaskExecuteView）以 TestPlan.lotNumber 作为关联键传入；
-    // 当前 SQLite 默认关闭外键强制，可正常写入。若后续开启 PRAGMA foreign_keys
-    // 或 TestPlan 持有真实 calib_task UUID，应改为写入对应主键值。
+// ========== 文件级 helper ==========
+namespace {
 
-    auto q = Database::instance()->prepare(R"(
-        INSERT INTO sub_task
-        (sub_task_id, calib_task_id, test_case_id, relay_sn, slot,
-         cycle_count, pass_count, fail_count, result, fail_items,
-         started_at, finished_at, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-    )");
-    q.addBindValue(id);
-    q.addBindValue(task->calibTaskId());
-    q.addBindValue(task->testCaseId() < 0 ? QVariant(QVariant::Invalid)
-                                          : QVariant(task->testCaseId()));
-    q.addBindValue(task->relaySn());
-    q.addBindValue(task->slot());
-    q.addBindValue(task->cycleCount());
-    q.addBindValue(task->passCount());
-    q.addBindValue(task->failCount());
-    q.addBindValue(task->result());
-    q.addBindValue(task->failItems());
-    q.addBindValue(task->startedAt().isValid() ? QVariant(task->startedAt())
-                                               : QVariant(QVariant::Invalid));
-    q.addBindValue(task->finishedAt().isValid() ? QVariant(task->finishedAt())
-                                                : QVariant(QVariant::Invalid));
-    q.addBindValue(task->createdAt());
-    if (!q.exec()) return QString();
-    return id;
-}
+// nullIfNeg / nullIfInvalid 见 persist/DaoHelper.h
+using DaoHelper::nullIfNeg;
+using DaoHelper::nullIfInvalid;
 
-bool SubTaskRepo::update(SubTask *task)
+/**
+ * @brief 从当前查询行填充 SubTask 对象字段（不负责 exec/next/建对象）。
+ *
+ * 用于 findById 等单行查询的复用，消除行内 setXxx 重复。
+ */
+void hydrateSubTask(const QSqlQuery &q, SubTask *out)
 {
-    if (!task || task->id().isEmpty()) return false;
-    auto q = Database::instance()->prepare(R"(
-        UPDATE sub_task SET
-            calib_task_id = ?, test_case_id = ?, relay_sn = ?, slot = ?,
-            cycle_count = ?, pass_count = ?, fail_count = ?, result = ?,
-            fail_items = ?, started_at = ?, finished_at = ?
-        WHERE sub_task_id = ?
-    )");
-    q.addBindValue(task->calibTaskId());
-    q.addBindValue(task->testCaseId() < 0 ? QVariant(QVariant::Invalid)
-                                          : QVariant(task->testCaseId()));
-    q.addBindValue(task->relaySn());
-    q.addBindValue(task->slot());
-    q.addBindValue(task->cycleCount());
-    q.addBindValue(task->passCount());
-    q.addBindValue(task->failCount());
-    q.addBindValue(task->result());
-    q.addBindValue(task->failItems());
-    q.addBindValue(task->startedAt().isValid() ? QVariant(task->startedAt())
-                                               : QVariant(QVariant::Invalid));
-    q.addBindValue(task->finishedAt().isValid() ? QVariant(task->finishedAt())
-                                                : QVariant(QVariant::Invalid));
-    q.addBindValue(task->id());
-    return q.exec();
-}
-
-bool SubTaskRepo::getById(const QString &id, SubTask *out)
-{
-    if (!out || id.isEmpty()) return false;
-    auto q = Database::instance()->prepare(
-        "SELECT * FROM sub_task WHERE sub_task_id = ?");
-    q.addBindValue(id);
-    if (!q.exec() || !q.next()) return false;
-    out->setId(id);
     out->setCalibTaskId(q.value("calib_task_id").toString());
     out->setTestCaseId(q.value("test_case_id").isNull()
                            ? -1 : q.value("test_case_id").toInt());
+    out->setProtocolTaskId(q.value("protocol_task_id").toUInt());
     out->setRelaySn(q.value("relay_sn").toString());
     out->setSlot(q.value("slot").toInt());
     out->setCycleCount(q.value("cycle_count").toInt());
@@ -102,38 +43,295 @@ bool SubTaskRepo::getById(const QString &id, SubTask *out)
     out->setStartedAt(q.value("started_at").toDateTime());
     out->setFinishedAt(q.value("finished_at").toDateTime());
     out->setCreatedAt(q.value("created_at").toDateTime());
+}
+
+/** @brief 从历史查询结果行填充子任务历史快照。 */
+void hydrateHistoryRow(const QSqlQuery &q, SubTaskHistoryRow *out)
+{
+    if (!out)
+        return;
+    out->subTaskId = q.value("sub_task_id").toString();
+    out->calibTaskId = q.value("calib_task_id").toString();
+    out->taskNo = q.value("task_no").toString();
+    out->relayModel = q.value("relay_model").toString();
+    out->operatorName = q.value("operator_name").toString();
+    out->relaySn = q.value("relay_sn").toString();
+    out->slot = q.value("slot").toInt();
+    out->result = q.value("result").toString();
+    out->startedAt = q.value("started_at").toDateTime();
+    out->finishedAt = q.value("finished_at").toDateTime();
+}
+
+/** @brief 构建历史查询 WHERE 片段，返回条件和绑定值。 */
+struct HistoryWhereClause
+{
+    QStringList conds;
+    QVariantList binds;
+};
+
+HistoryWhereClause buildHistoryWhere(const QString &relaySn,
+                                     const QString &taskNo,
+                                     const QDateTime &from,
+                                     const QDateTime &to,
+                                     const QString &result)
+{
+    HistoryWhereClause clause;
+    if (!relaySn.isEmpty()) {
+        clause.conds << QStringLiteral("st.relay_sn LIKE ?");
+        clause.binds << DaoHelper::likeOf(relaySn);
+    }
+    if (!taskNo.isEmpty()) {
+        clause.conds << QStringLiteral("ct.task_no LIKE ?");
+        clause.binds << DaoHelper::likeOf(taskNo);
+    }
+    if (from.isValid()) {
+        clause.conds << QStringLiteral("st.started_at >= ?");
+        clause.binds << from;
+    }
+    if (to.isValid()) {
+        clause.conds << QStringLiteral("st.started_at <= ?");
+        clause.binds << to;
+    }
+    if (!result.isEmpty()) {
+        clause.conds << QStringLiteral("st.result = ?");
+        clause.binds << result;
+    }
+    return clause;
+}
+
+} // namespace
+
+// ========== SubTaskRepo 成员函数 ==========
+
+/**
+ * @brief 插入一条 sub_task 记录，自动生成 UUID 主键。
+ * @param task 必填；calib_task_id / relay_sn / slot 为落库关键字段。
+ * @return 成功返回 UUID 字符串，失败返回空 QString。
+ *
+ * 表映射：sub_task(sub_task_id, calib_task_id, test_case_id, protocol_task_id,
+ *                relay_sn, slot,
+ *                cycle_count, pass_count, fail_count, result, fail_items,
+ *                started_at, finished_at, created_at)
+ */
+QString SubTaskRepo::insert(SubTask *task)
+{
+    if (!task) return QString();
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    task->setId(id);
+    if (!task->createdAt().isValid()) task->setCreatedAt(QDateTime::currentDateTime());
+    // sub_task.calib_task_id 是已启用的强制外键，调用方必须先建立 calib_task。
+
+    auto q = Database::instance()->prepare(R"(
+        INSERT INTO sub_task
+        (sub_task_id, calib_task_id, test_case_id, protocol_task_id, relay_sn, slot,
+         cycle_count, pass_count, fail_count, result, fail_items,
+         started_at, finished_at, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    )");
+    q.addBindValue(id);
+    q.addBindValue(task->calibTaskId());
+    q.addBindValue(nullIfNeg(task->testCaseId()));
+    q.addBindValue(task->protocolTaskId());
+    q.addBindValue(task->relaySn());
+    q.addBindValue(task->slot());
+    q.addBindValue(task->cycleCount());
+    q.addBindValue(task->passCount());
+    q.addBindValue(task->failCount());
+    q.addBindValue(task->result());
+    q.addBindValue(task->failItems());
+    q.addBindValue(nullIfInvalid(task->startedAt()));
+    q.addBindValue(nullIfInvalid(task->finishedAt()));
+    q.addBindValue(task->createdAt());
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("INSERT_SUB_TASK"), q.lastQuery(), q);
+        return QString();
+    }
+    return id;
+}
+
+/**
+ * @brief 按 sub_task_id 更新一条子任务记录（除 id 与 created_at 外全字段可覆盖）。
+ * @param task 包含完整字段的 SubTask 对象。
+ * @return 执行成功返回 true。
+ */
+bool SubTaskRepo::update(SubTask *task)
+{
+    if (!task || task->id().isEmpty()) return false;
+    auto q = Database::instance()->prepare(R"(
+        UPDATE sub_task SET
+            calib_task_id = ?, test_case_id = ?, protocol_task_id = ?, relay_sn = ?, slot = ?,
+            cycle_count = ?, pass_count = ?, fail_count = ?, result = ?,
+            fail_items = ?, started_at = ?, finished_at = ?
+        WHERE sub_task_id = ?
+    )");
+    q.addBindValue(task->calibTaskId());
+    q.addBindValue(nullIfNeg(task->testCaseId()));
+    q.addBindValue(task->protocolTaskId());
+    q.addBindValue(task->relaySn());
+    q.addBindValue(task->slot());
+    q.addBindValue(task->cycleCount());
+    q.addBindValue(task->passCount());
+    q.addBindValue(task->failCount());
+    q.addBindValue(task->result());
+    q.addBindValue(task->failItems());
+    q.addBindValue(nullIfInvalid(task->startedAt()));
+    q.addBindValue(nullIfInvalid(task->finishedAt()));
+    q.addBindValue(task->id());
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("UPDATE_SUB_TASK"), q.lastQuery(), q);
+        return false;
+    }
+    return q.numRowsAffected() == 1;
+}
+
+/**
+ * @brief 按 UUID 查询单条子任务记录。
+ * @param id  目标 sub_task_id。
+ * @param out 输出参数，填充查询结果。
+ * @return 查到时返回 true 并填充 out；未查到返回 false。
+ */
+bool SubTaskRepo::findById(const QString &id, SubTask *out)
+{
+    if (!out || id.isEmpty()) return false;
+    auto q = Database::instance()->prepare(
+        "SELECT sub_task_id, calib_task_id, test_case_id, protocol_task_id, relay_sn, slot,"
+        " cycle_count, pass_count, fail_count, result, fail_items,"
+        " started_at, finished_at, created_at"
+        " FROM sub_task WHERE sub_task_id = ?");
+    q.addBindValue(id);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("FIND_SUB_TASK"), q.lastQuery(), q);
+        return false;
+    }
+    if (!q.next())
+        return false;
+    out->setId(id);
+    hydrateSubTask(q, out);
     return true;
 }
 
+QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
+    const QString &relaySn,
+    const QString &taskNo,
+    const QDateTime &from,
+    const QDateTime &to,
+    const QString &result,
+    int offset,
+    int limit)
+{
+    const auto clause = buildHistoryWhere(relaySn, taskNo, from, to, result);
+    QString sql = QStringLiteral(
+        "SELECT st.sub_task_id, st.calib_task_id, ct.task_no, ct.relay_model,"
+        " ct.operator AS operator_name, st.relay_sn, st.slot, st.result,"
+        " st.started_at, st.finished_at"
+        " FROM sub_task AS st"
+        " JOIN calib_task AS ct ON ct.calib_task_id = st.calib_task_id");
+    if (!clause.conds.isEmpty())
+        sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
+    sql += QStringLiteral(" ORDER BY st.started_at DESC LIMIT ? OFFSET ?");
+
+    auto q = Database::instance()->prepare(sql);
+    for (const QVariant &value : clause.binds)
+        q.addBindValue(value);
+    q.addBindValue(limit);
+    q.addBindValue(offset);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("FIND_SUB_TASK_HISTORY"),
+                                 q.lastQuery(), q);
+        return {};
+    }
+
+    QList<SubTaskHistoryRow> rows;
+    while (q.next()) {
+        SubTaskHistoryRow row;
+        hydrateHistoryRow(q, &row);
+        rows.append(row);
+    }
+    return rows;
+}
+
+int SubTaskRepo::countHistory(const QString &relaySn,
+                              const QString &taskNo,
+                              const QDateTime &from,
+                              const QDateTime &to,
+                              const QString &result)
+{
+    const auto clause = buildHistoryWhere(relaySn, taskNo, from, to, result);
+    QString sql = QStringLiteral(
+        "SELECT COUNT(*) FROM sub_task AS st"
+        " JOIN calib_task AS ct ON ct.calib_task_id = st.calib_task_id");
+    if (!clause.conds.isEmpty())
+        sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
+
+    auto q = Database::instance()->prepare(sql);
+    for (const QVariant &value : clause.binds)
+        q.addBindValue(value);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("COUNT_SUB_TASK_HISTORY"),
+                                 q.lastQuery(), q);
+        return 0;
+    }
+    return q.next() ? q.value(0).toInt() : 0;
+}
+
+bool SubTaskRepo::findHistoryById(const QString &subTaskId,
+                                  SubTaskHistoryRow *out)
+{
+    if (subTaskId.isEmpty() || !out)
+        return false;
+    auto q = Database::instance()->prepare(QStringLiteral(
+        "SELECT st.sub_task_id, st.calib_task_id, ct.task_no, ct.relay_model,"
+        " ct.operator AS operator_name, st.relay_sn, st.slot, st.result,"
+        " st.started_at, st.finished_at"
+        " FROM sub_task AS st"
+        " JOIN calib_task AS ct ON ct.calib_task_id = st.calib_task_id"
+        " WHERE st.sub_task_id = ?"));
+    q.addBindValue(subTaskId);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("FIND_SUB_TASK_HISTORY_BY_ID"),
+                                 q.lastQuery(), q);
+        return false;
+    }
+    if (!q.next())
+        return false;
+    hydrateHistoryRow(q, out);
+    return true;
+}
+
+/**
+ * @brief 将指定 sub_task 标记为已完成，写入结果、通过/失败计数和不合格项掩码。
+ * @param id        目标 sub_task_id(UUID)。
+ * @param result    判定结果，如 "PASS" / "FAIL"。
+ * @param passCount 通过轮次数。
+ * @param failCount 失败轮次数。
+ * @param failItems 不合格项目位掩码（与 item_bit 对应）。
+ * @return 更新成功返回 true。
+ *
+ * finished_at 字段由 SQLite 的 CURRENT_TIMESTAMP 自动填充，无需代码传入。
+ */
 bool SubTaskRepo::markFinished(const QString &id, const QString &result,
                                int passCount, int failCount, int failItems)
 {
     if (id.isEmpty()) return false;
-    auto q = Database::instance()->prepare(R"(
+    return DaoHelper::execUpdate(Database::instance(), R"(
         UPDATE sub_task SET
             result = ?, pass_count = ?, fail_count = ?, fail_items = ?,
             finished_at = CURRENT_TIMESTAMP
         WHERE sub_task_id = ?
-    )");
-    q.addBindValue(result);
-    q.addBindValue(passCount);
-    q.addBindValue(failCount);
-    q.addBindValue(failItems);
-    q.addBindValue(id);
-    return q.exec();
+    )", { result, passCount, failCount, failItems, id });
 }
 
+/** @brief 返回指定槽位所有 sub_task_id，按创建时间升序。 */
 QStringList SubTaskRepo::idsBySlot(int slot)
 {
-    QStringList ids;
-    auto q = Database::instance()->prepare(
-        "SELECT sub_task_id FROM sub_task WHERE slot = ? ORDER BY created_at");
-    q.addBindValue(slot);
-    if (q.exec()) while (q.next()) ids.append(q.value(0).toString());
-    return ids;
+    return DaoHelper::queryRows(Database::instance(),
+        "SELECT sub_task_id FROM sub_task WHERE slot = ? ORDER BY created_at",
+        { slot },
+        [](const QSqlQuery &q) { return q.value(0).toString(); });
 }
 
-bool SubTaskRepo::hasPending(int calibTaskId, int slot)
+/** @brief 检查指定 calib_task_id 和 slot 下是否存在状态为 PENDING 的子任务。 */
+bool SubTaskRepo::hasPending(const QString &calibTaskId, int slot)
 {
     auto q = Database::instance()->prepare(R"(
         SELECT 1 FROM sub_task
@@ -141,5 +339,35 @@ bool SubTaskRepo::hasPending(int calibTaskId, int slot)
     )");
     q.addBindValue(calibTaskId);
     q.addBindValue(slot);
-    return q.exec() && q.next();
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("HAS_PENDING_SUB_TASK"), q.lastQuery(), q);
+        return false;
+    }
+    return q.next();
+}
+
+/** @brief 在START_TEST_ACK确认后写入卡槽任务的实际开始时间。 */
+bool SubTaskRepo::markStarted(const QString &id)
+{
+    if (id.isEmpty())
+        return false;
+    return DaoHelper::execUpdate(
+        Database::instance(),
+        "UPDATE sub_task SET started_at=CURRENT_TIMESTAMP"
+        " WHERE sub_task_id=? AND result='PENDING'",
+        {id});
+}
+
+/**
+ * @brief 中止尚未完成的子任务并写入结束时间。
+ */
+bool SubTaskRepo::markAborted(const QString &id)
+{
+    if (id.isEmpty())
+        return false;
+    return DaoHelper::execUpdate(
+        Database::instance(),
+        "UPDATE sub_task SET result='ABORTED', finished_at=CURRENT_TIMESTAMP"
+        " WHERE sub_task_id=? AND result='PENDING'",
+        {id});
 }

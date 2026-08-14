@@ -1,12 +1,3 @@
-#ifndef LINKBASE_H
-#define LINKBASE_H
-
-#include <QObject>
-#include <QByteArray>
-#include <QString>
-/* QTcpSocket前向声明，用于多客户端链路按socket区分。 */
-class QTcpSocket;
-
 /**
  * @file LinkBase.h
  * @brief 通信链路抽象基类
@@ -14,6 +5,13 @@ class QTcpSocket;
  * 定义了所有通信链路（串口、TCP 等）的公共接口，
  * 采用 Qt 信号槽机制实现异步数据接收与状态通知。
  */
+#ifndef LINKBASE_H
+#define LINKBASE_H
+
+#include <QObject>
+#include <QString>
+class QByteArray;
+class QTcpSocket;
 
 /**
  * @brief 通信链路抽象基类
@@ -54,7 +52,8 @@ public:
     virtual bool write(QTcpSocket *socket, const QByteArray &data) = 0;
 
 signals:
-    void errorOccurred(const QString &message); ///< 错误发生信号，携带错误描述
+    /** @brief 错误发生信号，携带错误描述。 */
+    void errorOccurred(const QString &message);
 };
 
 #endif // LINKBASE_H

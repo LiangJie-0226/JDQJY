@@ -30,7 +30,7 @@ $PRO_FILE     = Join-Path $PSScriptRoot "..\RelayTesterHost.pro"
 $APP_VERSION  = (Select-String -Path $PRO_FILE -Pattern '^VERSION\s*=\s*(.+)$').Matches[0].Groups[1].Value.Trim()
 
 $PROJECT_ROOT = Resolve-Path "$PSScriptRoot\.."
-$PLATFORM_BUILD_ROOT = "$PROJECT_ROOT\build\windows"
+$PLATFORM_BUILD_ROOT = "$PROJECT_ROOT\build\6.10.2"
 $PKG_DIR      = $PLATFORM_BUILD_ROOT
 $PKG_NAME     = "RelayTesterHost-v$APP_VERSION-win64"
 $ZIP_PATH     = "$PKG_DIR\$PKG_NAME.zip"
@@ -153,7 +153,7 @@ Write-OK "Qt Ver : $ResolvedQtVersion"
 Write-OK "MinGW  : $ResolvedMingwDir"
 
 $env:PATH = "$ResolvedQtDir\bin;$ResolvedMingwDir\bin;" + $env:PATH
-$BUILD_DIR = "$PLATFORM_BUILD_ROOT\$ResolvedQtVersion\release"
+$BUILD_DIR = $PLATFORM_BUILD_ROOT
 
 # ── 清理（可选）────────────────────────────────────────
 if ($Clean -and (Test-Path $BUILD_DIR)) {
@@ -204,8 +204,8 @@ if (-not $SkipZip) {
         -not ($exclude | Where-Object { $rel.StartsWith($_) })
     } | ForEach-Object {
         $entry = "RelayTesterHost/" + $_.FullName.Substring($BUILD_DIR.Length + 1)
-        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-            $zip, $_.FullName, $entry, 'Optimal') | Out-Null
+        $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $_.FullName, $entry, 'Optimal')
     }
 
     # 预建便携目录占位

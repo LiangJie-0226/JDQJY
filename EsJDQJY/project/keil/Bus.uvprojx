@@ -400,6 +400,11 @@
               <FilePath>..\..\app\src\app_coil_measure.c</FilePath>
             </File>
             <File>
+              <FileName>app_relay_test.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\app\src\app_relay_test.c</FilePath>
+            </File>
+            <File>
               <FileName>app_adc_buffer.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\\..\app\src\app_adc_buffer.c</FilePath>
@@ -418,11 +423,6 @@
               <FileName>bus_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\\..\app\src\bus_protocol.c</FilePath>
-            </File>
-            <File>
-              <FileName>test.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\\..\app\src\test.c</FilePath>
             </File>
             <File>
               <FileName>gd32h7xx_it.c</FileName>

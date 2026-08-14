@@ -18,8 +18,11 @@ HEADERS += \
     ../../src/comm/TcpLink.h \
     ../../src/protocol/BacpHeartbeatCodec.h
 
-DESTDIR = build
-OBJECTS_DIR = build/.obj
-MOC_DIR = build/.moc
-RCC_DIR = build/.rcc
-UI_DIR = build/.ui
+isEmpty(BUILD_ROOT) {
+    BUILD_ROOT = $$clean_path($$PWD/../../build/6.10.2)
+}
+DESTDIR = $$BUILD_ROOT
+OBJECTS_DIR = $$BUILD_ROOT/.obj/tests/connection
+MOC_DIR = $$BUILD_ROOT/.moc/tests/connection
+RCC_DIR = $$BUILD_ROOT/.rcc/tests/connection
+UI_DIR = $$BUILD_ROOT/.ui/tests/connection

@@ -28,6 +28,7 @@
 
 #include <QObject>
 #include <QDateTime>
+#include "ModelEnums.h"
 
 /**
  * @brief 继电器型号库模板模型。
@@ -38,8 +39,9 @@
 class RelayTemplate : public QObject
 {
     Q_OBJECT
+    Q_DISABLE_COPY(RelayTemplate)
 public:
-    /// 构造空模板对象。
+    /** @brief 构造空模板对象。 */
     explicit RelayTemplate(QObject *parent = nullptr) : QObject(parent) {}
 
     // ===== 主键与时间戳 =====
@@ -54,39 +56,44 @@ public:
 
     // ===== 标识与分类 =====
     /** 短型号编码，唯一业务键，如 "JZC32F-24DC" */
-    QString code() const { return m_code; }
+    const QString &code() const { return m_code; }
     void setCode(const QString &v) { m_code = v; }
 
     /** 型号全称，如 "JZC-32F DC24V 中间继电器" */
-    QString modelName() const { return m_modelName; }
+    const QString &modelName() const { return m_modelName; }
     void setModelName(const QString &v) { m_modelName = v; }
 
     /** 结构化电压类型，如 "DC24V"、"AC220V" */
-    QString voltageType() const { return m_voltageType; }
+    const QString &voltageType() const { return m_voltageType; }
     void setVoltageType(const QString &v) { m_voltageType = v; }
 
     /** 兼容旧字段的自由文本电压描述，如 "DC 5V" */
-    QString coilVoltage() const { return m_coilVoltage; }
+    const QString &coilVoltage() const { return m_coilVoltage; }
     void setCoilVoltage(const QString &v) { m_coilVoltage = v; }
 
-    int contactGroups() const { return m_contactGroups; }   ///< 触点组数 (1/2/4)
+    /** @brief 触点组数 (1/2/4)。 */
+    int contactGroups() const { return m_contactGroups; }
     void setContactGroups(int v) { m_contactGroups = v; }
 
-    /// 生产厂商。
-    QString manufacturer() const { return m_manufacturer; }
+    /** @brief 生产厂商。 */
+    const QString &manufacturer() const { return m_manufacturer; }
     void setManufacturer(const QString &v) { m_manufacturer = v; }
 
     // ===== 电气参数 =====
-    double ratedVoltage() const { return m_ratedVoltage; }  ///< 额定电压（V）
+    /** @brief 额定电压（V）。 */
+    double ratedVoltage() const { return m_ratedVoltage; }
     void setRatedVoltage(double v) { m_ratedVoltage = v; }
 
-    double ratedCurrent() const { return m_ratedCurrent; }  ///< 额定电流（A）
+    /** @brief 额定电流（A）。 */
+    double ratedCurrent() const { return m_ratedCurrent; }
     void setRatedCurrent(double v) { m_ratedCurrent = v; }
 
-    double holdVoltage() const { return m_holdVoltage; }    ///< 保持电压（V）
+    /** @brief 保持电压（V）。 */
+    double holdVoltage() const { return m_holdVoltage; }
     void setHoldVoltage(double v) { m_holdVoltage = v; }
 
-    double powerMax() const { return m_powerMax; }          ///< 功率上限（W）
+    /** @brief 功率上限（W）。 */
+    double powerMax() const { return m_powerMax; }
     void setPowerMax(double v) { m_powerMax = v; }
 
     // ===== 线圈电阻范围（Ω）=====
@@ -104,10 +111,12 @@ public:
     void setContactRMaxNo(double v) { m_contactRMaxNo = v; }
 
     // ===== 电压阈值（V）=====
-    double pickupVMax() const { return m_pickupVMax; }      ///< 吸合电压上限
+    /** @brief 吸合电压上限（V）。 */
+    double pickupVMax() const { return m_pickupVMax; }
     void setPickupVMax(double v) { m_pickupVMax = v; }
 
-    double returnVMin() const { return m_returnVMin; }      ///< 释放电压下限
+    /** @brief 释放电压下限（V）。 */
+    double returnVMin() const { return m_returnVMin; }
     void setReturnVMin(double v) { m_returnVMin = v; }
 
     // ===== 时间阈值（ms）=====
@@ -117,8 +126,8 @@ public:
     double returnTimeMaxMs() const { return m_returnTimeMaxMs; }
     void setReturnTimeMaxMs(double v) { m_returnTimeMaxMs = v; }
 
-    // ===== 测试项目位掩码（9 bit）=====
-    /** 启用的测试项目位掩码（默认 0x1FF = 全部 9 项启用）*/
+    // ===== 测试项目位掩码（12 bit，与头注释位定义一致）=====
+    /** 启用的测试项目位掩码（默认 0xFFF = 全部 12 项启用）*/
     int enabledItems() const { return m_enabledItems; }
     void setEnabledItems(int v) { m_enabledItems = v; }
 
@@ -128,11 +137,13 @@ public:
 
     // ===== 状态与备注 =====
     /** "ACTIVE" 或 "INACTIVE" */
-    QString status() const { return m_status; }
-    void setStatus(const QString &v) { m_status = v; }
+    QString status() const { return recordStatusToText(m_status); }
+    RecordStatus recordStatus() const { return m_status; }
+    void setStatus(const QString &v) { m_status = recordStatusFromText(v); }
+    void setRecordStatus(RecordStatus v) { m_status = v; }
 
-    /// 备注信息。
-    QString notes() const { return m_notes; }
+    /** @brief 备注信息。 */
+    const QString &notes() const { return m_notes; }
     void setNotes(const QString &v) { m_notes = v; }
 
 private:
@@ -141,8 +152,8 @@ private:
     QDateTime m_updatedAt;            ///< 最后更新时间
     QString m_code;                   ///< 型号编码（唯一业务键）
     QString m_modelName;              ///< 型号全称
-    QString m_voltageType = "DC24V";  ///< 结构化电压类型
-    QString m_coilVoltage = "DC 24V"; ///< 兼容旧字段的自由文本电压描述
+    QString m_voltageType = QStringLiteral("DC24V");  ///< 结构化电压类型
+    QString m_coilVoltage = QStringLiteral("DC 24V"); ///< 兼容旧字段的自由文本电压描述
     int m_contactGroups = 4;          ///< 触点组数（1/2/4）
     QString m_manufacturer;           ///< 生产厂商
     double m_ratedVoltage = 24.0;     ///< 额定电压（V）
@@ -157,9 +168,9 @@ private:
     double m_returnVMin = 0.50;       ///< 释放电压下限（V）
     double m_pickupTimeMaxMs = 10.0;  ///< 吸合时间上限（ms）
     double m_returnTimeMaxMs = 5.0;   ///< 释放时间上限（ms）
-    int m_enabledItems = 0x1FF;       ///< 启用测试项目位掩码（默认 9 bit 全置位）
+    int m_enabledItems = 0xFFF;       ///< 启用测试项目位掩码（默认 12 bit 全置位）
     int m_requiredItems = 0x35;       ///< 必测项目位掩码（默认 bit0,2,4,5）
-    QString m_status = "ACTIVE";      ///< 启用状态："ACTIVE" / "INACTIVE"
+    RecordStatus m_status = RecordStatus::Active; ///< 启用状态。
     QString m_notes;                  ///< 备注
 };
 

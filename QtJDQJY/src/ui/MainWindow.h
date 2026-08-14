@@ -1,3 +1,11 @@
+/**
+ * @file MainWindow.h
+ * @brief 应用程序主窗口。
+ *
+ * 负责构建整体界面框架：顶部导航栏、中央堆叠视图区、底部状态栏。
+ * 管理TCP连接、BACP会话和继电器业务服务的生命周期，
+ * 并协调各子视图（TaskExecuteView、TemplateEditorView 等）之间的导航与信号传递。
+ */
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
@@ -13,7 +21,7 @@ class HistoryService;
 class ReportService;
 class TestCaseService;
 class RelayTestProfileService;
-class RelayTestCommandService;
+class RelayTestWorkflowService;
 
 class TaskExecuteView;
 class TemplateView;
@@ -22,15 +30,12 @@ class TestCaseView;
 class SettingsView;
 class QDialog;
 class QPlainTextEdit;
+class QComboBox;
+class QLineEdit;
+class QTimer;
+class QTableWidget;
+class QTabWidget;
 
-/**
- * @file MainWindow.h
- * @brief 应用程序主窗口。
- *
- * 负责构建整体界面框架：顶部导航栏、中央堆叠视图区、底部状态栏。
- * 管理TCP连接、BACP会话和继电器业务服务的生命周期，
- * 并协调各子视图（TaskExecuteView、TemplateEditorView 等）之间的导航与信号传递。
- */
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -47,21 +52,6 @@ private slots:
      * @param index 目标视图索引（0=任务执行, 1=校验报告, 2=型号管理, 3=测试案例）
      */
     void switchView(int index);
-
-    /**
-     * @brief 响应「创建任务」请求，弹出 CreateTaskDialog 并更新状态栏。
-     */
-    void onCreateTaskRequested();
-
-    /**
-     * @brief 响应「开始执行」请求，检查设备连接后启动测试控制器。
-     */
-    void onStartExecutionRequested();
-
-    /**
-     * @brief 响应「导出结果」请求（当前为占位提示）。
-     */
-    void onExportResultsRequested();
 
     /**
      * @brief 设备连接状态变化时在底部状态栏显示简要提示。
@@ -82,6 +72,15 @@ private slots:
 
     /** @brief 把Qt发出的原始字节追加到临时通信日志窗口。 */
     void onRawDataSent(int slot, const QByteArray &data);
+
+    /** @brief 心跳超时：无数据到达，指示灯转灰。 */
+    void onHeartbeatTimeout();
+
+    /** @brief 心跳闪烁结束：指示灯从亮绿降为稳绿。 */
+    void onHeartbeatFlashEnd();
+
+    /** @brief 调试面板发送按钮：解析HEX输入并下发。 */
+    void onDebugSendClicked();
 
 private:
     /**
@@ -107,8 +106,8 @@ private:
     /** @brief 创建独立悬浮的临时TCP二进制日志窗口。 */
     void setupCommunicationLog();
 
-    /** @brief 按时间、方向、长度和十六进制格式追加一条通信日志。 */
-    void appendCommunicationLog(const QString &direction, const QByteArray &data);
+    /** @brief 将指定工位的一条收发报文及协议说明追加到通信日志悬浮窗。 */
+    void appendCommunicationLog(int slot, bool sentByServer, const QByteArray &data);
 
     /** @brief 追加服务端监听、客户端连接和错误等链路状态日志。 */
     void appendConnectionLog(const QString &category, const QString &message);
@@ -137,11 +136,24 @@ private:
     QLabel *m_sbTime = nullptr;    ///< 状态栏：实时时钟
 
     QDialog *m_communicationLogDialog = nullptr; ///< 不占用主界面布局的临时通信日志弹窗。
-    QPlainTextEdit *m_communicationLogEdit = nullptr; ///< 只读十六进制日志文本框。
+    QTableWidget *m_protocolFrameTable = nullptr; ///< 协议报文摘要表。
+    QTableWidget *m_protocolFieldTable = nullptr; ///< 当前报文字段详情表。
+    QPlainTextEdit *m_protocolRawHexEdit = nullptr; ///< 当前报文原始HEX。
+    QPlainTextEdit *m_connectionLogEdit = nullptr; ///< 独立TCP连接状态日志。
+    QTabWidget *m_communicationTabs = nullptr; ///< 报文与连接日志页签。
 
+    /* 心跳指示 */
+    QLabel *m_heartbeatLed = nullptr;       ///< 心跳指示灯（绿闪=活跃，灰=超时）
+    QLabel *m_heartbeatText = nullptr;      ///< 心跳状态文字
+    QTimer *m_heartbeatTimeout = nullptr;   ///< 心跳超时定时器（5s无数据→灰）
+    QTimer *m_heartbeatFlash = nullptr;     ///< 心跳闪烁定时器（150ms亮绿→稳绿）
+
+    /* 协议调试 */
+    QComboBox *m_debugSlotCombo = nullptr;  ///< 调试目标槽位下拉框
+    QLineEdit *m_debugHexInput = nullptr;   ///< HEX指令输入框
     // 业务服务
     DeviceConnectionService *m_connection = nullptr; ///< Qt TCP服务端连接管理。
-    RelayTestCommandService *m_relayTestCommand = nullptr; ///< BACP继电器任务命令服务。
+    RelayTestWorkflowService *m_testWorkflow = nullptr; ///< 试验启动流程编排服务。
     TemplateService *m_templateSvc = nullptr;  ///< 型号库 CRUD
     HistoryService  *m_historySvc = nullptr;   ///< 历史记录搜索
     ReportService   *m_reportSvc = nullptr;    ///< 报告渲染/导出

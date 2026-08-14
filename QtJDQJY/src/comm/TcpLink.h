@@ -1,15 +1,3 @@
-#ifndef TCPLINK_H
-#define TCPLINK_H
-
-/* 引入项目统一通信链路抽象。 */
-#include "LinkBase.h"
-/* QTcpServer负责监听端口并接收嵌入式客户端连接。 */
-#include <QTcpServer>
-/* QTcpSocket负责已建立连接上的异步收发。 */
-#include <QTcpSocket>
-/* QMap用于按socket指针索引多路客户端。 */
-#include <QMap>
-
 /**
  * @file TcpLink.h
  * @brief Qt侧多客户端TCP服务端链路。
@@ -18,6 +6,14 @@
  * 独立的 QTcpSocket，不解析 BACP，不发送旧 Frame 心跳，也不执行任何
  * 继电器测试动作。连接、断开与数据信号均携带 socket 指针以便上层区分。
  */
+#ifndef TCPLINK_H
+#define TCPLINK_H
+
+#include "LinkBase.h"
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QMap>
+
 class TcpLink final : public LinkBase
 {
     Q_OBJECT

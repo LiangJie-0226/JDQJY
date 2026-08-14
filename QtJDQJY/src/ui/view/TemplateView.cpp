@@ -335,7 +335,7 @@ void TemplateView::reload()
     m_table->setRowCount(items.size());
     for (int r = 0; r < items.size(); ++r) {
         auto *t = items[r];
-        const bool active = (t->status() == "ACTIVE");
+        const bool active = t->recordStatus() == RecordStatus::Active;
 
         // ── 序号（携带 id 用于行级操作）
         const int seq = (m_pager->currentPage() - 1) * m_pager->pageSize() + r + 1;

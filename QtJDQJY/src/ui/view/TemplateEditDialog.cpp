@@ -292,7 +292,8 @@ void TemplateEditDialog::buildTabBasic(QWidget *tab, const RelayTemplate *initia
         m_ratedVoltage->setValue(initial->ratedVoltage());
         m_ratedCurrent->setValue(initial->ratedCurrent());
         m_manufacturer->setText(initial->manufacturer());
-        m_status->setCurrentIndex(initial->status() == "ACTIVE" ? 0 : 1);
+        m_status->setCurrentIndex(
+            initial->recordStatus() == RecordStatus::Active ? 0 : 1);
         m_notes->setPlainText(initial->notes());
     } else {
         m_contactGroups->setValue(4);

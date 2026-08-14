@@ -2,8 +2,7 @@
  * @file TestPlan.h
  * @brief 测试任务参数集合头文件
  *
- * 由CreateTaskDialog收集用户输入并传递给TaskExecuteView。
- * 当前不入库，下个迭代再加 TestPlanRepo 持久化。
+ * 由实验工作台根据数据库型号、关联案例和测试指标生成，随后作为工位执行快照使用。
  */
 #ifndef TESTPLAN_H
 #define TESTPLAN_H
@@ -18,6 +17,7 @@
  * 测试轮次、电压扫描范围及保护阈值等。
  */
 struct TestPlan {
+    QString calibTaskId;                         ///< 当前批次任务 UUID；首次执行时创建
     int     templateId    = -1;                  ///< 数据库继电器型号ID
     int     testCaseId    = -1;                  ///< 数据库测试案例ID
     QString modelName     = "JZC32F-24DC";      ///< 数据库型号编码

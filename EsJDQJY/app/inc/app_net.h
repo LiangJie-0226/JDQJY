@@ -42,7 +42,11 @@
  *   0：完全关闭TCP连接日志。
  * 该开关不启用PHY、DMA和lwIP初始化过程的详细日志，不会造成串口刷屏。
  */
-#define APP_NET_TCP_CONNECTION_LOG_ENABLE       1U
+/*
+ * TCP连接、断线和自动重连属于正常运行状态，正式版本默认不周期打印。
+ * 现场定位连接问题时临时改为1，自动重连和心跳功能不受此开关影响。
+ */
+#define APP_NET_TCP_CONNECTION_LOG_ENABLE       0U
 
 /* ENET启动阶段串口跟踪；定位完成后可改为0，正常网络功能不依赖该日志。 */
 
@@ -87,6 +91,12 @@
 /* 发送队列最多8条消息，每条二进制负载最多512字节。 */
 #define APP_NET_TX_QUEUE_LENGTH                 8U
 #define APP_NET_TX_PAYLOAD_SIZE                 512U
+/* 指标结果使用紧凑专用队列，避免每项结果占用512字节通用消息缓冲。 */
+/*
+ * 一轮额定/老化动作会产生约40条线圈、触点和时间指标。队列至少容纳
+ * 4个完整轮次，避免TCP短时忙碌时后续轮次结果被零等待入队丢弃。
+ */
+#define APP_NET_RELAY_RESULT_QUEUE_LENGTH       192U
 
 /* 应用层发送目标网口。 */
 typedef enum

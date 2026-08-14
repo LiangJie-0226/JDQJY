@@ -1,0 +1,158 @@
+/**
+ * @file RelayTestWorkflowService.h
+ * @brief 继电器试验启动流程编排服务。
+ *
+ * 本服务位于界面与底层设备服务之间，统一执行“校验业务快照、准备程控
+ * 各卡槽独立电源、等待各自电压稳定、下发BACP开始命令、等待MCU确认”的
+ * 启动状态机。
+ * MainWindow和TaskExecuteView只提交高层启动意图，不保存流程中间状态，
+ * 也不接触SCPI命令、BACP字节流、应答匹配或超时细节。
+ */
+#ifndef RELAYTESTWORKFLOWSERVICE_H
+#define RELAYTESTWORKFLOWSERVICE_H
+
+#include <QObject>
+#include <QHash>
+#include <QList>
+
+#include "model/RelayTestProfile.h"
+
+class DeviceConnectionService;
+class PowerSupplyService;
+class RelayTestCommandService;
+
+/**
+ * @brief 三种继电器试验共用的启动流程编排器。
+ *
+ * 每个卡槽绑定一台独立程控电源。一个批次共享calib_task，但各卡槽的
+ * sub_task、电源准备、START_TEST应答和指标记录彼此独立。
+ */
+class RelayTestWorkflowService final : public QObject
+{
+    Q_OBJECT
+
+public:
+    /**
+     * @brief 构造流程编排服务并建立内部服务信号连接。
+     * @param connection TCP设备连接服务，不转移所有权。
+     * @param command BACP继电器命令服务，不转移所有权。
+     * @param powerSupplies 按零基卡槽排列的独立程控电源服务，不转移所有权。
+     * @param parent Qt父对象。
+     */
+    explicit RelayTestWorkflowService(DeviceConnectionService *connection,
+                                      RelayTestCommandService *command,
+                                      const QList<PowerSupplyService *> &powerSupplies,
+                                      QObject *parent = nullptr);
+
+    /**
+     * @brief 启动指定工位的继电器试验准备流程。
+     * @param slot 零基工位编号，合法范围由连接服务决定。
+     * @param profile 工作台已解析完成的不可变任务配置快照。
+     * @return 成功进入电源准备阶段返回true；同步校验失败返回false。
+     */
+    bool startTest(int slot, const RelayTestProfile &profile);
+
+    /**
+     * @brief 启动由一个calib_task和多个卡槽sub_task组成的批次实验。
+     * @param slotIndices 零基卡槽集合。
+     * @param profiles 与slotIndices逐项对应的不可变配置快照。
+     * @return 成功创建批次并进入电源准备阶段返回true。
+     */
+    bool startBatch(const QList<int> &slotIndices,
+                    const QList<RelayTestProfile> &profiles);
+
+    /** @brief 重新加载程控电源串口和稳定判定设置。 */
+    void reloadPowerSupplySettings();
+
+    /** @brief 返回当前是否存在等待程控电源稳定的启动任务。 */
+    bool isPreparing() const;
+
+signals:
+    /**
+     * @brief MCU已经接受任务且数据库任务已创建，工作台可以进入“任务执行中”。
+     * @param slot 零基工位编号。
+     * @param taskId BACP任务流水号。
+     * @param testMode 试验模式：1步进、2额定、3老化。
+     * @param calibTaskId 唯一主任务数据库ID。
+     * @param subTaskId 唯一子任务数据库ID，指标弹框使用该ID查询记录。
+     */
+    void testStarted(int slot,
+                     quint32 taskId,
+                     quint8 testMode,
+                     const QString &calibTaskId,
+                     const QString &subTaskId);
+
+    /** @brief 启动流程在任一阶段失败，工作台应恢复为可操作状态。 */
+    void testStartFailed(int slot, const QString &reason);
+
+    /** @brief 指定卡槽的程控电源产生新的实测电压，单位V。 */
+    void measuredVoltageChanged(int slot, double voltageV);
+
+    /** @brief 供主窗口状态栏显示的简短流程状态。 */
+    void statusChanged(const QString &message);
+
+    /** @brief 供独立通信日志窗口显示的分类日志。 */
+    void logGenerated(const QString &category, const QString &message);
+
+    /** @brief 底层服务错误，主窗口可统一写入应用日志。 */
+    void errorOccurred(const QString &message);
+
+private:
+    /** @brief 一个卡槽在批次启动期间使用的持久化和协议上下文。 */
+    struct PendingStartContext
+    {
+        int slot = -1;             ///< 零基工位编号。
+        quint32 taskId = 0U;       ///< Qt分配的BACP任务号。
+        quint8 testMode = 0U;      ///< 1步进、2额定、3老化。
+        QString calibTaskId;       ///< 本批次共享的calib_task UUID。
+        QString subTaskId;         ///< 本卡槽唯一的sub_task UUID。
+        double targetVoltageV = 0.0; ///< 本卡槽独立程控电源的目标电压，单位V。
+        RelayTestProfile profile;  ///< 下发配置快照所需的完整业务配置。
+    };
+
+    /** @brief MCU接受后用于Qt判定和数据库关联的任务运行快照。 */
+    struct ActiveTaskContext
+    {
+        int slot = -1;             ///< 零基工位编号。
+        QString calibTaskId;       ///< calib_task UUID。
+        QString subTaskId;         ///< sub_task UUID。
+        RelayTestProfile profile;  ///< 启动时冻结的判定规则。
+    };
+
+    /** @brief 指定卡槽电源到压后，仅向该卡槽下发BACP START_TEST命令。 */
+    void sendPendingStartCommand(int slot);
+
+    /** @brief 中止指定卡槽的电源准备并刷新共享主任务汇总。 */
+    void failPendingPowerItem(int slot, const QString &reason);
+
+    /** @brief 处理指定卡槽程控电源到达目标电压事件。 */
+    void handleVoltageReady(int slot, double targetVoltageV, double measuredVoltageV);
+
+    /** @brief 处理指定卡槽程控电源准备失败事件。 */
+    void handlePowerPreparationFailed(int slot, const QString &reason);
+
+    /** @brief 返回指定卡槽绑定的程控电源；不存在时返回nullptr。 */
+    PowerSupplyService *powerSupplyForSlot(int slot) const;
+
+    /** @brief 处理设备连接变化并保护正在准备的任务。 */
+    void handleConnectionStateChanged(int slot, bool connected);
+
+    /** @brief 处理MCU接受START_TEST应答。 */
+    void handleTestStartAccepted(int slot, quint32 taskId, quint8 testMode);
+
+    /** @brief 处理MCU拒绝或START_TEST应答超时。 */
+    void handleTestStartRejected(int slot,
+                                 quint32 taskId,
+                                 quint8 result,
+                                 const QString &reason);
+
+    DeviceConnectionService *m_connection = nullptr; ///< TCP设备连接服务。
+    RelayTestCommandService *m_command = nullptr;     ///< BACP开始命令服务。
+    QList<PowerSupplyService *> m_powerSupplies;       ///< 按卡槽排列的独立电源服务。
+    QHash<int, PendingStartContext> m_pendingPowerItems; ///< 正在等待各自电源到压的卡槽。
+    quint32 m_nextTaskId = 1U;                         ///< 下一个非零任务号。
+    QHash<quint32, PendingStartContext> m_waitingStarts; ///< 已下发、等待ACK的任务。
+    QHash<quint32, ActiveTaskContext> m_activeTasks;     ///< MCU已接受的运行任务。
+};
+
+#endif // RELAYTESTWORKFLOWSERVICE_H

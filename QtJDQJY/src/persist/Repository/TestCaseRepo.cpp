@@ -1,9 +1,13 @@
 /**
- * @file TestCaseRepo.cpp
- * @brief TestCaseRepo 实现：CRUD + 分页/过滤查询。
- */
+* @file TestCaseRepo.cpp
+* @brief test_case 表 CRUD 实现。
+*
+* Author : LiangJie
+* Created: 2026-08-08
+*/
 #include "TestCaseRepo.h"
 #include "persist/Database.h"
+#include "persist/DaoHelper.h"
 #include "model/TestCase.h"
 
 #include <QSqlQuery>
@@ -11,9 +15,14 @@
 #include <QVariant>
 #include <QDateTime>
 
-/// 把 QSqlQuery 当前行映射为 TestCase 对象（私有辅助）。
-/// withXml=false 表示当前 SELECT 未携带 xml_content 列（列表查询场景）。
-static TestCase *fromRow(QSqlQuery &q, QObject *parent, bool withXml = true)
+// ========== 静态行映射辅助函数 ==========
+
+namespace {
+
+/**
+ * @brief 把 SELECT 结果的当前行转换为 TestCase；可通过 withXml 选择是否读大字段。
+ */
+TestCase *testCaseFromRow(const QSqlQuery &q, QObject *parent, bool withXml)
 {
     auto *tc = new TestCase(parent);
     tc->setId(q.value("test_case_id").toInt());
@@ -21,35 +30,36 @@ static TestCase *fromRow(QSqlQuery &q, QObject *parent, bool withXml = true)
     tc->setVersion(q.value("version").toString());
     tc->setDescription(q.value("description").toString());
     tc->setScope(q.value("scope").toString());
+    tc->setFileName(q.value("file_name").toString());
     if (withXml)
         tc->setXmlContent(q.value("xml_content").toString());
-    tc->setFileName(q.value("file_name").toString());
-    tc->setStatus(q.value("status").toInt());
+    tc->setStatus(q.value("status").toInt());   // 1=启用，0=禁用
     tc->setCreatedAt(q.value("created_at").toDateTime());
     tc->setUpdatedAt(q.value("updated_at").toDateTime());
     return tc;
 }
 
+// likeOf 见 persist/DaoHelper.h
+using DaoHelper::likeOf;
+
+} // namespace
+
+// ========== test_case 主表 CRUD ==========
+
 bool TestCaseRepo::insert(TestCase *tc)
 {
     if (!tc) return false;
-    QDateTime now = QDateTime::currentDateTime();
-    auto q = Database::instance()->prepare(R"(
-        INSERT INTO test_case
-        (name, version, description, scope, xml_content, file_name, status, created_at, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?)
-    )");
-    q.addBindValue(tc->name());
-    q.addBindValue(tc->version());
-    q.addBindValue(tc->description());
-    q.addBindValue(tc->scope());
-    q.addBindValue(tc->xmlContent());
-    q.addBindValue(tc->fileName());
-    q.addBindValue(tc->status());
-    q.addBindValue(now);
-    q.addBindValue(now);
-    if (!q.exec()) return false;
-    tc->setId(q.lastInsertId().toInt());
+    const QDateTime now = QDateTime::currentDateTime();
+    QVariantList binds {
+        tc->name(), tc->version(), tc->description(), tc->scope(),
+        tc->xmlContent(), tc->fileName(), tc->status(), now, now
+    };
+    int newId = DaoHelper::execInsert(Database::instance(),
+        "INSERT INTO test_case"
+        " (name, version, description, scope, xml_content, file_name, status, created_at, updated_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?)", binds);
+    if (newId < 0) return false;
+    tc->setId(newId);
     tc->setCreatedAt(now);
     tc->setUpdatedAt(now);
     return true;
@@ -58,117 +68,176 @@ bool TestCaseRepo::insert(TestCase *tc)
 bool TestCaseRepo::update(TestCase *tc)
 {
     if (!tc || tc->id() < 0) return false;
-    QDateTime now = QDateTime::currentDateTime();
-    auto q = Database::instance()->prepare(R"(
-        UPDATE test_case SET
-            name=?, version=?, description=?, scope=?,
-            xml_content=?, file_name=?, status=?, updated_at=?
-        WHERE test_case_id=?
-    )");
-    q.addBindValue(tc->name());
-    q.addBindValue(tc->version());
-    q.addBindValue(tc->description());
-    q.addBindValue(tc->scope());
-    q.addBindValue(tc->xmlContent());
-    q.addBindValue(tc->fileName());
-    q.addBindValue(tc->status());
-    q.addBindValue(now);
-    q.addBindValue(tc->id());
-    if (!q.exec()) return false;
-    tc->setUpdatedAt(now);
-    return true;
+    const QDateTime now = QDateTime::currentDateTime();
+    QVariantList binds {
+        tc->name(), tc->version(), tc->description(), tc->scope(),
+        tc->xmlContent(), tc->fileName(), tc->status(), now, tc->id()
+    };
+    bool ok = DaoHelper::execUpdate(Database::instance(),
+        "UPDATE test_case SET"
+        " name=?, version=?, description=?, scope=?,"
+        " xml_content=?, file_name=?, status=?, updated_at=?"
+        " WHERE test_case_id=?", binds);
+    if (ok) tc->setUpdatedAt(now);
+    return ok;
 }
 
 bool TestCaseRepo::remove(int id)
 {
-    auto q = Database::instance()->prepare("DELETE FROM test_case WHERE test_case_id=?");
-    q.addBindValue(id);
-    return q.exec();
+    return DaoHelper::execUpdate(Database::instance(),
+        "DELETE FROM test_case WHERE test_case_id=?", QVariantList{id});
 }
 
-TestCase *TestCaseRepo::getById(int id, QObject *parent)
+TestCase *TestCaseRepo::findById(int id, QObject *parent)
 {
-    auto q = Database::instance()->prepare("SELECT * FROM test_case WHERE test_case_id=?");
-    q.addBindValue(id);
-    if (!q.exec() || !q.next()) return nullptr;
-    return fromRow(q, parent, /*withXml=*/true);
+    return DaoHelper::queryOne(Database::instance(),
+        "SELECT test_case_id, name, version, description, scope, xml_content,"
+        " file_name, status, created_at, updated_at"
+        " FROM test_case WHERE test_case_id=?",
+        QVariantList{id},
+        [parent](const QSqlQuery &q) -> TestCase * {
+            return testCaseFromRow(q, parent, /*withXml=*/true);
+        });
 }
 
+/** @brief 单独取 XML 文本（列表查询不带 xml_content 大字段，按需读取）。 */
 QString TestCaseRepo::getXmlContent(int id)
 {
-    auto q = Database::instance()->prepare(
-        "SELECT xml_content FROM test_case WHERE test_case_id=?");
-    q.addBindValue(id);
-    if (!q.exec() || !q.next()) return {};
-    return q.value(0).toString();
+    return DaoHelper::queryOne(Database::instance(),
+        "SELECT xml_content FROM test_case WHERE test_case_id=?",
+        QVariantList{id},
+        [](const QSqlQuery &q) -> QString {
+            return q.value(0).toString();
+        });
 }
 
-QList<TestCase *> TestCaseRepo::list(const QString &keyword, int offset, int limit, QObject *parent)
-{
-    return listFiltered(keyword, -1, offset, limit, parent);
-}
-
-QList<TestCase *> TestCaseRepo::listFiltered(
-    const QString &keyword, int statusFilter,
-    int offset, int limit, QObject *parent)
+/** @brief 关键字模糊匹配（name/description/scope），按更新时间降序，分页。 */
+QList<TestCase *> TestCaseRepo::findPage(const QString &keyword,
+                                         int offset, int limit,
+                                         QObject *parent)
 {
     QList<TestCase *> out;
-    QStringList conds;
-    if (!keyword.isEmpty())
-        conds << "(name LIKE ? OR description LIKE ? OR scope LIKE ?)";
-    if (statusFilter == 0 || statusFilter == 1)
-        conds << "status=?";
-
-    // 决策 2A：列表查询不带 xml_content 大字段（避免每条几十 KB 的 IO 浪费）
-    QString sql =
-        "SELECT test_case_id, name, version, description, scope, "
-        "       file_name, status, created_at, updated_at "
-        "FROM test_case";
-    if (!conds.isEmpty()) sql += " WHERE " + conds.join(" AND ");
-    sql += " ORDER BY created_at DESC LIMIT ? OFFSET ?";
-
-    auto q = Database::instance()->prepare(sql);
-    if (!keyword.isEmpty()) {
-        const QString pat = "%" + keyword + "%";
-        q.addBindValue(pat); q.addBindValue(pat); q.addBindValue(pat);
-    }
-    if (statusFilter == 0 || statusFilter == 1)
-        q.addBindValue(statusFilter);
+    auto q = Database::instance()->prepare(R"(
+        SELECT test_case_id, name, version, description, scope,
+               file_name, status, created_at, updated_at
+        FROM test_case
+        WHERE name LIKE ? OR description LIKE ? OR scope LIKE ?
+        ORDER BY updated_at DESC
+        LIMIT ? OFFSET ?
+    )");
+    const QString kw = likeOf(keyword);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
     q.addBindValue(limit);
     q.addBindValue(offset);
-    if (!q.exec()) return out;
-    while (q.next()) out << fromRow(q, parent, /*withXml=*/false);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("FIND_TEST_CASE_PAGE"), q.lastQuery(), q);
+        return out;
+    }
+    while (q.next())
+        out << testCaseFromRow(q, parent, /*withXml=*/false);
     return out;
 }
 
-int TestCaseRepo::count(const QString &keyword)
+/** @brief 关键字 + status 过滤的分页列表；statusFilter=-1 表示全部。 */
+QList<TestCase *> TestCaseRepo::findPageFiltered(const QString &keyword,
+                                                 int statusFilter,
+                                                 int offset, int limit,
+                                                 QObject *parent)
 {
-    return countFiltered(keyword, -1);
-}
-
-int TestCaseRepo::countFiltered(const QString &keyword, int statusFilter)
-{
+    QList<TestCase *> out;
+    QString sql = R"(
+        SELECT test_case_id, name, version, description, scope,
+               file_name, status, created_at, updated_at
+        FROM test_case
+    )";
     QStringList conds;
-    if (!keyword.isEmpty())
+    QVariantList binds;
+    if (!keyword.isEmpty()) {
+        const QString kw = likeOf(keyword);
         conds << "(name LIKE ? OR description LIKE ? OR scope LIKE ?)";
-    if (statusFilter == 0 || statusFilter == 1)
-        conds << "status=?";
-
-    QString sql = "SELECT COUNT(*) FROM test_case";
-    if (!conds.isEmpty()) sql += " WHERE " + conds.join(" AND ");
+        binds << kw << kw << kw;
+    }
+    if (statusFilter >= 0) {
+        conds << "status = ?";
+        binds << statusFilter;
+    }
+    if (!conds.isEmpty())
+        sql += " WHERE " + conds.join(" AND ");
+    sql += " ORDER BY updated_at DESC LIMIT ? OFFSET ?";
+    binds << limit << offset;
 
     auto q = Database::instance()->prepare(sql);
-    if (!keyword.isEmpty()) {
-        const QString pat = "%" + keyword + "%";
-        q.addBindValue(pat); q.addBindValue(pat); q.addBindValue(pat);
+    for (const auto &v : binds) q.addBindValue(v);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("FILTER_TEST_CASE_PAGE"), sql, q);
+        return out;
     }
-    if (statusFilter == 0 || statusFilter == 1)
-        q.addBindValue(statusFilter);
-    if (!q.exec() || !q.next()) return 0;
+    while (q.next())
+        out << testCaseFromRow(q, parent, /*withXml=*/false);
+    return out;
+}
+
+/** @brief findPage() 同条件下的总数。 */
+int TestCaseRepo::count(const QString &keyword)
+{
+    auto q = Database::instance()->prepare(R"(
+        SELECT COUNT(*) FROM test_case
+        WHERE name LIKE ? OR description LIKE ? OR scope LIKE ?
+    )");
+    const QString kw = likeOf(keyword);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("COUNT_TEST_CASE"), q.lastQuery(), q);
+        return 0;
+    }
+    if (!q.next())
+        return 0;
     return q.value(0).toInt();
 }
 
-QList<TestCase *> TestCaseRepo::all(QObject *parent)
+/** @brief findPageFiltered() 同条件下的总数。 */
+int TestCaseRepo::countFiltered(const QString &keyword, int statusFilter)
 {
-    return list(QString(), 0, 1000, parent);
+    QString sql = "SELECT COUNT(*) FROM test_case";
+    QStringList conds;
+    QVariantList binds;
+    if (!keyword.isEmpty()) {
+        const QString kw = likeOf(keyword);
+        conds << "(name LIKE ? OR description LIKE ? OR scope LIKE ?)";
+        binds << kw << kw << kw;
+    }
+    if (statusFilter >= 0) {
+        conds << "status = ?";
+        binds << statusFilter;
+    }
+    if (!conds.isEmpty())
+        sql += " WHERE " + conds.join(" AND ");
+
+    auto q = Database::instance()->prepare(sql);
+    for (const auto &v : binds) q.addBindValue(v);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("COUNT_FILTERED_TEST_CASE"), sql, q);
+        return 0;
+    }
+    if (!q.next())
+        return 0;
+    return q.value(0).toInt();
+}
+
+/** @brief 取全部启用案例（用于下拉框）。 */
+QList<TestCase *> TestCaseRepo::findAllEnabled(QObject *parent)
+{
+    return DaoHelper::queryRows(Database::instance(),
+        "SELECT test_case_id, name, version, description, scope,"
+        "       file_name, status, created_at, updated_at"
+        " FROM test_case"
+        " WHERE status=1 ORDER BY name",
+        {},
+        [parent](const QSqlQuery &q) -> TestCase * {
+            return testCaseFromRow(q, parent, /*withXml=*/false);
+        });
 }

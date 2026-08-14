@@ -16,6 +16,7 @@
 
 #include <QObject>
 #include <QString>
+#include "ModelEnums.h"
 
 /**
  * @brief 型号测试指标配置模型（template_item_link 中间表）。
@@ -25,8 +26,10 @@
  */
 class TemplateItemConfig : public QObject
 {
+    Q_OBJECT
+    Q_DISABLE_COPY(TemplateItemConfig)
 public:
-    /// 构造空指标配置对象。
+    /** @brief 构造空指标配置对象。 */
     explicit TemplateItemConfig(QObject *parent = nullptr) : QObject(parent) {}
 
     // 中间表主键（link_id）
@@ -41,21 +44,28 @@ public:
     int defId() const { return m_defId; }
     void setDefId(int v) { m_defId = v; }
 
-    /** 测试位编号 0~8（冗余缓存，避免每次 JOIN）。 */
+    /** 测试位编号 0~11（冗余缓存，避免每次 JOIN）。 */
     int itemBit() const { return m_itemBit; }
     void setItemBit(int v) { m_itemBit = v; }
 
     /** 指标名称（冗余缓存，来自 TemplateItem）。 */
-    QString itemName() const { return m_itemName; }
+    const QString &itemName() const { return m_itemName; }
     void setItemName(const QString &v) { m_itemName = v; }
 
     /** 通道：'NC' / 'NO' / ''。 */
-    QString channel() const { return m_channel; }
+    const QString &channel() const { return m_channel; }
     void setChannel(const QString &v) { m_channel = v; }
+    ContactChannel contactChannel() const { return contactChannelFromText(m_channel); }
+    void setContactChannel(ContactChannel v) { m_channel = contactChannelToText(v); }
 
     /** 计量单位（冗余缓存，来自 TemplateItem）。 */
-    QString unit() const { return m_unit; }
+    const QString &unit() const { return m_unit; }
     void setUnit(const QString &v) { m_unit = v; }
+
+    /** @brief 返回指标字典中的描述/备注。 */
+    const QString &description() const { return m_description; }
+    /** @brief 设置指标字典中的描述/备注。 @param v template_item.description。 */
+    void setDescription(const QString &v) { m_description = v; }
 
     /** 标准下限；hasMin()==false 表示无下限要求。 */
     double stdMin() const { return m_stdMin; }
@@ -69,11 +79,11 @@ public:
     void   setStdMax(double v) { m_stdMax = v; m_hasMax = true; }
     void   clearStdMax() { m_stdMax = 0.0; m_hasMax = false; }
 
-    /// 该指标是否在此型号下启用。
+    /** @brief 该指标是否在此型号下启用。 */
     bool enabled() const { return m_enabled; }
     void setEnabled(bool v) { m_enabled = v; }
 
-    /// 该指标是否为必测项。
+    /** @brief 该指标是否为必测项。 */
     bool required() const { return m_required; }
     void setRequired(bool v) { m_required = v; }
 
@@ -85,6 +95,7 @@ private:
     QString m_itemName;               ///< 指标名称（冗余缓存）
     QString m_channel;                ///< 通道："NC" / "NO" / ""
     QString m_unit;                   ///< 计量单位（冗余缓存）
+    QString m_description;            ///< 指标字典描述/备注（冗余缓存）
     double  m_stdMin          = 0.0;  ///< 型号特定标准下限
     double  m_stdMax          = 0.0;  ///< 型号特定标准上限
     bool    m_hasMin          = false; ///< 是否存在下限要求

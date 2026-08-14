@@ -1,45 +1,104 @@
 /**
  * @file TaskExecuteView.cpp
- * @brief TaskExecuteView 实现：8 工位卡片工作台、型号目录加载、自动校验节拍与执行状态推进。
+ * @brief 实验工作台实现：配置加载、启动前校验、任务启动和结果闭环。
+ *
+ * 阅读本文件时可按以下章节快速定位：
+ * 1. “试验流程定义”：集中定义三种模式在卡片顶部显示的8个执行步骤；
+ * 2. “界面构建”：只创建控件并连接具名操作方法；
+ * 3. “任务配置准备”：从数据库型号、案例和指标生成工位执行快照；
+ * 4. “启动前校验”：每500 ms推进一项校验，通过后请求下发开始命令；
+ * 5. “执行反馈与持久化”：处理MCU开始/失败/完成反馈并维护任务记录。
+ *
+ * 重要边界：本类不编码BACP报文。startExecutionRequested()由MainWindow接收，
+ * 再交给RelayTestCommandService完成协议编码和网络发送。
  */
 #include "TaskExecuteView.h"
 
+#include "model/SubTask.h"
 #include "service/RelayTestProfileService.h"
+#include "ui/view/TaskMetricDialog.h"
 #include "ui/widget/RelayWorkstationCard.h"
 #include "persist/Repository/SubTaskRepo.h"
-#include "persist/Repository/MeasureRecordRepo.h"
-#include "persist/Database.h"
+#include "persist/Repository/CalibTaskRepo.h"
+#include "model/CalibTask.h"
+#include <QDebug>
 
+#include <QDateTime>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMap>
 #include <QPushButton>
+#include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <utility>
 #include <QtMath>
 
 #include <algorithm>
 
 namespace {
 
-/** @brief 自动校验第2～6步的卡片顶部显示文本。 */
-const QStringList kValidationSteps = {
-    QStringLiteral("校验 2/6 · 参数与阈值检查"),
-    QStringLiteral("校验 3/6 · 设备与通信检查"),
-    QStringLiteral("校验 4/6 · 安全输出状态检查"),
-    QStringLiteral("校验 5/6 · 初始触点检查"),
-    QStringLiteral("校验 6/6 · 汇总校验结果")
+/*=============================================================================
+ * 试验流程定义
+ *
+ * 三种试验都使用8个阶段。下位机上报执行阶段后，工作台按相同序号显示文本。
+ * 修改试验流程时应先更新XML规则和协议定义，再同步这里的显示名称。
+ *===========================================================================*/
+
+/** @brief 步进升压试验：用于获得吸合电压、释放电压和保持电压。 */
+const QStringList kStepUpExecutionSteps = {
+    QStringLiteral("确认型号、案例与指标快照"),
+    QStringLiteral("确认K0、NMOS断开并检查初始触点"),
+    QStringLiteral("启动ADC/DMA与比较器同步采集"),
+    QStringLiteral("闭合K0和NMOS，建立线圈供电回路"),
+    QStringLiteral("程控电源按步长升压并捕获触点切换"),
+    QStringLiteral("程控电源按步长降压并捕获触点复位"),
+    QStringLiteral("计算吸合、释放和保持电压"),
+    QStringLiteral("断开输出，汇总判定并保存结果")
 };
 
-/** @brief 根据计划中的电压生成额定电压显示文本。 */
+/** @brief 额定电压综合试验：用于计算线圈、触点和动作时间指标。 */
+const QStringList kRatedExecutionSteps = {
+    QStringLiteral("确认型号、案例与指标快照"),
+    QStringLiteral("确认K0、NMOS断开并完成硬件校零"),
+    QStringLiteral("程控电源升至额定电压并确认稳定"),
+    QStringLiteral("闭合K0和NMOS并记录线圈上电时刻"),
+    QStringLiteral("捕获NC/NO切换、吸合时间和吸合回跳"),
+    QStringLiteral("采集线圈电压、电流及4组触点电阻"),
+    QStringLiteral("断开NMOS并捕获释放时间和释放回跳"),
+    QStringLiteral("计算全部指标，断开输出并保存结果")
+};
+
+/** @brief 老化试验：额定电压保持不变，每轮循环闭合和断开NMOS。 */
+const QStringList kAgingExecutionSteps = {
+    QStringLiteral("确认型号、案例、指标和老化轮次"),
+    QStringLiteral("确认K0、NMOS断开并建立首轮基准"),
+    QStringLiteral("程控电源升至24V并闭合K0"),
+    QStringLiteral("本轮闭合NMOS并记录线圈上电时刻"),
+    QStringLiteral("计算本轮线圈、触点和吸合阶段指标"),
+    QStringLiteral("本轮断开NMOS并记录线圈断电时刻"),
+    QStringLiteral("计算释放指标并判断是否进入下一轮"),
+    QStringLiteral("完成老化统计，断开K0并保存结果")
+};
+
+/**
+ * @brief 根据测试计划生成额定电压显示文本。
+ * @param plan 当前工位的测试计划。
+ * @return 形如“DC24V”的界面文本。
+ */
 QString ratedVoltageText(const TestPlan &plan)
 {
     const double voltage = plan.endVoltage > 0.0 ? plan.endVoltage : 24.0;
     return QStringLiteral("DC%1V").arg(voltage, 0, 'f', voltage == qRound(voltage) ? 0 : 1);
 }
-
-/** @brief 将快照测试模式转换为卡片显示文本。 */
+/**
+ * @brief 将执行快照中的测试模式转换为中文名称。
+ * @param profile 当前工位的完整执行快照。
+ * @return “步进升压”“额定电压综合”或“老化测试”。
+ */
 QString profileModeText(const RelayTestProfile &profile)
 {
     switch (profile.caseRule.mode) {
@@ -50,7 +109,11 @@ QString profileModeText(const RelayTestProfile &profile)
     return QStringLiteral("未知模式");
 }
 
-/** @brief 按模式生成电压、步长和循环次数摘要。 */
+/**
+ * @brief 按测试模式生成电压、步长和循环次数摘要。
+ * @param profile 当前工位的完整执行快照。
+ * @return 供工位卡片显示的参数摘要。
+ */
 QString profileParameterText(const RelayTestProfile &profile)
 {
     const RelayCaseRule &rule = profile.caseRule;
@@ -65,7 +128,11 @@ QString profileParameterText(const RelayTestProfile &profile)
         .arg(rule.cycleCount);
 }
 
-/** @brief 将NC/NO规则合并为人工可读的指标摘要。 */
+/**
+ * @brief 将NC/NO测试规则合并为不重复的指标摘要。
+ * @param profile 当前工位的完整执行快照。
+ * @return 指标数量、规则数量和前三项指标名称。
+ */
 QString profileMetricText(const RelayTestProfile &profile)
 {
     QMap<int, QString> metricNames;
@@ -87,20 +154,68 @@ QString profileMetricText(const RelayTestProfile &profile)
 
 } // namespace
 
+/*=============================================================================
+ * 对象初始化与工位数据访问
+ *===========================================================================*/
+
+/**
+ * @brief 构造实验工作台并加载初始型号目录。
+ * @param profileService 型号、案例和指标配置服务，不转移所有权。
+ * @param parent Qt父窗口指针。
+ */
 TaskExecuteView::TaskExecuteView(RelayTestProfileService *profileService,
                                  QWidget *parent)
     : QWidget(parent)
     , m_profileService(profileService)
     , m_validationTimer(new QTimer(this))
-    , m_subTaskRepo(new SubTaskRepo(this))
-    , m_measureRepo(new MeasureRecordRepo(this))
 {
     m_validationTimer->setInterval(500);
+    m_validationTimer->setSingleShot(true);
     connect(m_validationTimer, &QTimer::timeout, this, &TaskExecuteView::advanceValidation);
     buildUi();
     reloadCatalog();
 }
 
+/**
+ * @brief 获取指定工位已经解析完成的测试配置快照。
+ * @param slot 零基工位编号，合法范围为0～7。
+ * @return 工位合法时返回对应快照；否则返回静态空快照。
+ */
+const RelayTestProfile &TaskExecuteView::profileForSlot(int slot) const
+{
+    static const RelayTestProfile emptyProfile;
+    return slot >= 0 && slot < m_slotContexts.size()
+               ? m_slotContexts.at(slot).profile
+               : emptyProfile;
+}
+
+/**
+ * @brief 获取当前选中工位的可写运行上下文。
+ * @return 当前工位的配置、校验和执行状态集合。
+ */
+TaskExecuteView::SlotExecutionContext &TaskExecuteView::currentContext()
+{
+    return m_slotContexts[m_currentSlot];
+}
+
+/**
+ * @brief 获取当前选中工位的只读运行上下文。
+ * @return 当前工位的只读状态集合。
+ */
+const TaskExecuteView::SlotExecutionContext &TaskExecuteView::currentContext() const
+{
+    return m_slotContexts.at(m_currentSlot);
+}
+
+/*=============================================================================
+ * 界面构建
+ *===========================================================================*/
+
+/**
+ * @brief 构建实验工作台标题区、工位网格和统一操作按钮。
+ *
+ * 本方法只负责创建控件及连接信号，不读取数据库，也不执行试验业务。
+ */
 void TaskExecuteView::buildUi()
 {
     auto *root = new QVBoxLayout(this);
@@ -120,7 +235,7 @@ void TaskExecuteView::buildUi()
 
     auto *titleColumn = new QVBoxLayout();
     titleColumn->setSpacing(1);
-    m_currentTitle = new QLabel(QStringLiteral("当前继电器：JZC32F-24DC"), headline);
+    m_currentTitle = new QLabel(QStringLiteral("JZC32F-24DC"), headline);
     m_currentTitle->setObjectName(QStringLiteral("WorkstationCurrentTitle"));
     m_currentSubtitle = new QLabel(QStringLiteral("DC24V · 4组转换触点 · 样品编号 20260807-001"), headline);
     m_currentSubtitle->setObjectName(QStringLiteral("WorkstationCurrentSub"));
@@ -129,7 +244,7 @@ void TaskExecuteView::buildUi()
 
     m_modeButton = new QPushButton(QStringLiteral("▣ 切换单台"), headline);
     m_modeButton->setObjectName(QStringLiteral("GhostBtn"));
-    m_actionButton = new QPushButton(QStringLiteral("▶ 校验并开始任务"), headline);
+    m_actionButton = new QPushButton(QStringLiteral("▶ 开始任务"), headline);
     m_actionButton->setObjectName(QStringLiteral("SolidBtn"));
 
     headlineLayout->addWidget(m_currentMark);
@@ -151,29 +266,15 @@ void TaskExecuteView::buildUi()
     rebuildCardGrid();
     selectSlot(0);
 
-    connect(m_modeButton, &QPushButton::clicked, this, [this]() {
-        m_singleMode = !m_singleMode;
-        m_modeButton->setText(m_singleMode
-            ? QStringLiteral("▦ 切换8工位")
-            : QStringLiteral("▣ 切换单台"));
-        rebuildCardGrid();
-    });
-
-    connect(m_actionButton, &QPushButton::clicked, this, [this]() {
-        if (m_validationTimer->isActive()) {
-            cancelValidation();
-            return;
-        }
-        if (m_running)
-            return;
-        if (m_validated) {
-            emit startExecutionRequested();
-            return;
-        }
-        startValidation();
-    });
+    connect(m_modeButton, &QPushButton::clicked,
+            this, &TaskExecuteView::handleModeButtonClicked);
+    connect(m_actionButton, &QPushButton::clicked,
+            this, &TaskExecuteView::handleActionButtonClicked);
 }
 
+/**
+ * @brief 创建8张继电器工位卡片并连接工位交互信号。
+ */
 void TaskExecuteView::buildCards()
 {
     m_cards.reserve(8);
@@ -182,26 +283,15 @@ void TaskExecuteView::buildCards()
         m_cards.push_back(card);
 
         connect(card, &RelayWorkstationCard::selected,
-                this, &TaskExecuteView::selectSlot);
-        connect(card, &RelayWorkstationCard::relayTypeChanged, this,
-                [this](int slot, const QString &model) {
-            if (slot != m_currentSlot)
-                return;
-            invalidateValidation();
-            for (const RelayModelOption &option : m_catalog) {
-                if (option.code == model) {
-                    applyModelOption(option);
-                    return;
-                }
-            }
+                this, [this](int slot) {
+            /* 卡片点击先切换当前工位，再打开该工位的任务指标详情。 */
+            selectSlot(slot);
+            showTaskMetrics(slot);
         });
-        connect(card, &RelayWorkstationCard::testPlanChanged, this,
-                [this](int slot, const QString &planName) {
-            if (slot != m_currentSlot || planName.isEmpty())
-                return;
-            invalidateValidation();
-            resolveCurrentSelection();
-        });
+        connect(card, &RelayWorkstationCard::relayTypeChanged,
+                this, &TaskExecuteView::handleRelayTypeChanged);
+        connect(card, &RelayWorkstationCard::testPlanChanged,
+                this, &TaskExecuteView::handleTestPlanChanged);
     }
 
     // 型号目录加载前全部显示未识别，数据库加载完成后只初始化第一个工位。
@@ -209,6 +299,109 @@ void TaskExecuteView::buildCards()
         m_cards[index]->setRecognized(false);
 }
 
+/**
+ * @brief 在“单台铺满”和“8工位并列”两种显示模式之间切换。
+ */
+void TaskExecuteView::handleModeButtonClicked()
+{
+    m_singleMode = !m_singleMode;
+    m_modeButton->setText(m_singleMode
+        ? QStringLiteral("▦ 切换8工位")
+        : QStringLiteral("▣ 切换单台"));
+    rebuildCardGrid();
+}
+
+/**
+ * @brief 处理统一的“开始任务”按钮操作。
+ *
+ * 调用顺序为：未校验时启动校验；校验中再次点击则取消；校验通过后
+ * 发出startExecutionRequested()，由主窗口负责下发BACP开始命令。
+ */
+void TaskExecuteView::handleActionButtonClicked()
+{
+    /* [任务步骤01] 用户点击统一按钮：先判断当前是否处于校验过程。 */
+    if (m_validationTimer->isActive()) {
+        cancelValidation();
+        return;
+    }
+
+    /* [任务步骤02] 没有满足条件的参与卡槽时禁止建立空批次。 */
+    if (participatingSlots().isEmpty())
+        return;
+
+    /* [任务步骤03] 单台模式校验当前卡槽，8工位模式统一校验全部可用卡槽。 */
+    startValidation();
+}
+
+/**
+ * @brief 计算本次点击“开始任务”时应该进入同一批次的卡槽集合。
+ * @return 单台模式只包含当前卡槽；8工位模式包含全部已识别、在线且配置有效的空闲卡槽。
+ */
+QList<int> TaskExecuteView::participatingSlots() const
+{
+    QList<int> slotIndices;
+    const int first = m_singleMode ? m_currentSlot : 0;
+    const int last = m_singleMode ? m_currentSlot + 1 : m_slotContexts.size();
+    for (int slot = first; slot < last; ++slot) {
+        const SlotExecutionContext &context = m_slotContexts.at(slot);
+        if (m_cards.at(slot)->isRecognized() && context.connected
+            && context.profileLoaded && !context.running && !context.startPending) {
+            slotIndices.append(slot);
+        }
+    }
+    return slotIndices;
+}
+
+/**
+ * @brief 处理继电器型号选择变化并重新加载其关联案例。
+ * @param slot 发生变化的零基工位编号。
+ * @param modelCode 数据库继电器型号编码。
+ */
+void TaskExecuteView::handleRelayTypeChanged(int slot, const QString &modelCode)
+{
+    const SlotExecutionContext &context = currentContext();
+    if (slot != m_currentSlot || m_validationTimer->isActive()
+        || context.startPending || context.running) {
+        return;
+    }
+
+    invalidateValidation();
+    const auto optionIt = std::find_if(
+        m_catalog.cbegin(), m_catalog.cend(),
+        [&modelCode](const RelayModelOption &option) {
+            return option.code == modelCode;
+        });
+    if (optionIt != m_catalog.cend())
+        applyModelOption(*optionIt);
+}
+
+/**
+ * @brief 处理测试案例选择变化并重新生成执行快照。
+ * @param slot 发生变化的零基工位编号。
+ * @param caseName 用户选中的测试案例名称。
+ */
+void TaskExecuteView::handleTestPlanChanged(int slot, const QString &caseName)
+{
+    const SlotExecutionContext &context = currentContext();
+    if (slot != m_currentSlot || caseName.isEmpty()
+        || m_validationTimer->isActive()
+        || context.startPending || context.running) {
+        return;
+    }
+
+    invalidateValidation();
+    resolveCurrentSelection();
+}
+
+/*=============================================================================
+ * 任务配置准备：数据库目录 -> 型号/案例选择 -> 工位执行快照
+ *===========================================================================*/
+
+/**
+ * @brief 从数据库重新加载所有可执行的继电器型号及其关联案例。
+ *
+ * 加载完成后只自动识别第一个工位，其余工位保持“未识别”占位状态。
+ */
 void TaskExecuteView::reloadCatalog()
 {
     QString error;
@@ -221,11 +414,12 @@ void TaskExecuteView::reloadCatalog()
     for (RelayWorkstationCard *card : m_cards)
         card->setRelayTypes(modelCodes);
 
+
     if (m_catalog.isEmpty()) {
-        m_profileLoaded = false;
+        currentContext().profileLoaded = false;
         m_actionButton->setEnabled(false);
         m_cards[0]->setRecognized(false);
-        m_currentTitle->setText(QStringLiteral("当前继电器：未配置"));
+        m_currentTitle->setText(QStringLiteral("未配置"));
         m_currentSubtitle->setText(error.isEmpty()
             ? QStringLiteral("型号库没有可执行配置") : error);
         return;
@@ -238,6 +432,10 @@ void TaskExecuteView::reloadCatalog()
     selectSlot(0);
 }
 
+/**
+ * @brief 将型号目录项应用到当前工位并选择默认关联案例。
+ * @param option 数据库返回的型号及案例目录项。
+ */
 void TaskExecuteView::applyModelOption(const RelayModelOption &option)
 {
     QStringList caseNames;
@@ -248,17 +446,24 @@ void TaskExecuteView::applyModelOption(const RelayModelOption &option)
     const QString sample = card->sampleCode().isEmpty()
         ? QStringLiteral("20260807-001") : card->sampleCode();
     card->setRelay(option.code, option.voltageText, option.coilText, sample, caseNames);
-    m_plan.templateId = option.id;
-    m_plan.modelName = option.code;
-    m_plan.endVoltage = option.ratedVoltage;
+    SlotExecutionContext &context = currentContext();
+    context.plan.calibTaskId.clear();
+    context.plan.templateId = option.id;
+    context.plan.modelName = option.code;
+    context.plan.endVoltage = option.ratedVoltage;
     resolveCurrentSelection();
     refreshCurrentRelaySummary();
 }
 
+/**
+ * @brief 解析当前型号、案例和指标，生成不可变的工位执行快照。
+ * @return 配置完整且符合规则时返回true，否则在卡片顶部显示失败原因。
+ */
 bool TaskExecuteView::resolveCurrentSelection()
 {
-    m_profileLoaded = false;
-    m_profile = RelayTestProfile{};
+    SlotExecutionContext &context = currentContext();
+    context.profileLoaded = false;
+    context.profile = RelayTestProfile{};
 
     const auto modelIt = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
         [this](const RelayModelOption &option) {
@@ -266,7 +471,7 @@ bool TaskExecuteView::resolveCurrentSelection()
         });
     if (modelIt == m_catalog.cend()) {
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("型号未找到"));
+                                         QStringLiteral("配置失败"));
         return false;
     }
 
@@ -277,7 +482,7 @@ bool TaskExecuteView::resolveCurrentSelection()
         });
     if (caseIt == modelIt->cases.cend()) {
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("案例未关联"));
+                                         QStringLiteral("配置失败"));
         return false;
     }
 
@@ -288,7 +493,7 @@ bool TaskExecuteView::resolveCurrentSelection()
         m_cards[m_currentSlot]->setProfileSummary(
             QStringLiteral("配置无效"), QStringLiteral("—"), QStringLiteral("指标：—"));
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-            error.isEmpty() ? QStringLiteral("配置解析失败") : error);
+                                         QStringLiteral("配置失败"));
         m_actionButton->setEnabled(false);
         return false;
     }
@@ -296,39 +501,47 @@ bool TaskExecuteView::resolveCurrentSelection()
         m_cards[m_currentSlot]->setProfileSummary(
             QStringLiteral("配置无效"), QStringLiteral("—"), QStringLiteral("指标：—"));
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("任务快照不完整"));
+                                         QStringLiteral("配置失败"));
         m_actionButton->setEnabled(false);
         return false;
     }
 
-    m_profile = resolved;
-    m_profileLoaded = true;
-    m_plan.templateId = resolved.templateId;
-    m_plan.testCaseId = resolved.testCaseId;
-    m_plan.modelName = resolved.templateCode;
-    m_plan.taskMode = resolved.testCaseName;
+    context.profile = resolved;
+    context.profileLoaded = true;
+    context.plan.calibTaskId.clear();
+    context.plan.templateId = resolved.templateId;
+    context.plan.testCaseId = resolved.testCaseId;
+    context.plan.modelName = resolved.templateCode;
+    context.plan.taskMode = resolved.testCaseName;
     if (resolved.caseRule.mode == RelayCaseRule::Mode::StepUp) {
-        m_plan.startVoltage = resolved.caseRule.startVoltageMv / 1000.0;
-        m_plan.endVoltage = resolved.caseRule.maxVoltageMv / 1000.0;
-        m_plan.stepVoltage = resolved.caseRule.stepVoltageMv / 1000.0;
+        context.plan.startVoltage = resolved.caseRule.startVoltageMv / 1000.0;
+        context.plan.endVoltage = resolved.caseRule.maxVoltageMv / 1000.0;
+        context.plan.stepVoltage = resolved.caseRule.stepVoltageMv / 1000.0;
     } else {
-        m_plan.startVoltage = resolved.caseRule.ratedVoltageMv / 1000.0;
-        m_plan.endVoltage = resolved.caseRule.ratedVoltageMv / 1000.0;
-        m_plan.stepVoltage = 0.0;
+        context.plan.startVoltage = resolved.caseRule.ratedVoltageMv / 1000.0;
+        context.plan.endVoltage = resolved.caseRule.ratedVoltageMv / 1000.0;
+        context.plan.stepVoltage = 0.0;
     }
-    m_plan.protectAmp = resolved.caseRule.currentLimitUa / 1000000.0;
-    m_plan.rounds = resolved.caseRule.cycleCount;
+    context.plan.protectAmp = resolved.caseRule.currentLimitUa / 1000000.0;
+    context.plan.rounds = resolved.caseRule.cycleCount;
     m_cards[m_currentSlot]->setProfileSummary(
         profileModeText(resolved),
         profileParameterText(resolved),
         profileMetricText(resolved));
     m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Idle,
-                                     QStringLiteral("配置已生成 · 待确认"));
+                                     QStringLiteral("待校验"));
     refreshCurrentRelaySummary();
-    m_actionButton->setEnabled(m_deviceConnected && !m_running);
+    refreshActionButton();
     return true;
 }
 
+/*=============================================================================
+ * 工位选择与页面状态刷新
+ *===========================================================================*/
+
+/**
+ * @brief 根据当前显示模式重新排列8张工位卡片。
+ */
 void TaskExecuteView::rebuildCardGrid()
 {
     while (QLayoutItem *item = m_cardGrid->takeAt(0))
@@ -357,273 +570,391 @@ void TaskExecuteView::rebuildCardGrid()
     }
 }
 
+/**
+ * @brief 选择一个已识别工位并刷新标题与操作按钮。
+ * @param slotIndex 目标零基工位编号。
+ */
 void TaskExecuteView::selectSlot(int slotIndex)
 {
     if (slotIndex < 0 || slotIndex >= m_cards.size()
         || !m_cards[slotIndex]->isRecognized()
-        || m_validationTimer->isActive() || m_running) {
+        || m_validationTimer->isActive()) {
         return;
     }
 
     m_currentSlot = slotIndex;
-    m_validated = false;
     for (int index = 0; index < m_cards.size(); ++index)
         m_cards[index]->setSelected(index == m_currentSlot);
     refreshCurrentRelaySummary();
-    m_actionButton->setText(QStringLiteral("▶ 校验并开始任务"));
-    m_actionButton->setEnabled(m_deviceConnected);
+    refreshActionButton();
     if (m_singleMode)
         rebuildCardGrid();
 }
 
+/**
+ * @brief 打开工位当前任务的指标计算详情。
+ * @param slotIndex 目标零基工位编号。
+ *
+ * 未启动时显示配置指标和阈值；执行中每500 ms刷新已落库结果；任务结束后
+ * 显示该子任务的完整历史记录。弹框不解析协议，也不改变试验执行状态。
+ */
+void TaskExecuteView::showTaskMetrics(int slotIndex)
+{
+    if (slotIndex < 0 || slotIndex >= m_slotContexts.size()
+        || !m_cards[slotIndex]->isRecognized()) {
+        return;
+    }
+
+    const SlotExecutionContext &context = m_slotContexts.at(slotIndex);
+    auto *dialog = new TaskMetricDialog(slotIndex,
+                                        context.protocolTaskId,
+                                        context.subTaskId,
+                                        context.profile,
+                                        context.running,
+                                        this);
+    dialog->open();
+}
+
+/*=============================================================================
+ * 启动前校验：开始按钮 -> 500 ms分步校验 -> 请求下发BACP开始命令
+ *===========================================================================*/
+
+/**
+ * @brief 启动当前工位的临时500 ms启动前校验延迟。
+ *
+ * 仅当工位已识别、嵌入式在线、配置快照有效且任务未运行时允许启动。
+ * 后续接入硬件校验协议后，本方法负责下发第一项检查命令，只有收到MCU
+ * “检查通过”应答才允许继续下一项检查。
+ */
 void TaskExecuteView::startValidation()
 {
-    if (!m_cards[m_currentSlot]->isRecognized() || !m_deviceConnected
-        || !m_profileLoaded)
+    /* [校验步骤01] 固化本次批次卡槽，校验期间不再受用户切换卡片影响。 */
+    m_validationSlots = participatingSlots();
+    if (m_validationSlots.isEmpty())
         return;
 
-    m_validated = false;
-    m_validationIndex = 0;
+    /* [校验步骤02] 同时锁定全部参与卡槽的型号和案例，保证批次快照不变。 */
+    for (int slot : std::as_const(m_validationSlots)) {
+        SlotExecutionContext &context = m_slotContexts[slot];
+        m_cards[slot]->setSelectionEnabled(false);
+        context.validated = false;
+        context.startPending = false;
+        context.validationIndex = 0;
+        m_cards[slot]->setState(RelayWorkstationCard::State::Checking,
+                                QStringLiteral("校验中"));
+    }
+
+    /* [校验步骤03] 启动一次性500 ms批次校验延迟。 */
     m_actionButton->setText(QStringLiteral("■ 取消校验"));
-    m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Checking,
-                                     kValidationSteps.first());
     m_validationTimer->start();
 }
 
+/**
+ * @brief 完成当前临时校验延迟并请求下发开始命令。
+ *
+ * @warning 当前实现只等待500 ms，尚未读取MCU硬件校验结果。后续应改为：
+ *          下发检查命令 -> 等待对应应答 -> 通过后推进validationIndex -> 下发下一项。
+ */
 void TaskExecuteView::advanceValidation()
 {
-    ++m_validationIndex;
-    if (m_validationIndex < kValidationSteps.size()) {
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Checking,
-                                         kValidationSteps[m_validationIndex]);
-        return;
-    }
-
+    /* [校验步骤04] 一次性500 ms定时器到期，停止批次校验计时。 */
     m_validationTimer->stop();
-    m_validated = true;
-    m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Validated,
-                                     QStringLiteral("校验通过 · 即将开始"));
-    m_actionButton->setEnabled(false);
-    m_actionButton->setText(QStringLiteral("校验通过，启动中…"));
 
-    QTimer::singleShot(500, this, [this]() {
-        if (!m_validated || !m_deviceConnected)
-            return;
-        emit startExecutionRequested();
-    });
+    /* [校验步骤05] 全部参与卡槽进入等待开始应答状态。 */
+    for (int slot : std::as_const(m_validationSlots)) {
+        SlotExecutionContext &context = m_slotContexts[slot];
+        ++context.validationIndex;
+        context.validated = true;
+        context.startPending = true;
+        m_cards[slot]->setState(RelayWorkstationCard::State::Validated,
+                                QStringLiteral("等待启动"));
+    }
+    m_actionButton->setEnabled(false);
+    m_actionButton->setText(QStringLiteral("等待下位机确认…"));
+
+    /* [校验步骤06] 一次信号提交整个批次，业务层只创建一条calib_task。 */
+    emit startExecutionRequested(m_validationSlots);
+    m_validationSlots.clear();
 }
 
+/**
+ * @brief 取消当前校验并恢复为“配置已生成、待确认”状态。
+ */
 void TaskExecuteView::cancelValidation()
 {
+    /* [校验取消01] 停止节拍并清除当前校验进度。 */
     m_validationTimer->stop();
-    m_validationIndex = 0;
-    m_validated = false;
-    m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Idle,
-                                     m_profileLoaded
-                                         ? QStringLiteral("配置已生成 · 待确认")
-                                         : QStringLiteral("已匹配 · 方案已加载"));
-    m_actionButton->setText(QStringLiteral("▶ 校验并开始任务"));
-    m_actionButton->setEnabled(m_deviceConnected);
+    for (int slot : std::as_const(m_validationSlots)) {
+        SlotExecutionContext &context = m_slotContexts[slot];
+        context.validationIndex = 0;
+        context.validated = false;
+        context.startPending = false;
+        m_cards[slot]->setSelectionEnabled(true);
+        m_cards[slot]->setState(RelayWorkstationCard::State::Idle,
+                                QStringLiteral("待校验"));
+    }
+    m_validationSlots.clear();
+    /* [校验取消02] 恢复卡片状态和统一操作按钮。 */
+    m_actionButton->setText(QStringLiteral("▶ 开始任务"));
+    refreshActionButton();
 }
 
+/**
+ * @brief 当型号或案例变化时使既有校验结果失效。
+ */
 void TaskExecuteView::invalidateValidation()
 {
+    SlotExecutionContext &context = currentContext();
     if (m_validationTimer->isActive())
         m_validationTimer->stop();
-    m_validationIndex = 0;
-    m_validated = false;
-    if (!m_running && m_cards[m_currentSlot]->isRecognized())
+    context.validationIndex = 0;
+    context.validated = false;
+    context.startPending = false;
+    /* 型号或案例已经变化，旧任务ID和指标记录不得继续显示为当前配置结果。 */
+    if (!context.running) {
+        context.protocolTaskId = 0U;
+        context.subTaskId.clear();
+        context.plan.calibTaskId.clear();
+    }
+    if (!context.running)
+        m_cards[m_currentSlot]->setSelectionEnabled(true);
+    if (!context.running && m_cards[m_currentSlot]->isRecognized())
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Idle,
-                                         m_profileLoaded
-                                             ? QStringLiteral("配置已生成 · 待确认")
-                                             : QStringLiteral("已匹配 · 方案已加载"));
-    m_actionButton->setText(QStringLiteral("▶ 校验并开始任务"));
-    m_actionButton->setEnabled(m_deviceConnected && !m_running);
+                                         QStringLiteral("待校验"));
+    refreshActionButton();
 }
 
-QString TaskExecuteView::executionStepText(int state) const
+/*=============================================================================
+ * 试验步骤与工作台显示
+ *===========================================================================*/
+
+/**
+ * @brief 获取指定试验模式和阶段对应的卡片显示文本。
+ * @param slot 零基工位编号。
+ * @param state MCU执行阶段，合法范围为1～8。
+ * @return 阶段合法时返回步骤说明，否则返回空字符串。
+ */
+QString TaskExecuteView::executionStepText(int slot, int state) const
 {
-    const bool aging = m_profile.caseRule.mode == RelayCaseRule::Mode::Aging;
-    const bool rated = m_profile.caseRule.mode == RelayCaseRule::Mode::Rated;
+    if (slot < 0 || slot >= m_slotContexts.size())
+        return QString();
 
-    if (aging) {
-        const QStringList steps = {
-            QStringLiteral("确认已匹配方案"), QStringLiteral("自检并建立基准"),
-            QStringLiteral("24V就绪并闭合K1"), QStringLiteral("每轮闭合NMOS"),
-            QStringLiteral("通电保持监测"), QStringLiteral("每轮断开NMOS"),
-            QStringLiteral("统计与循环判定"), QStringLiteral("结束老化并生成报告")
-        };
-        return state >= 1 && state <= steps.size() ? steps[state - 1] : QString();
-    }
-    if (rated) {
-        const QStringList steps = {
-            QStringLiteral("确认已匹配方案"), QStringLiteral("硬件自检与校零"),
-            QStringLiteral("配置电源与触点电流"), QStringLiteral("启动采集并上电"),
-            QStringLiteral("捕获吸合动态"), QStringLiteral("稳定保持与触点测量"),
-            QStringLiteral("断电并捕获释放"), QStringLiteral("综合判定与收尾")
-        };
-        return state >= 1 && state <= steps.size() ? steps[state - 1] : QString();
+    const RelayTestProfile &profile = m_slotContexts.at(slot).profile;
+    const QStringList *steps = &kStepUpExecutionSteps;
+    switch (profile.caseRule.mode) {
+    case RelayCaseRule::Mode::Rated:
+        steps = &kRatedExecutionSteps;
+        break;
+    case RelayCaseRule::Mode::Aging:
+        steps = &kAgingExecutionSteps;
+        break;
+    case RelayCaseRule::Mode::StepUp:
+        break;
     }
 
-    const QStringList steps = {
-        QStringLiteral("确认已匹配方案"), QStringLiteral("初始安全检查"),
-        QStringLiteral("启动同步采集"), QStringLiteral("先接通K1和NMOS"),
-        QStringLiteral("逐步升高程控电源"), QStringLiteral("计算步进指标"),
-        QStringLiteral("执行保持验证"), QStringLiteral("安全停机并汇总")
-    };
-    return state >= 1 && state <= steps.size() ? steps[state - 1] : QString();
+    return state >= 1 && state <= steps->size()
+               ? steps->at(state - 1)
+               : QString();
 }
 
+/**
+ * @brief 刷新标题栏中的当前工位、型号、模式和参数摘要。
+ */
 void TaskExecuteView::refreshCurrentRelaySummary()
 {
+    const SlotExecutionContext &context = currentContext();
     RelayWorkstationCard *card = m_cards[m_currentSlot];
     m_currentMark->setText(QStringLiteral("R%1").arg(m_currentSlot + 1));
-    m_currentTitle->setText(QStringLiteral("当前继电器：%1").arg(m_plan.modelName));
-    if (m_profileLoaded) {
+    m_currentTitle->setText(
+        QStringLiteral("%1").arg(context.plan.modelName));
+    if (context.profileLoaded) {
         m_currentSubtitle->setText(QStringLiteral("%1 · %2组转换触点 · %3 · 样品编号 %4")
-            .arg(profileModeText(m_profile))
-            .arg(m_profile.contactGroups)
-            .arg(profileParameterText(m_profile), card->sampleCode()));
+            .arg(profileModeText(context.profile))
+            .arg(context.profile.contactGroups)
+            .arg(profileParameterText(context.profile), card->sampleCode()));
     } else {
         m_currentSubtitle->setText(QStringLiteral("%1 · 4组转换触点 · 样品编号 %2")
-            .arg(ratedVoltageText(m_plan), card->sampleCode()));
+            .arg(ratedVoltageText(context.plan), card->sampleCode()));
     }
 }
 
-void TaskExecuteView::setPlan(const TestPlan &plan)
+/**
+ * @brief 根据连接、配置、校验和运行状态刷新统一操作按钮。
+ */
+void TaskExecuteView::refreshActionButton()
 {
-    m_plan = plan;
-    m_currentSlot = 0;
-    for (const RelayModelOption &option : m_catalog) {
-        if ((plan.templateId > 0 && option.id == plan.templateId)
-            || option.code == plan.modelName) {
-            applyModelOption(option);
-            selectSlot(0);
-            return;
-        }
+    const SlotExecutionContext &context = currentContext();
+    if (context.running) {
+        m_actionButton->setText(QStringLiteral("执行中"));
+        m_actionButton->setEnabled(false);
+        return;
     }
-    reloadCatalog();
+    if (context.startPending) {
+        m_actionButton->setText(QStringLiteral("等待下位机确认…"));
+        m_actionButton->setEnabled(false);
+        return;
+    }
+    if (context.validated) {
+        m_actionButton->setText(QStringLiteral("▶ 开始任务"));
+    } else {
+        m_actionButton->setText(QStringLiteral("▶ 开始任务"));
+    }
+    m_actionButton->setEnabled(context.connected && context.profileLoaded);
 }
 
+/*=============================================================================
+ * 执行反馈与持久化：连接状态 -> 开始应答 -> 完成结果
+ *===========================================================================*/
+
+/**
+ * @brief 处理指定嵌入式工位的连接状态变化。
+ * @param slot 零基工位编号。
+ * @param connected true表示已连接，false表示连接断开。
+ */
 void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
 {
     /* 仅处理本视图管理的槽位范围。 */
-    if (slot < 0 || slot >= m_cards.size())
+    if (slot < 0 || slot >= m_cards.size()) {
+        qDebug().noquote()
+            << QStringLiteral("[TaskExec] onConnectionStateChanged slot=%1 越界(cards=%2) 忽略")
+                   .arg(slot).arg(m_cards.size());
         return;
+    }
 
-    m_slotConnected[slot] = connected;
-    /* 当前选中槽位的状态同步到快捷状态变量，保持单设备逻辑兼容。 */
-    if (slot == m_currentSlot)
-        m_deviceConnected = connected;
+    qDebug().noquote()
+        << QStringLiteral("[TaskExec] onConnectionStateChanged slot=%1 boardId=%2 connected=%3")
+               .arg(slot).arg(slot + 1).arg(connected ? QStringLiteral("true") : QStringLiteral("false"));
 
-    if (!connected && m_validationTimer->isActive())
+    SlotExecutionContext &context = m_slotContexts[slot];
+    context.connected = connected;
+
+    /* 驱动卡片头部连接指示灯（绿/灰）和边框发光。 */
+    m_cards[slot]->setConnected(connected);
+
+    if (!connected && slot == m_currentSlot && m_validationTimer->isActive())
         cancelValidation();
 
     /* 仅根据当前选中槽位的连接状态控制开始执行按钮。 */
     if (slot == m_currentSlot)
-        m_actionButton->setEnabled(connected && !m_running);
+        refreshActionButton();
 
-    if (!connected && !m_running) {
+    if (!connected && context.running) {
+        SubTaskRepo::markAborted(context.subTaskId);
+        CalibTaskRepo::refreshSummary(context.plan.calibTaskId);
+        context.running = false;
+        context.validated = false;
+        context.startPending = false;
+        context.protocolTaskId = 0U;
+        m_cards[slot]->setSelectionEnabled(true);
+        m_cards[slot]->setState(RelayWorkstationCard::State::Failed,
+                                QStringLiteral("连接中断"));
+        if (slot == m_currentSlot)
+            refreshActionButton();
+    } else if (!connected) {
+        context.validated = false;
+        context.startPending = false;
+        m_cards[slot]->setSelectionEnabled(true);
         m_cards[slot]->setState(RelayWorkstationCard::State::Stopped,
-                                QStringLiteral("设备未连接 · 等待通信恢复"));
-    } else if (connected && !m_running && !m_validated) {
+                                QStringLiteral("未连接"));
+    } else if (connected && !context.running && !context.validated) {
+        m_cards[slot]->setSelectionEnabled(true);
         m_cards[slot]->setState(RelayWorkstationCard::State::Idle,
-                                m_profileLoaded
-                                    ? QStringLiteral("配置已生成 · 待确认")
-                                    : QStringLiteral("已匹配 · 方案已加载"));
+                                QStringLiteral("待校验"));
     }
 }
 
-void TaskExecuteView::onTestStarted(int slot)
+/**
+ * @brief 处理MCU接受开始命令的应答，并建立主任务和子任务记录。
+ * @param slot 零基工位编号。
+ * @param protocolTaskId BACP任务流水号。
+ */
+void TaskExecuteView::onTestStarted(int slot,
+                                    quint32 protocolTaskId,
+                                    const QString &calibTaskId,
+                                    const QString &subTaskId)
 {
     if (slot < 0 || slot >= m_cards.size())
         slot = m_currentSlot;
-    m_running = true;
-    m_validated = false;
-    m_actionButton->setEnabled(false);
-    m_actionButton->setText(QStringLiteral("任务执行中"));
+    SlotExecutionContext &context = m_slotContexts[slot];
+    context.running = true;
+    context.validated = false;
+    context.startPending = false;
+    context.protocolTaskId = protocolTaskId;
+    context.plan.calibTaskId = calibTaskId;
+    context.subTaskId = subTaskId;
+    m_cards[slot]->setSelectionEnabled(false);
+    if (slot == m_currentSlot)
+        refreshActionButton();
     m_cards[slot]->setEnergized(false);
     m_cards[slot]->setState(RelayWorkstationCard::State::Running,
-                            QStringLiteral("执行 1/8 · %1").arg(executionStepText(1)));
+                            QStringLiteral("任务执行中"));
 
-    /* 落库：为本次执行建立 sub_task 记录，写入槽位 slot（0基，对应板卡ID-1）。 */
-    auto *task = new SubTask(this);
-    /* TestPlan 未持有 calib_task_id，以批次号作为批次关联键（calib_task.calib_task_id）。 */
-    task->setCalibTaskId(m_plan.lotNumber.isEmpty()
-                             ? QStringLiteral("LOCAL") : m_plan.lotNumber);
-    task->setTestCaseId(m_plan.testCaseId);
-    task->setSlot(slot);
-    task->setRelaySn(m_cards[slot]->sampleCode());
-    task->setCycleCount(m_plan.rounds > 0 ? m_plan.rounds : 0);
-    task->setStartedAt(QDateTime::currentDateTime());
-    const QString id = m_subTaskRepo->insert(task);
-    if (!id.isEmpty())
-        m_slotSubTaskId[slot] = id;
+    /* 数据库任务由流程服务在MCU接受后以事务方式唯一创建，UI仅保存其ID。 */
 }
 
-void TaskExecuteView::onTestStateChanged(int state)
+/**
+ * @brief 处理开始命令发送失败、MCU拒绝或应答超时。
+ * @param slot 零基工位编号。
+ * @param reason 可直接显示给用户的失败原因。
+ */
+void TaskExecuteView::onTestStartFailed(int slot, const QString &reason)
 {
-    if (state >= 1 && state <= 8) {
-        m_running = true;
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Running,
-            QStringLiteral("执行 %1/8 · %2").arg(state).arg(executionStepText(state)));
-        if (state >= 4 && state <= 7)
-            m_cards[m_currentSlot]->setEnergized(true);
-        if (state == 8)
-            m_cards[m_currentSlot]->setEnergized(false);
-    }
-}
+    /* 详细失败原因由MainWindow状态栏展示，卡片顶部只显示简短状态。 */
+    Q_UNUSED(reason);
 
-void TaskExecuteView::onMeasurement(int slot, int channel, int itemType,
-                                     double value, const QString &unit)
-{
     if (slot < 0 || slot >= m_cards.size())
         slot = m_currentSlot;
 
-    /* 落库：将实测值写入 measure_record，绑定所属槽位 slot。 */
-    const QString subTaskId = m_slotSubTaskId.value(slot);
-    if (subTaskId.isEmpty())
-        return;  // 该槽位尚未开始执行，丢弃孤立测量值
-
-    auto *rec = new MeasureRecord(this);
-    rec->setSubTaskId(subTaskId);
-    rec->setSlot(slot);
-    /* 当前业务测量帧尚未在协议层解析，channel/itemType 由上层调用方填充：
-     * 这里复用 measure_record.cycle_no 承载轮次号（channel），item_name
-     * 以 "item_<itemType>" 快照，待协议层落地后可替换为真实指标名与轮次。 */
-    rec->setCycleNo(channel);
-    rec->setItemName(QStringLiteral("item_%1").arg(itemType));
-    rec->setUnit(unit);
-    rec->setValue(value);
-    rec->setResult(QStringLiteral("PENDING"));
-    m_measureRepo->insert(rec);
-    rec->deleteLater();
-}
-
-void TaskExecuteView::onTestFinished(int slot, bool overallPass)
-{
-    if (slot < 0 || slot >= m_cards.size())
-        slot = m_currentSlot;
-    m_running = false;
-    m_validated = false;
-    m_cards[slot]->setEnergized(false);
+    SlotExecutionContext &context = m_slotContexts[slot];
+    context.running = false;
+    context.validated = false;
+    context.startPending = false;
+    /* 保留已完成任务号和subTaskId，供用户点击卡片追溯本次指标明细。 */
+    m_cards[slot]->setSelectionEnabled(true);
     m_cards[slot]->setState(
-        overallPass ? RelayWorkstationCard::State::Completed
-                    : RelayWorkstationCard::State::Failed,
-        overallPass ? QStringLiteral("执行完成 · 测试通过")
-                    : QStringLiteral("执行完成 · 测试不合格"));
-    m_actionButton->setText(QStringLiteral("▶ 校验并开始任务"));
-    m_actionButton->setEnabled(m_deviceConnected);
+        RelayWorkstationCard::State::Failed,
+        QStringLiteral("启动失败"));
+    if (slot == m_currentSlot)
+        refreshActionButton();
+}
 
-    /* 落库：更新该槽位 sub_task 结论与计数。 */
-    const QString subTaskId = m_slotSubTaskId.value(slot);
-    if (!subTaskId.isEmpty()) {
-        const int passCount = overallPass ? qMax(1, m_plan.rounds) : 0;
-        const int failCount = overallPass ? 0 : qMax(1, m_plan.rounds);
-        m_subTaskRepo->markFinished(
-            subTaskId,
-            overallPass ? QStringLiteral("PASS") : QStringLiteral("FAIL"),
-            passCount, failCount, overallPass ? 0 : 1);
-        m_slotSubTaskId.remove(slot);
-    }
+/**
+ * @brief 处理任务完成结果并闭合主任务、子任务持久化生命周期。
+ * @param slot 零基工位编号。
+ * @param passed true表示整体合格，false表示不合格。
+ * @param completedCycles 实际完成的循环次数。
+ * @param failMetricMask 不合格测试指标位掩码。
+ */
+void TaskExecuteView::onTestFinished(int slot,
+                                     bool passed,
+                                     int completedCycles,
+                                     quint16 failMetricMask)
+{
+    if (slot < 0 || slot >= m_slotContexts.size())
+        return;
+
+    SlotExecutionContext &context = m_slotContexts[slot];
+    const int safeCycles = qMax(0, completedCycles);
+    const int passCount = passed ? safeCycles : 0;
+    const int failCount = passed ? 0 : qMax(1, safeCycles);
+    SubTaskRepo::markFinished(context.subTaskId,
+                              passed ? QStringLiteral("PASS")
+                                     : QStringLiteral("FAIL"),
+                              passCount,
+                              failCount,
+                              int(failMetricMask));
+    /* 主任务必须等待同一批次的全部卡槽子任务结束后再由汇总状态闭合。 */
+    CalibTaskRepo::refreshSummary(context.plan.calibTaskId);
+
+    context.running = false;
+    context.validated = false;
+    context.startPending = false;
+    /* 保留已完成任务号和subTaskId，供用户点击卡片追溯本次指标明细。 */
+    m_cards[slot]->setSelectionEnabled(true);
+    m_cards[slot]->setState(passed ? RelayWorkstationCard::State::Validated
+                                   : RelayWorkstationCard::State::Failed,
+                            passed ? QStringLiteral("已完成")
+                                   : QStringLiteral("不合格"));
+    if (slot == m_currentSlot)
+        refreshActionButton();
 }

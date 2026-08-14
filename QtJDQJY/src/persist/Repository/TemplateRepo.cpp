@@ -1,27 +1,31 @@
 /**
- * @file TemplateRepo.cpp
- * @brief TemplateRepo 实现：CRUD + 分页/过滤查询 + 指标定义/配置 + 案例关联读写。
- *
- * Author : LiangJie
- * Created: 2026-04-26
- * Updated: 2026-05-07
- *   - template_item 改为基础定义表
- *   - 新增 template_item_link 中间表与 TemplateItemConfig 模型
- *   - hydrateThresholds 改为从中间表查询
- */
+* @file TemplateRepo.cpp
+ * @brief relay_template 主表 CRUD 与执行阈值装载实现。
+*
+* Author : LiangJie
+* Created: 2026-08-08
+*/
 #include "TemplateRepo.h"
 #include "persist/Database.h"
+#include "persist/DaoHelper.h"
 #include "model/RelayTemplate.h"
-#include "model/TemplateItem.h"
-#include "model/TemplateItemConfig.h"
 
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QVariant>
 #include <QDateTime>
 
-// ───── 私有辅助：行 → RelayTemplate ────────────────────────────────────────
-static RelayTemplate *fromRow(QSqlQuery &q, QObject *parent)
+// ========== 静态行映射辅助函数 ==========
+
+namespace {
+
+/**
+ * @brief 将显式列查询的当前行转换为 RelayTemplate 对象。
+ *
+ * 注：RelayTemplate::coilVoltage 为兼容旧字段的 QString，因此 SQL 读出后用
+ *      q.value(...).toString() 而非 toDouble()。
+ */
+RelayTemplate *templateFromQuery(const QSqlQuery &q, QObject *parent)
 {
     auto *t = new RelayTemplate(parent);
     t->setId(q.value("relay_template_id").toInt());
@@ -33,45 +37,40 @@ static RelayTemplate *fromRow(QSqlQuery &q, QObject *parent)
     t->setManufacturer(q.value("manufacturer").toString());
     t->setRatedVoltage(q.value("rated_voltage").toDouble());
     t->setRatedCurrent(q.value("rated_current").toDouble());
-    // 测试指标阈值统一由 template_item_link 中间表管理
-    const QVariant rawStatus = q.value("status");
-    const QString  statusStr = rawStatus.toString().trimmed();
-    bool isActive = false;
-    if (statusStr.compare("ACTIVE", Qt::CaseInsensitive) == 0)       isActive = true;
-    else if (statusStr.compare("INACTIVE", Qt::CaseInsensitive) == 0) isActive = false;
-    else                                                              isActive = (rawStatus.toInt() == 1);
-    t->setStatus(isActive ? "ACTIVE" : "INACTIVE");
+    t->setRecordStatus(q.value("status").toInt() != 0
+                           ? RecordStatus::Active
+                           : RecordStatus::Inactive);
     t->setNotes(q.value("notes").toString());
     t->setCreatedAt(q.value("created_at").toDateTime());
     t->setUpdatedAt(q.value("updated_at").toDateTime());
     return t;
 }
 
-// ───── relay_template CRUD ────────────────────────────────────────────────
+// bool01 / likeOf 见 persist/DaoHelper.h
+using DaoHelper::bool01;
+using DaoHelper::likeOf;
+
+} // namespace
+
+// ========== RelayTemplate 主表 CRUD ==========
+
 bool TemplateRepo::insert(RelayTemplate *t)
 {
     if (!t) return false;
-    QDateTime now = QDateTime::currentDateTime();
-    auto q = Database::instance()->prepare(R"(
-        INSERT INTO relay_template
-        (code, model_name, voltage_type, coil_voltage, contact_groups, manufacturer,
-         rated_voltage, rated_current, status, notes, created_at, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-    )");
-    q.addBindValue(t->code());
-    q.addBindValue(t->modelName());
-    q.addBindValue(t->voltageType());
-    q.addBindValue(t->coilVoltage());
-    q.addBindValue(t->contactGroups());
-    q.addBindValue(t->manufacturer());
-    q.addBindValue(t->ratedVoltage());
-    q.addBindValue(t->ratedCurrent());
-    q.addBindValue(t->status() == "ACTIVE" ? 1 : 0);
-    q.addBindValue(t->notes());
-    q.addBindValue(now);
-    q.addBindValue(now);
-    if (!q.exec()) return false;
-    t->setId(q.lastInsertId().toInt());
+    const QDateTime now = QDateTime::currentDateTime();
+    QVariantList binds {
+        t->code(), t->modelName(), t->voltageType(), t->coilVoltage(),
+        t->contactGroups(), t->manufacturer(), t->ratedVoltage(),
+        t->ratedCurrent(), bool01(t->recordStatus() == RecordStatus::Active),
+        t->notes(), now, now
+    };
+    int newId = DaoHelper::execInsert(Database::instance(),
+        "INSERT INTO relay_template"
+        " (code, model_name, voltage_type, coil_voltage, contact_groups, manufacturer,"
+        "  rated_voltage, rated_current, status, notes, created_at, updated_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", binds);
+    if (newId < 0) return false;
+    t->setId(newId);
     t->setCreatedAt(now);
     t->setUpdatedAt(now);
     return true;
@@ -80,354 +79,272 @@ bool TemplateRepo::insert(RelayTemplate *t)
 bool TemplateRepo::update(RelayTemplate *t)
 {
     if (!t || t->id() < 0) return false;
-    QDateTime now = QDateTime::currentDateTime();
-    auto q = Database::instance()->prepare(R"(
-        UPDATE relay_template SET
-            code=?, model_name=?, voltage_type=?, coil_voltage=?, contact_groups=?,
-            manufacturer=?, rated_voltage=?, rated_current=?, status=?, notes=?, updated_at=?
-        WHERE relay_template_id=?
-    )");
-    q.addBindValue(t->code());
-    q.addBindValue(t->modelName());
-    q.addBindValue(t->voltageType());
-    q.addBindValue(t->coilVoltage());
-    q.addBindValue(t->contactGroups());
-    q.addBindValue(t->manufacturer());
-    q.addBindValue(t->ratedVoltage());
-    q.addBindValue(t->ratedCurrent());
-    q.addBindValue(t->status() == "ACTIVE" ? 1 : 0);
-    q.addBindValue(t->notes());
-    q.addBindValue(now);
-    q.addBindValue(t->id());
-    if (!q.exec()) return false;
-    t->setUpdatedAt(now);
-    return true;
+    const QDateTime now = QDateTime::currentDateTime();
+    QVariantList binds {
+        t->code(), t->modelName(), t->voltageType(), t->coilVoltage(),
+        t->contactGroups(), t->manufacturer(), t->ratedVoltage(),
+        t->ratedCurrent(), bool01(t->recordStatus() == RecordStatus::Active),
+        t->notes(), now, t->id()
+    };
+    bool ok = DaoHelper::execUpdate(Database::instance(),
+        "UPDATE relay_template SET"
+        " code=?, model_name=?, voltage_type=?, coil_voltage=?, contact_groups=?,"
+        " manufacturer=?, rated_voltage=?, rated_current=?, status=?, notes=?, updated_at=?"
+        " WHERE relay_template_id=?", binds);
+    if (ok) t->setUpdatedAt(now);
+    return ok;
 }
 
 bool TemplateRepo::remove(int id)
 {
-    auto q = Database::instance()->prepare("DELETE FROM relay_template WHERE relay_template_id=?");
-    q.addBindValue(id);
-    return q.exec();
+    return DaoHelper::execUpdate(Database::instance(),
+        "DELETE FROM relay_template WHERE relay_template_id=?",
+        QVariantList{id});
 }
 
-RelayTemplate *TemplateRepo::getById(int id, QObject *parent)
+/**
+ * @brief 按 id 查询模板并 hydrate 默认阈值（创建时间、附带的 items/configs）。
+ */
+RelayTemplate *TemplateRepo::findById(int id, QObject *parent)
 {
-    auto q = Database::instance()->prepare("SELECT * FROM relay_template WHERE relay_template_id=?");
-    q.addBindValue(id);
-    if (!q.exec() || !q.next()) return nullptr;
-    auto *t = fromRow(q, parent);
+    auto *t = DaoHelper::queryOne(Database::instance(),
+        "SELECT relay_template_id, code, model_name, voltage_type, coil_voltage,"
+        " contact_groups, manufacturer, rated_voltage, rated_current, status, notes,"
+        " created_at, updated_at FROM relay_template WHERE relay_template_id=?",
+        QVariantList{id},
+        [parent](const QSqlQuery &q) -> RelayTemplate * {
+            return templateFromQuery(q, parent);
+        });
+    if (!t) return nullptr;
     hydrateThresholds(t);
     return t;
 }
 
-QList<RelayTemplate *> TemplateRepo::list(const QString &keyword, int offset, int limit, QObject *parent)
+/**
+ * @brief 取全部启用的型号（下拉框 / 选择器用，上限由 SQL hardcode 1000）。
+ */
+QList<RelayTemplate *> TemplateRepo::findAllEnabled(QObject *parent)
 {
-    return listFiltered(keyword, QString(), 0, offset, limit, parent);
+    QList<RelayTemplate *> templates = DaoHelper::queryRows(Database::instance(),
+        "SELECT relay_template_id, code, model_name, voltage_type, coil_voltage,"
+        " contact_groups, manufacturer, rated_voltage, rated_current, status, notes,"
+        " created_at, updated_at FROM relay_template WHERE status=1"
+        " ORDER BY code LIMIT 1000",
+        {},
+        [parent](const QSqlQuery &q) -> RelayTemplate * {
+            return templateFromQuery(q, parent);
+        });
+    for (RelayTemplate *relayTemplate : templates)
+        hydrateThresholds(relayTemplate);
+    return templates;
 }
 
-QList<RelayTemplate *> TemplateRepo::listFiltered(
-    const QString &keyword, const QString &voltageType, int contactGroups,
-    int offset, int limit, QObject *parent)
+/**
+ * @brief 关键字模糊匹配（用于 search/历史选模板）。
+ */
+QList<RelayTemplate *> TemplateRepo::findPage(const QString &keyword,
+                                              int offset, int limit,
+                                              QObject *parent)
 {
     QList<RelayTemplate *> out;
-    QStringList conds;
-    if (!keyword.isEmpty())     conds << "(code LIKE ? OR model_name LIKE ? OR manufacturer LIKE ?)";
-    if (!voltageType.isEmpty()) conds << "voltage_type=?";
-    if (contactGroups > 0)      conds << "contact_groups=?";
-
-    QString sql = "SELECT * FROM relay_template";
-    if (!conds.isEmpty()) sql += " WHERE " + conds.join(" AND ");
-    sql += " ORDER BY updated_at DESC LIMIT ? OFFSET ?";
-
-    auto q = Database::instance()->prepare(sql);
-    if (!keyword.isEmpty()) {
-        const QString pat = "%" + keyword + "%";
-        q.addBindValue(pat); q.addBindValue(pat); q.addBindValue(pat);
-    }
-    if (!voltageType.isEmpty()) q.addBindValue(voltageType);
-    if (contactGroups > 0)      q.addBindValue(contactGroups);
+    auto q = Database::instance()->prepare(R"(
+        SELECT relay_template_id, code, model_name, voltage_type, coil_voltage,
+               contact_groups, manufacturer, rated_voltage, rated_current, status,
+               notes, created_at, updated_at
+        FROM relay_template
+        WHERE code LIKE ? OR model_name LIKE ? OR manufacturer LIKE ?
+        ORDER BY updated_at DESC
+        LIMIT ? OFFSET ?
+    )");
+    const QString kw = likeOf(keyword);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
     q.addBindValue(limit);
     q.addBindValue(offset);
-    if (!q.exec()) return out;
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("FIND_TEMPLATE_PAGE"), q.lastQuery(), q);
+        return out;
+    }
     while (q.next()) {
-        auto *t = fromRow(q, parent);
-        hydrateThresholds(t);
-        out << t;
+        RelayTemplate *relayTemplate = templateFromQuery(q, parent);
+        hydrateThresholds(relayTemplate);
+        out << relayTemplate;
     }
     return out;
 }
 
-int TemplateRepo::count(const QString &keyword)
+/**
+ * @brief 带电压类型/触点组过滤的型号分页列表。
+ */
+QList<RelayTemplate *> TemplateRepo::findPageFiltered(
+    const QString &keyword,
+    const QString &voltageType,
+    int contactGroups,
+    int offset,
+    int limit,
+    QObject *parent)
 {
-    return countFiltered(keyword, QString(), 0);
-}
-
-int TemplateRepo::countFiltered(const QString &keyword, const QString &voltageType, int contactGroups)
-{
+    QList<RelayTemplate *> out;
+    QString sql = QStringLiteral(
+        "SELECT relay_template_id, code, model_name, voltage_type, coil_voltage,"
+        " contact_groups, manufacturer, rated_voltage, rated_current, status, notes,"
+        " created_at, updated_at FROM relay_template");
     QStringList conds;
-    if (!keyword.isEmpty())     conds << "(code LIKE ? OR model_name LIKE ? OR manufacturer LIKE ?)";
-    if (!voltageType.isEmpty()) conds << "voltage_type=?";
-    if (contactGroups > 0)      conds << "contact_groups=?";
-
-    QString sql = "SELECT COUNT(*) FROM relay_template";
-    if (!conds.isEmpty()) sql += " WHERE " + conds.join(" AND ");
+    QVariantList binds;
+    if (!keyword.isEmpty()) {
+        const QString kw = likeOf(keyword);
+        conds << "(code LIKE ? OR model_name LIKE ? OR manufacturer LIKE ?)";
+        binds << kw << kw << kw;
+    }
+    if (!voltageType.isEmpty()) {
+        conds << "voltage_type = ?";
+        binds << voltageType;
+    }
+    if (contactGroups > 0) {
+        conds << "contact_groups = ?";
+        binds << contactGroups;
+    }
+    if (!conds.isEmpty())
+        sql += " WHERE " + conds.join(" AND ");
+    sql += " ORDER BY updated_at DESC LIMIT ? OFFSET ?";
+    binds << limit << offset;
 
     auto q = Database::instance()->prepare(sql);
-    if (!keyword.isEmpty()) {
-        const QString pat = "%" + keyword + "%";
-        q.addBindValue(pat); q.addBindValue(pat); q.addBindValue(pat);
+    for (const auto &v : binds) q.addBindValue(v);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("FILTER_TEMPLATE_PAGE"), sql, q);
+        return out;
     }
-    if (!voltageType.isEmpty()) q.addBindValue(voltageType);
-    if (contactGroups > 0)      q.addBindValue(contactGroups);
-    if (!q.exec() || !q.next()) return 0;
+    while (q.next()) {
+        RelayTemplate *relayTemplate = templateFromQuery(q, parent);
+        hydrateThresholds(relayTemplate);
+        out << relayTemplate;
+    }
+    return out;
+}
+
+/** @brief 关键字模式下的型号总数（用于分页栏）。 */
+int TemplateRepo::count(const QString &keyword)
+{
+    auto q = Database::instance()->prepare(R"(
+        SELECT COUNT(*) FROM relay_template
+        WHERE code LIKE ? OR model_name LIKE ? OR manufacturer LIKE ?
+    )");
+    const QString kw = likeOf(keyword);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
+    q.addBindValue(kw);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("COUNT_TEMPLATE"), q.lastQuery(), q);
+        return 0;
+    }
+    if (!q.next())
+        return 0;
     return q.value(0).toInt();
 }
 
-QList<RelayTemplate *> TemplateRepo::all(QObject *parent)
+/** @brief 带过滤的型号总数。 */
+int TemplateRepo::countFiltered(const QString &keyword,
+                                 const QString &voltageType,
+                                 int contactGroups)
 {
-    return list(QString(), 0, 1000, parent);
+    QString sql = "SELECT COUNT(*) FROM relay_template";
+    QStringList conds;
+    QVariantList binds;
+    if (!keyword.isEmpty()) {
+        const QString kw = likeOf(keyword);
+        conds << "(code LIKE ? OR model_name LIKE ? OR manufacturer LIKE ?)";
+        binds << kw << kw << kw;
+    }
+    if (!voltageType.isEmpty()) {
+        conds << "voltage_type = ?";
+        binds << voltageType;
+    }
+    if (contactGroups > 0) {
+        conds << "contact_groups = ?";
+        binds << contactGroups;
+    }
+    if (!conds.isEmpty())
+        sql += " WHERE " + conds.join(" AND ");
+
+    auto q = Database::instance()->prepare(sql);
+    for (const auto &v : binds) q.addBindValue(v);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("COUNT_FILTERED_TEMPLATE"), sql, q);
+        return 0;
+    }
+    if (!q.next())
+        return 0;
+    return q.value(0).toInt();
 }
 
-// ───── template_item 基础定义表 ───────────────────────────────────────────
-QList<TemplateItem *> TemplateRepo::listItemDefs(QObject *parent)
-{
-    QList<TemplateItem *> out;
-    auto q = Database::instance()->prepare(
-        "SELECT * FROM template_item ORDER BY item_bit ASC");
-    if (!q.exec()) return out;
-    while (q.next()) {
-        auto *it = new TemplateItem(parent);
-        it->setId(q.value("template_item_id").toInt());
-        it->setItemBit(q.value("item_bit").toInt());
-        it->setItemName(q.value("item_name").toString());
-        it->setUnit(q.value("unit").toString());
-        if (q.value("std_min").isNull()) it->clearStdMin();
-        else                              it->setStdMin(q.value("std_min").toDouble());
-        if (q.value("std_max").isNull()) it->clearStdMax();
-        else                              it->setStdMax(q.value("std_max").toDouble());
-        it->setDescription(q.value("description").toString());
-        it->setStatus(q.value("status").toInt() != 0);
-        out << it;
-    }
-    return out;
-}
-
-// ───── template_item_link 中间表（型号指标配置）────────────────────────────
-QList<TemplateItemConfig *> TemplateRepo::listItemConfigs(int templateId, QObject *parent)
-{
-    QList<TemplateItemConfig *> out;
-    auto q = Database::instance()->prepare(R"(
-        SELECT l.link_id, l.relay_template_id, l.template_item_id,
-               l.channel, l.std_min, l.std_max, l.enabled, l.required,
-               i.item_bit, i.item_name, i.unit
-        FROM template_item_link l
-        JOIN template_item i ON l.template_item_id = i.template_item_id
-        WHERE l.relay_template_id=?
-        ORDER BY i.item_bit ASC, l.channel ASC
-    )");
-    q.addBindValue(templateId);
-    if (!q.exec()) return out;
-    while (q.next()) {
-        auto *it = new TemplateItemConfig(parent);
-        it->setLinkId(q.value("link_id").toInt());
-        it->setRelayTemplateId(q.value("relay_template_id").toInt());
-        it->setDefId(q.value("template_item_id").toInt());
-        it->setItemBit(q.value("item_bit").toInt());
-        it->setItemName(q.value("item_name").toString());
-        it->setChannel(q.value("channel").toString());
-        it->setUnit(q.value("unit").toString());
-        if (q.value("std_min").isNull()) it->clearStdMin();
-        else                              it->setStdMin(q.value("std_min").toDouble());
-        if (q.value("std_max").isNull()) it->clearStdMax();
-        else                              it->setStdMax(q.value("std_max").toDouble());
-        it->setEnabled(q.value("enabled").toInt() != 0);
-        it->setRequired(q.value("required").toInt() != 0);
-        out << it;
-    }
-    return out;
-}
-
-bool TemplateRepo::replaceItemConfigs(int templateId, const QList<TemplateItemConfig *> &items)
-{
-    // 预加载 item_bit → template_item_id 映射（供 UI 层未传 defId 时自动补齐）
-    QHash<int, int> bitToDefId;
-    {
-        auto defs = listItemDefs();
-        for (auto *d : defs) bitToDefId[d->itemBit()] = d->id();
-        qDeleteAll(defs);
-    }
-
-    auto *db = Database::instance();
-    if (!db->transaction()) return false;
-
-    // 1. 清空旧行
-    {
-        auto del = db->prepare("DELETE FROM template_item_link WHERE relay_template_id=?");
-        del.addBindValue(templateId);
-        if (!del.exec()) { db->rollback(); return false; }
-    }
-
-    // 2. 批量插入新行
-    auto ins = db->prepare(R"(
-        INSERT INTO template_item_link
-        (relay_template_id, template_item_id, channel, std_min, std_max, enabled, required)
-        VALUES (?,?,?,?,?,?,?)
-    )");
-    for (auto *it : items) {
-        if (!it) continue;
-        int defId = it->defId() > 0 ? it->defId() : bitToDefId.value(it->itemBit(), -1);
-        if (defId < 0) continue; // 无效的指标位，跳过
-        ins.bindValue(0, templateId);
-        ins.bindValue(1, defId);
-        ins.bindValue(2, it->channel());
-        ins.bindValue(3, it->hasMin() ? QVariant(it->stdMin()) : QVariant());
-        ins.bindValue(4, it->hasMax() ? QVariant(it->stdMax()) : QVariant());
-        ins.bindValue(5, it->enabled()  ? 1 : 0);
-        ins.bindValue(6, it->required() ? 1 : 0);
-        if (!ins.exec()) { db->rollback(); return false; }
-    }
-
-    return db->commit();
-}
-
-// ───── template_case_link 关联表 ──────────────────────────────────────────
-QList<int> TemplateRepo::caseLinkIds(int templateId)
-{
-    QList<int> out;
-    auto q = Database::instance()->prepare(
-        "SELECT test_case_id FROM template_case_link "
-        "WHERE relay_template_id=? ORDER BY test_case_id");
-    q.addBindValue(templateId);
-    if (!q.exec()) return out;
-    while (q.next()) out << q.value(0).toInt();
-    return out;
-}
-
-bool TemplateRepo::setCaseLinks(int templateId, const QList<int> &caseIds)
-{
-    auto *db = Database::instance();
-    if (!db->transaction()) return false;
-
-    {
-        auto del = db->prepare("DELETE FROM template_case_link WHERE relay_template_id=?");
-        del.addBindValue(templateId);
-        if (!del.exec()) { db->rollback(); return false; }
-    }
-
-    auto ins = db->prepare(
-        "INSERT OR IGNORE INTO template_case_link (relay_template_id, test_case_id) VALUES (?,?)");
-    for (int cid : caseIds) {
-        ins.bindValue(0, templateId);
-        ins.bindValue(1, cid);
-        if (!ins.exec()) { db->rollback(); return false; }
-    }
-
-    return db->commit();
-}
-
-QList<TemplateCaseMetricSelection> TemplateRepo::caseMetricSelections(
-    int templateId, int caseId)
-{
-    QList<TemplateCaseMetricSelection> out;
-    auto q = Database::instance()->prepare(R"(
-        SELECT i.item_bit, i.item_name, l.channel
-        FROM template_case_item_link l
-        JOIN template_item i ON i.template_item_id=l.template_item_id
-        WHERE l.relay_template_id=? AND l.test_case_id=?
-        ORDER BY i.item_bit, l.channel
-    )");
-    q.addBindValue(templateId);
-    q.addBindValue(caseId);
-    if (!q.exec()) return out;
-    while (q.next()) {
-        TemplateCaseMetricSelection selection;
-        selection.itemBit = q.value(0).toInt();
-        selection.name = q.value(1).toString();
-        selection.channel = q.value(2).toString();
-        out << selection;
-    }
-    return out;
-}
-
-bool TemplateRepo::replaceCaseMetricSelections(
-    int templateId, int caseId,
-    const QList<TemplateCaseMetricSelection> &selections)
-{
-    auto *db = Database::instance();
-    if (!db->transaction()) return false;
-
-    auto del = db->prepare(
-        "DELETE FROM template_case_item_link "
-        "WHERE relay_template_id=? AND test_case_id=?");
-    del.addBindValue(templateId);
-    del.addBindValue(caseId);
-    if (!del.exec()) { db->rollback(); return false; }
-
-    auto ins = db->prepare(R"(
-        INSERT OR IGNORE INTO template_case_item_link
-            (relay_template_id, test_case_id, template_item_id, channel)
-        SELECT ?, ?, l.template_item_id, l.channel
-        FROM template_item_link l
-        JOIN template_item i ON i.template_item_id=l.template_item_id
-        WHERE l.relay_template_id=? AND i.item_bit=?
-          AND l.channel=? AND l.enabled=1
-    )");
-    for (const auto &selection : selections) {
-        ins.bindValue(0, templateId);
-        ins.bindValue(1, caseId);
-        ins.bindValue(2, templateId);
-        ins.bindValue(3, selection.itemBit);
-        ins.bindValue(4, selection.channel.trimmed().toUpper());
-        if (!ins.exec()) { db->rollback(); return false; }
-    }
-    return db->commit();
-}
-
-// ───── 从 template_item_link 填充 RelayTemplate 的计算属性 ─────────────────
+/**
+ * @brief 从 template_item_link 查询阈值数据并填充到 RelayTemplate 的计算属性。
+ *
+ * 该函数是“型号基础信息”与“型号指标配置”的唯一组装入口。
+ */
 void TemplateRepo::hydrateThresholds(RelayTemplate *t)
 {
     if (!t || t->id() < 0) return;
+    auto q = Database::instance()->prepare(R"(
+        SELECT i.item_bit, l.channel, l.std_min, l.std_max, l.enabled, l.required
+        FROM template_item_link l
+        JOIN template_item i ON l.template_item_id = i.template_item_id
+        WHERE l.relay_template_id = ?
+    )");
+    q.addBindValue(t->id());
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("HYDRATE_TEMPLATE"),
+                                 q.lastQuery(), q);
+        return;
+    }
 
-    int enaMask = 0, reqMask = 0;
-    auto items = listItemConfigs(t->id(), t);
-    for (auto *it : items) {
-        if (!it) continue;
-        if (it->enabled())  enaMask |= (1 << it->itemBit());
-        if (it->required()) reqMask |= (1 << it->itemBit());
+    int enabledMask = 0;
+    int requiredMask = 0;
+    while (q.next()) {
+        const int itemBit = q.value("item_bit").toInt();
+        const QString channel = q.value("channel").toString();
+        const QVariant minimum = q.value("std_min");
+        const QVariant maximum = q.value("std_max");
+        if (q.value("enabled").toInt() != 0)
+            enabledMask |= (1 << itemBit);
+        if (q.value("required").toInt() != 0)
+            requiredMask |= (1 << itemBit);
 
-        switch (it->itemBit()) {
-        case 0: // COIL_POWER
-            if (it->hasMax()) t->setPowerMax(it->stdMax());
+        switch (itemBit) {
+        case 0:
+            if (!maximum.isNull()) t->setPowerMax(maximum.toDouble());
             break;
-        case 1: // COIL_IMPEDANCE
-            if (it->hasMin()) t->setCoilRMin(it->stdMin());
-            if (it->hasMax()) t->setCoilRMax(it->stdMax());
+        case 1:
+            if (!minimum.isNull()) t->setCoilRMin(minimum.toDouble());
+            if (!maximum.isNull()) t->setCoilRMax(maximum.toDouble());
             break;
-        case 2: // PICKUP_VOLTAGE
-            if (it->hasMax()) t->setPickupVMax(it->stdMax());
+        case 2:
+            if (!maximum.isNull()) t->setPickupVMax(maximum.toDouble());
             break;
-        case 3: // HOLD_VOLTAGE
-            if (it->hasMax()) t->setHoldVoltage(it->stdMax());
+        case 3:
+            if (!maximum.isNull()) t->setHoldVoltage(maximum.toDouble());
             break;
-        case 4: // RELEASE_VOLTAGE
-            if (it->hasMin()) t->setReturnVMin(it->stdMin());
+        case 4:
+            if (!minimum.isNull()) t->setReturnVMin(minimum.toDouble());
             break;
-        case 5: // CONTACT_RESIST
-            if (it->channel() == "NC" && it->hasMax()) t->setContactRMaxNc(it->stdMax());
-            if (it->channel() == "NO" && it->hasMax()) t->setContactRMaxNo(it->stdMax());
+        case 5:
+            if (!maximum.isNull() && channel == QStringLiteral("NC"))
+                t->setContactRMaxNc(maximum.toDouble());
+            if (!maximum.isNull() && channel == QStringLiteral("NO"))
+                t->setContactRMaxNo(maximum.toDouble());
             break;
-        case 6: // PICKUP_TIME
-            if (it->hasMax()) t->setPickupTimeMaxMs(it->stdMax());
+        case 6:
+            if (!maximum.isNull()) t->setPickupTimeMaxMs(maximum.toDouble());
             break;
-        case 7: // RELEASE_TIME
-            if (it->hasMax()) t->setReturnTimeMaxMs(it->stdMax());
+        case 7:
+            if (!maximum.isNull()) t->setReturnTimeMaxMs(maximum.toDouble());
             break;
-        case 8: // BOUNCE_TIME
+        default:
             break;
         }
     }
-    t->setEnabledItems(enaMask);
-    t->setRequiredItems(reqMask);
-    qDeleteAll(items);
+    t->setEnabledItems(enabledMask);
+    t->setRequiredItems(requiredMask);
 }

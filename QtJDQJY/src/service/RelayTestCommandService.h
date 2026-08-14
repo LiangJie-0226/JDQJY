@@ -1,35 +1,79 @@
+/**
+ * @file RelayTestCommandService.h
+ * @brief 继电器测试命令服务——将 UI 高层意图转换为 BACP START_TEST 命令并发送。
+ */
 #ifndef RELAYTESTCOMMANDSERVICE_H
 #define RELAYTESTCOMMANDSERVICE_H
 
 #include <QObject>
+#include <QMap>
+#include "model/RelayTestProfile.h"
+#include "protocol/BacpRelayTestCodec.h"
 
 class DeviceConnectionService;
 
 /**
  * @brief 继电器测试命令服务。
  *
- * 该服务把UI的高层“启动老化任务”意图转换为BACP命令，并通过连接服务
+ * 该服务把UI的高层"启动试验"意图和三种模式转换为BACP命令，并通过连接服务
  * 发送；UI无需接触命令码、字节序、CRC或线路帧。
  */
 class RelayTestCommandService final : public QObject
 {
     Q_OBJECT
 public:
+    /**
+     * @brief 构造测试命令服务。
+     * @param connection 已初始化的设备连接服务指针。
+     * @param parent 父对象（默认 nullptr）。
+     */
     explicit RelayTestCommandService(DeviceConnectionService *connection,
                                      QObject *parent = nullptr);
 
     /**
-     * @brief 向指定嵌入式槽位发送老化联调开始命令。
+     * @brief 向指定嵌入式槽位发送三模式共用开始命令。
      * @param slot 零基设备槽位。
      * @param taskId 非零任务号。
+     * @param testMode 测试模式：1=步进升压/降压，2=额定电压综合，3=老化。
      * @param errorText 失败时返回可显示的中文原因，可为空。
      * @return 成功写入TCP发送缓冲区返回true。
      */
-    bool startAgingTest(int slot, quint32 taskId, QString *errorText = nullptr);
+    bool startTest(int slot,
+                   quint32 taskId,
+                   quint8 testMode,
+                   const RelayTestProfile &profile,
+                   QString *errorText = nullptr);
+
+signals:
+    /** @brief MCU已接受任务，或确认该任务是已存在的幂等重复请求。 */
+    void testStartAccepted(int slot, quint32 taskId, quint8 testMode);
+    /** @brief MCU拒绝开始任务，或即时应答超时。 */
+    void testStartRejected(int slot, quint32 taskId, quint8 result,
+                           const QString &reason);
+    /** @brief 收到MCU异步指标结果，单位和值保持BACP定点定义。 */
+    void metricResultReceived(int slot,
+                              const BacpRelayTestCodec::MetricResult &result);
+
+private slots:
+    /** @brief 将指定槽位TCP字节交给开始应答及指标结果流式解析器。 */
+    void onRawDataReceived(int slot, const QByteArray &data);
 
 private:
-    DeviceConnectionService *m_connection = nullptr;
-    quint8 m_sequence = 0U;
+    /** @brief 一个槽位当前等待MCU确认的开始请求。 */
+    struct PendingStart
+    {
+        quint32 taskId = 0U;
+        quint8 testMode = 0U;
+        quint8 sequence = 0U;
+    };
+
+    /** @brief 将协议投递结果转换为界面可显示的中文原因。 */
+    static QString submitResultText(quint8 result);
+
+    DeviceConnectionService *m_connection = nullptr;  ///< 设备连接服务，负责 TCP 通信。
+    quint8 m_sequence = 0U;                           ///< BACP 请求序号（递增复用）。
+    QMap<int, PendingStart> m_pendingStarts;          ///< 按槽位保存待确认请求。
+    QMap<int, BacpRelayTestCodec> m_ackCodecs;        ///< 每个槽位独立维护拆包缓存。
 };
 
 #endif // RELAYTESTCOMMANDSERVICE_H

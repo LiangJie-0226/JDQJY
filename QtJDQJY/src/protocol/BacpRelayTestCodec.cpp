@@ -1,16 +1,39 @@
+/**
+ * @file BacpRelayTestCodec.cpp
+ * @brief BACP三模式继电器测试业务帧编解码实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-08-08
+ */
 #include "BacpRelayTestCodec.h"
 
-namespace {
-constexpr quint8 kMagic = 0xBAU;
-constexpr quint8 kVersion = 0x01U;
-constexpr quint8 kStartTest = 0x22U;
-constexpr quint8 kGlobalChannel = 0xFFU;
-constexpr quint8 kAckRequired = 0x01U;
-constexpr qsizetype kHeaderSize = 18;
-constexpr qsizetype kPayloadSize = 8;
-constexpr qsizetype kCrcSize = 2;
+#include <QtGlobal>
 
-/** @brief 按BACP小端序写入一个32位无符号整数。 */
+namespace {
+constexpr quint8 kMagic = 0xBAU;             ///< BACP帧同步字（与嵌入式 bus_protocol 一致）。
+constexpr quint8 kVersion = 0x01U;           ///< 当前BACP协议版本。
+constexpr quint8 kStartTest = 0x22U;         ///< 三模式共用的开始任务命令字（双端同步）。
+constexpr quint8 kStartTestAck = 0xA2U;      ///< START_TEST按cmd|0x80规则得到的即时应答。
+constexpr quint8 kSetTestConfig = 0x20U;     ///< 下发不可变测试配置快照。
+constexpr quint8 kMetricResult = 0x34U;      ///< MCU异步上报单项指标。
+constexpr quint8 kGlobalChannel = 0xFFU;     ///< 全局通道（不绑定具体继电器通道）。
+constexpr quint8 kAckRequired = 0x01U;       ///< flags.bit0：要求嵌入式回传应答。
+constexpr qsizetype kHeaderSize = 18;        ///< 不含CRC的BACP帧头长度（magic+ver+cmd+...+payloadLen）。
+constexpr qsizetype kPayloadSize = 8;        ///< 开始任务载荷长度（taskId 4B + configCrc32 4B）。
+constexpr qsizetype kCrcSize = 2;            ///< 帧尾CRC-16/MODBUS校验长度。
+constexpr qsizetype kMaximumPayload = 2048;  ///< 与嵌入式BACP接收上限保持一致。
+constexpr qsizetype kConfigHeaderSize = 64;  ///< SET_TEST_CONFIG固定头长度。
+constexpr qsizetype kMetricRuleSize = 16;    ///< 单条指标规则长度。
+constexpr qsizetype kMetricResultSize = 24;  ///< METRIC_RESULT负载长度。
+
+/** @brief 按BACP小端序写入16位无符号整数。 */
+void writeLe16(QByteArray &bytes, qsizetype offset, quint16 value)
+{
+    bytes[offset] = char(value & 0xFFU);
+    bytes[offset + 1] = char((value >> 8U) & 0xFFU);
+}
+
+/** @brief 按BACP小端序（LSB first）在指定偏移写入一个32位无符号整数。 */
 void writeLe32(QByteArray &bytes, qsizetype offset, quint32 value)
 {
     bytes[offset] = char(value & 0xFFU);
@@ -18,33 +41,217 @@ void writeLe32(QByteArray &bytes, qsizetype offset, quint32 value)
     bytes[offset + 2] = char((value >> 16U) & 0xFFU);
     bytes[offset + 3] = char((value >> 24U) & 0xFFU);
 }
+
+/** @brief 从已验证长度的字节串中读取一个小端32位无符号整数。 */
+quint32 readLe32(const QByteArray &bytes, qsizetype offset)
+{
+    return quint32(quint8(bytes.at(offset)))
+        | (quint32(quint8(bytes.at(offset + 1))) << 8U)
+        | (quint32(quint8(bytes.at(offset + 2))) << 16U)
+        | (quint32(quint8(bytes.at(offset + 3))) << 24U);
 }
 
+/** @brief 从已验证长度的字节串读取小端16位无符号整数。 */
+quint16 readLe16(const QByteArray &bytes, qsizetype offset)
+{
+    return quint16(quint8(bytes.at(offset)))
+        | (quint16(quint8(bytes.at(offset + 1))) << 8U);
+}
+}
+
+QByteArray BacpRelayTestCodec::buildTestConfig(const TestConfig &config,
+                                               quint8 sequence,
+                                               quint32 *configCrc32)
+{
+    if (config.taskId == 0U || config.testMode < 1U || config.testMode > 3U
+        || config.contactGroups == 0U || config.metrics.size() > 16) {
+        return {};
+    }
+    const qsizetype payloadSize = kConfigHeaderSize
+        + config.metrics.size() * kMetricRuleSize + 4;
+    QByteArray payload(payloadSize, char(0));
+    writeLe32(payload, 0, config.taskId);
+    writeLe16(payload, 4, 1U);
+    payload[6] = char(config.testMode);
+    payload[7] = char(config.contactGroups);
+    writeLe32(payload, 8, config.templateId);
+    writeLe32(payload, 12, config.testCaseId);
+    writeLe16(payload, 16, config.enabledMetricMask);
+    writeLe16(payload, 18, config.requiredMetricMask);
+    writeLe32(payload, 20, quint32(config.startVoltageMv));
+    writeLe32(payload, 24, quint32(config.maxVoltageMv));
+    writeLe32(payload, 28, quint32(config.stepVoltageMv));
+    writeLe32(payload, 32, quint32(config.ratedVoltageMv));
+    writeLe32(payload, 36, quint32(config.currentLimitUa));
+    writeLe32(payload, 40, config.stableTimeMs);
+    writeLe32(payload, 44, config.holdTimeMs);
+    writeLe32(payload, 48, config.energizeTimeMs);
+    writeLe32(payload, 52, config.deenergizeTimeMs);
+    writeLe32(payload, 56, config.actionTimeoutMs);
+    writeLe16(payload, 60, config.cycleCount);
+    payload[62] = char(config.metrics.size());
+
+    for (qsizetype index = 0; index < config.metrics.size(); ++index) {
+        const MetricRule &rule = config.metrics.at(index);
+        const qsizetype offset = kConfigHeaderSize + index * kMetricRuleSize;
+        payload[offset] = char(rule.itemBit);
+        payload[offset + 1] = char(rule.channel);
+        payload[offset + 2] = char(rule.flags);
+        payload[offset + 3] = char(rule.unit);
+        writeLe32(payload, offset + 4, quint32(rule.minimum));
+        writeLe32(payload, offset + 8, quint32(rule.maximum));
+        writeLe32(payload, offset + 12, rule.linkId);
+    }
+    const quint32 snapshotCrc = crc32(payload.first(payload.size() - 4));
+    writeLe32(payload, payload.size() - 4, snapshotCrc);
+    if (configCrc32 != nullptr)
+        *configCrc32 = snapshotCrc;
+
+    QByteArray frame(kHeaderSize + payload.size() + kCrcSize, char(0));
+    frame[0] = char(kMagic);
+    frame[1] = char(kVersion);
+    frame[2] = char(kSetTestConfig);
+    frame[5] = char(kGlobalChannel);
+    frame[7] = char(sequence);
+    frame[8] = char(config.testMode);
+    writeLe16(frame, 16, quint16(payload.size()));
+    frame.replace(kHeaderSize, payload.size(), payload);
+    const quint16 checksum = crc16(frame.first(frame.size() - kCrcSize));
+    writeLe16(frame, frame.size() - kCrcSize, checksum);
+    return frame;
+}
+
+/**
+ * @brief 构造三模式共用START_TEST帧，编码为28字节整帧（18+8+2）。
+ * @param taskId      上位机分配的任务流水号（>0，0值视为无效返回空）。
+ * @param testMode    1步进、2额定综合、3老化。
+ * @param configCrc32 当前测试配置的CRC32快照（当前未使用，填0）。
+ * @param sequence    帧序号（调用方自增，用于应答匹配）。
+ * @return 完整的BACP帧；taskId == 0 时返回空 QByteArray。
+ *
+ * 帧布局（小端序）：
+ * | 偏移 | 长度 | 字段         | 本帧取值 | 说明                     |
+ * |------|------|-------------|---------|-------------------------|
+ * | 0    | 1    | magic       | 0xBA    | BACP同步字              |
+ * | 1    | 1    | version     | 0x01    | 协议版本                 |
+ * | 2    | 1    | command     | 0x22    | 开始继电器试验            |
+ * | 3..4 | 2    | slaveId     | 0x0000  | 保留                    |
+ * | 5    | 1    | channel     | 0xFF    | 全局通道                 |
+ * | 6    | 1    | flags       | 0x01    | 要求应答                 |
+ * | 7    | 1    | sequence    | seq     | 帧序号                   |
+ * | 8    | 1    | params[0]   | 1..3    | 测试模式                |
+ * | 9..15| 7    | params[1..7]| 0       | 保留                    |
+ * | 16..17| 2   | payloadLen  | 8       | 小端序载荷长度            |
+ * | 18..21| 4   | taskId      | LE32    | payload 首字段           |
+ * | 22..25| 4   | configCrc32 | LE32    | payload 尾字段           |
+ * | 26..27| 2   | crc16       |         | 对偏移0..25的CRC-16校验   |
+ */
 QByteArray BacpRelayTestCodec::buildStartTest(quint32 taskId,
+                                              quint8 testMode,
                                               quint32 configCrc32,
                                               quint8 sequence)
 {
-    if (taskId == 0U)
+    /* [任务步骤08.1] 拒绝无效任务号和协议未定义的测试模式。 */
+    if (taskId == 0U || testMode < 1U || testMode > 3U)
         return {};
 
+    /* [任务步骤08.2] 按固定帧头、8字节载荷和2字节CRC分配完整报文。 */
     QByteArray frame(kHeaderSize + kPayloadSize + kCrcSize, char(0));
-    frame[0] = char(kMagic);
-    frame[1] = char(kVersion);
-    frame[2] = char(kStartTest);
-    frame[5] = char(kGlobalChannel);
-    frame[6] = char(kAckRequired);
-    frame[7] = char(sequence);
-    frame[16] = char(kPayloadSize & 0xFF);
-    frame[17] = char((kPayloadSize >> 8) & 0xFF);
+    /* [任务步骤08.3] 填充帧头和载荷，所有多字节字段均采用小端序。 */
+    frame[0] = char(kMagic);                          // offset[0]: 同步字
+    frame[1] = char(kVersion);                        // offset[1]: 协议版本
+    frame[2] = char(kStartTest);                      // offset[2]: 命令=开始试验
+    frame[5] = char(kGlobalChannel);                  // offset[5]: 全局通道
+    frame[6] = char(kAckRequired);                    // offset[6]: flags=请求应答
+    frame[7] = char(sequence);                        // offset[7]: 帧序号
+    frame[8] = char(testMode);                        // offset[8]: param[0]测试模式1/2/3
+    frame[16] = char(kPayloadSize & 0xFF);            // offset[16]: payloadLen低字节
+    frame[17] = char((kPayloadSize >> 8) & 0xFF);     // offset[17]: payloadLen高字节
 
-    writeLe32(frame, kHeaderSize, taskId);
-    writeLe32(frame, kHeaderSize + 4, configCrc32);
+    // 载荷填充（偏移 18..25 = kHeaderSize .. kHeaderSize + kPayloadSize - 1）
+    writeLe32(frame, kHeaderSize, taskId);            // payload[0..3]: 任务号
+    writeLe32(frame, kHeaderSize + 4, configCrc32);   // payload[4..7]: 配置CRC32
 
+    /* [任务步骤08.4] 计算CRC-16/MODBUS并写入帧尾，完成BACP报文。 */
     const qsizetype crcOffset = kHeaderSize + kPayloadSize;
     const quint16 checksum = crc16(frame.first(crcOffset));
     frame[crcOffset] = char(checksum & 0xFFU);
     frame[crcOffset + 1] = char((checksum >> 8U) & 0xFFU);
     return frame;
+}
+
+void BacpRelayTestCodec::reset()
+{
+    m_receiveBuffer.clear();
+}
+
+BacpRelayTestCodec::DecodedFrames
+BacpRelayTestCodec::process(const QByteArray &data)
+{
+    DecodedFrames decoded;
+    if (data.isEmpty())
+        return decoded;
+
+    m_receiveBuffer.append(data);
+    for (;;) {
+        const qsizetype magicIndex = m_receiveBuffer.indexOf(char(kMagic));
+        if (magicIndex < 0) {
+            m_receiveBuffer.clear();
+            break;
+        }
+        if (magicIndex > 0)
+            m_receiveBuffer.remove(0, magicIndex);
+        if (m_receiveBuffer.size() < kHeaderSize)
+            break;
+        if (quint8(m_receiveBuffer.at(1)) != kVersion) {
+            m_receiveBuffer.remove(0, 1);
+            continue;
+        }
+
+        const quint16 payloadLength = quint16(quint8(m_receiveBuffer.at(16)))
+            | (quint16(quint8(m_receiveBuffer.at(17))) << 8U);
+        if (payloadLength > kMaximumPayload) {
+            m_receiveBuffer.remove(0, 1);
+            continue;
+        }
+        const qsizetype frameLength = kHeaderSize + payloadLength + kCrcSize;
+        if (m_receiveBuffer.size() < frameLength)
+            break;
+
+        const QByteArray frame = m_receiveBuffer.first(frameLength);
+        m_receiveBuffer.remove(0, frameLength);
+        const quint16 receivedCrc = quint16(quint8(frame.at(frameLength - 2)))
+            | (quint16(quint8(frame.at(frameLength - 1))) << 8U);
+        if (crc16(frame.first(frameLength - kCrcSize)) != receivedCrc)
+            continue;
+
+        const quint8 command = quint8(frame.at(2));
+        const quint8 flags = quint8(frame.at(6));
+        if (command == kStartTestAck && (flags & 0x02U) != 0U
+            && payloadLength == kPayloadSize) {
+            StartTestAck ack;
+            ack.taskId = readLe32(frame, kHeaderSize);
+            ack.testMode = quint8(frame.at(8));
+            ack.result = quint8(frame.at(9));
+            ack.sequence = quint8(frame.at(7));
+            decoded.acknowledgements.append(ack);
+        } else if (command == kMetricResult && payloadLength == kMetricResultSize) {
+            MetricResult result;
+            result.taskId = readLe32(frame, kHeaderSize);
+            result.cycleIndex = readLe16(frame, kHeaderSize + 4);
+            result.stepOrder = quint8(frame.at(kHeaderSize + 6));
+            result.itemBit = quint8(frame.at(kHeaderSize + 7));
+            result.channel = quint8(frame.at(kHeaderSize + 8));
+            result.unit = quint8(frame.at(kHeaderSize + 9));
+            result.valid = quint8(frame.at(kHeaderSize + 10));
+            result.result = quint8(frame.at(kHeaderSize + 11));
+            result.value = qint32(readLe32(frame, kHeaderSize + 12));
+            result.timestampUs = readLe32(frame, kHeaderSize + 16);
+            result.faultFlags = readLe32(frame, kHeaderSize + 20);
+            decoded.metricResults.append(result);
+        }
+    }
+    return decoded;
 }
 
 quint16 BacpRelayTestCodec::crc16(const QByteArray &data)
@@ -57,4 +264,16 @@ quint16 BacpRelayTestCodec::crc16(const QByteArray &data)
                                    : quint16(crc >> 1U);
     }
     return crc;
+}
+
+quint32 BacpRelayTestCodec::crc32(const QByteArray &data)
+{
+    quint32 crc = 0xFFFFFFFFU;
+    for (const char value : data) {
+        crc ^= quint8(value);
+        for (quint8 bit = 0U; bit < 8U; ++bit)
+            crc = (crc & 1U) != 0U ? (crc >> 1U) ^ 0xEDB88320U
+                                    : crc >> 1U;
+    }
+    return crc ^ 0xFFFFFFFFU;
 }

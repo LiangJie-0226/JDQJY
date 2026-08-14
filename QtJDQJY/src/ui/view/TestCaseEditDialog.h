@@ -31,7 +31,7 @@ public:
     void fillTo(TestCase *tc) const;
 
 private:
-    /// 构建表单 UI（名称/版本/描述/适用范围/状态/XML 上传）
+    /** @brief 构建表单 UI（名称/版本/描述/适用范围/状态/XML 上传）。 */
     void buildUi();
 
     QLineEdit *m_editName = nullptr;    ///< 案例名称输入框

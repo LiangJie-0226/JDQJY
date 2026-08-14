@@ -1,3 +1,10 @@
+/**
+ * @file RelayWorkstationCard.h
+ * @brief 实验工作台中的单个继电器工位卡片。
+ *
+ * 卡片只负责界面展示和用户选择，不解析扫码数据或通信协议。业务层完成
+ * 扫码匹配后，通过 setRelay() 将继电器型号、样品号和可用方案写入卡片。
+ */
 #ifndef RELAYWORKSTATIONCARD_H
 #define RELAYWORKSTATIONCARD_H
 
@@ -9,13 +16,6 @@ class QComboBox;
 class QStackedWidget;
 class RelayContactSketch;
 
-/**
- * @file RelayWorkstationCard.h
- * @brief 实验工作台中的单个继电器工位卡片。
- *
- * 卡片只负责界面展示和用户选择，不解析扫码数据或通信协议。业务层完成
- * 扫码匹配后，通过 setRelay() 将继电器型号、样品号和可用方案写入卡片。
- */
 class RelayWorkstationCard : public QFrame
 {
     Q_OBJECT
@@ -59,6 +59,12 @@ public:
     /** @brief 使用数据库型号目录刷新型号下拉框。 */
     void setRelayTypes(const QStringList &models);
 
+    /**
+     * @brief 设置型号和测试案例选择器是否允许用户操作。
+     * @param enabled true允许选择；false锁定当前执行快照。
+     */
+    void setSelectionEnabled(bool enabled);
+
     /** @brief 设置卡片顶部状态文字和颜色。 */
     void setState(State state, const QString &text);
 
@@ -74,6 +80,12 @@ public:
 
     /** @brief 设置继电器示意图的吸合状态。 */
     void setEnergized(bool energized);
+
+    /** @brief 设置该工位嵌入式板卡的TCP连接状态，驱动头部指示灯变化。 */
+    void setConnected(bool connected);
+
+    /** @brief 返回当前工位是否在线（嵌入式板卡TCP已连接且有心跳）。 */
+    bool isConnected() const { return m_connected; }
 
     /** @brief 返回当前卡片选中的测试方案。 */
     QString selectedPlan() const;
@@ -103,9 +115,11 @@ private:
 
     int m_slotIndex = 0;              ///< 0基工位编号
     bool m_recognized = false;        ///< 是否已完成扫码匹配
+    bool m_connected = false;         ///< 嵌入式板卡TCP连接+有心跳
     QString m_sampleCode;             ///< 样品编号
 
     QLabel *m_stateLabel = nullptr;   ///< 卡片顶部状态
+    QLabel *m_ledLabel = nullptr;     ///< 连接状态指示灯（绿=在线，灰=离线）
     QLabel *m_modelLabel = nullptr;   ///< 继电器型号
     QLabel *m_voltageLabel = nullptr; ///< 额定电压
     QLabel *m_profileModeLabel = nullptr;      ///< 快照测试模式

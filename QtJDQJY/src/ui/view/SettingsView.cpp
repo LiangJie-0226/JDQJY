@@ -15,6 +15,7 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDebug>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
@@ -120,11 +121,6 @@ QString userInitial(const User &user)
     return source.left(1).toUpper();
 }
 
-/// 当前登录用户是否为 admin（决定「系统设置」页是否可见）。
-bool canViewSystemSettings()
-{
-    return AuthService::instance()->currentUser().role == QStringLiteral("admin");
-}
 }
 
 /**
@@ -147,8 +143,10 @@ void SettingsView::reload()
 }
 
 /**
- * @brief 构建整体 UI：左侧固定宽导航面板 + 右侧 QStackedWidget，
- *        按角色决定是否追加「系统设置」页，默认选中第一项。
+ * @brief 构建整体UI：左侧固定宽导航面板和右侧分页容器。
+ *
+ * 系统设置、用户管理和关于页面始终一次性创建。管理员访问控制统一由
+ * MainWindow的系统设置入口执行，避免切换账号后因页面没有重建而缺少子页。
  */
 void SettingsView::buildUi()
 {
@@ -178,8 +176,9 @@ void SettingsView::buildUi()
         ++pageIndex;
     };
 
-    if (canViewSystemSettings())
-        addNavPage(QStringLiteral(":/icons/nav-config.svg"), QStringLiteral("系统设置"), buildConfigPage());
+    addNavPage(QStringLiteral(":/icons/nav-config.svg"),
+               QStringLiteral("系统设置"),
+               buildConfigPage());
     addNavPage(QStringLiteral(":/icons/nav-users.svg"), QStringLiteral("用户管理"), buildUserPage());
     addNavPage(QStringLiteral(":/icons/nav-about.svg"), QStringLiteral("关于"), buildAboutPage());
 
@@ -258,8 +257,12 @@ void SettingsView::buildSettingForm(QVBoxLayout *parentLayout, QWidget *parent)
     bodyLayout->setSpacing(14);
 
     QMap<QString, QList<SettingMeta>> groups;
-    for (const auto &meta : defaultSettingMetas())
-        groups[meta.group].append(meta);
+    for (const auto &meta : defaultSettingMetas()) {
+        const QString groupName = meta.group.trimmed().isEmpty()
+                                      ? QStringLiteral("其他配置")
+                                      : meta.group.trimmed();
+        groups[groupName].append(meta);
+    }
 
     for (auto it = groups.begin(); it != groups.end(); ++it) {
         bodyLayout->addWidget(makeSectionTitle(it.key(), panel->body()));
@@ -311,7 +314,21 @@ void SettingsView::buildSettingForm(QVBoxLayout *parentLayout, QWidget *parent)
                 trail = btn;
             }
 
-            if (!editor) continue;
+            if (!editor) {
+                qWarning().noquote()
+                    << QStringLiteral("[系统设置] 无法识别配置项%1的控件类型：%2")
+                           .arg(meta.key, meta.type);
+                continue;
+            }
+            if (m_editors.contains(meta.key)) {
+                qWarning().noquote()
+                    << QStringLiteral("[系统设置] 配置键重复，已忽略后项：%1")
+                           .arg(meta.key);
+                editor->deleteLater();
+                if (trail)
+                    trail->deleteLater();
+                continue;
+            }
             editor->setToolTip(meta.tip);
             m_editors[meta.key] = editor;
 
@@ -492,7 +509,7 @@ void SettingsView::refreshUsers()
 
     int adminCount = 0;
     for (const User &u : users) {
-        if (u.role == "admin") ++adminCount;
+        if (u.userRole() == UserRole::Administrator) ++adminCount;
     }
 
     for (const User &u : users) {
@@ -516,7 +533,10 @@ void SettingsView::refreshUsers()
         info->addWidget(name);
         info->addWidget(detail);
 
-        auto *role = makeBadge(roleText(u.role), u.role == "admin" ? "online" : "info", row);
+        auto *role = makeBadge(
+            roleText(u.role),
+            u.userRole() == UserRole::Administrator ? "online" : "info",
+            row);
         const bool builtInAdmin = (u.username == QStringLiteral("admin"));
         auto *edit = new QPushButton(QStringLiteral("编辑"), row);
         edit->setObjectName("GhostBtn");
@@ -547,7 +567,7 @@ void SettingsView::refreshUsers()
                                          QStringLiteral("不能删除当前登录用户。"));
                 return;
             }
-            if (u.role == "admin" && adminCount <= 1) {
+            if (u.userRole() == UserRole::Administrator && adminCount <= 1) {
                 QMessageBox::warning(this, QStringLiteral("用户管理"),
                                      QStringLiteral("至少需要保留一个管理员账号。"));
                 return;

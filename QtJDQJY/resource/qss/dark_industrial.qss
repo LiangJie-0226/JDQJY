@@ -38,8 +38,8 @@ QPushButton#NavTab {
     color: #8ea6c7;
     border: 1px solid transparent;
     border-radius: 10px;             /* UIv3 --radius-md */
-    padding: 0 16px;                 /* UIv3 --sp-4 */
-    min-width: 0;
+    padding: 0 8px;                  /* 高DPI小屏下保留5个完整导航入口 */
+    min-width: 80px;
     font-size: 13px;                 /* UIv3 --fs-sm */
     font-weight: 500;                /* UIv3 --fw-medium */
     text-align: center;
@@ -187,6 +187,104 @@ QFrame#RelayWorkstationCard[state="failed"] {
     background-color: rgba(255,83,120,16);
     border-color: rgba(255,83,120,190);
 }
+
+/* 连接状态卡片边框反馈 */
+QFrame#RelayWorkstationCard[connected="true"] {
+    border-color: rgba(103,247,177,130);
+}
+QFrame#RelayWorkstationCard[connected="false"] {
+    border-color: rgba(84,143,255,46);
+}
+
+/* 连接指示灯：8x8圆点 */
+QLabel#WorkstationLed {
+    background-color: rgba(104,125,149,180);
+    border: none;
+    border-radius: 4px;
+    min-width: 8px;
+    max-width: 8px;
+    min-height: 8px;
+    max-height: 8px;
+}
+QLabel#WorkstationLed[connected="true"] {
+    background-color: #67f7b1;
+}
+QLabel#WorkstationLed[connected="false"] {
+    background-color: rgba(104,125,149,180);
+}
+
+/* ===== 通信日志悬浮窗 · 心跳指示灯 ===== */
+QLabel#HeartbeatLed {
+    background-color: rgba(104,125,149,180);
+    border: none;
+    border-radius: 5px;
+    min-width: 10px;
+    max-width: 10px;
+    min-height: 10px;
+    max-height: 10px;
+}
+QLabel#HeartbeatLed[hbState="active"] {
+    background-color: #67f7b1;
+}
+QLabel#HeartbeatLed[hbState="idle"] {
+    background-color: rgba(103,247,177,120);
+}
+QLabel#HeartbeatLed[hbState="lost"] {
+    background-color: rgba(104,125,149,180);
+}
+QLabel#HeartbeatText {
+    color: #8ea6c7;
+    font-size: 11px;
+}
+
+/* ===== 通信日志悬浮窗 · 协议调试区 ===== */
+QLineEdit#DebugHexInput {
+    background-color: rgba(8,17,31,200);
+    border: 1px solid rgba(85,216,255,60);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+}
+QLineEdit#DebugHexInput:focus {
+    border-color: rgba(85,216,255,160);
+}
+QPushButton#DebugSendButton {
+    background-color: rgba(85,216,255,40);
+    border: 1px solid rgba(85,216,255,100);
+    border-radius: 8px;
+    color: #55d8ff;
+    font-weight: 600;
+}
+QPushButton#DebugSendButton:hover {
+    background-color: rgba(85,216,255,70);
+}
+QPushButton#DebugQuickButton {
+    background-color: rgba(103,247,177,30);
+    border: 1px solid rgba(103,247,177,80);
+    border-radius: 8px;
+    color: #67f7b1;
+    font-weight: 600;
+}
+QPushButton#DebugQuickButton:hover {
+    background-color: rgba(103,247,177,60);
+}
+
+/* ===== 通信日志悬浮窗本体 ===== */
+QDialog#CommunicationBinaryLogDialog {
+    background-color: #0a1526;
+    border: 1px solid rgba(84,143,255,60);
+    border-radius: 10px;
+}
+QDialog#CommunicationBinaryLogDialog QPlainTextEdit {
+    background-color: rgba(8,17,31,200);
+    color: #c8ddf0;
+    border: 1px solid rgba(84,143,255,30);
+    border-radius: 8px;
+    padding: 6px;
+    font-size: 11px;
+    selection-background-color: rgba(85,216,255,60);
+}
+
 QLabel#WorkstationSlot {
     color: #7087a1;
     font-family: "JetBrains Mono", "Cascadia Mono", monospace;

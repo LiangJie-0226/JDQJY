@@ -10,6 +10,8 @@
 #include "model/RelayTemplate.h"
 #include "model/TemplateItemConfig.h"
 #include "model/TestCase.h"
+#include "persist/Repository/TemplateCaseLinkRepo.h"
+#include "persist/Repository/TemplateMetricRepo.h"
 #include "persist/Repository/TemplateRepo.h"
 #include "persist/Repository/TestCaseRepo.h"
 
@@ -241,9 +243,9 @@ RelayTestProfileService::RelayTestProfileService(QObject *parent)
 QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
 {
     QList<RelayModelOption> result;
-    const auto relays = TemplateRepo::all();
+    const auto relays = TemplateRepo::findAllEnabled();
     for (RelayTemplate *relay : relays) {
-        if (!relay || relay->status() != QStringLiteral("ACTIVE"))
+        if (!relay || relay->recordStatus() != RecordStatus::Active)
             continue;
 
         RelayModelOption option;
@@ -256,12 +258,12 @@ QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
         option.contactGroups = relay->contactGroups();
 
         // ===== 收集该型号已关联的启用案例 =====
-        const QList<int> linkedIds = TemplateRepo::caseLinkIds(relay->id());
+        const QList<int> linkedIds = TemplateCaseLinkRepo::findCaseIds(relay->id());
         for (int caseId : linkedIds) {
-            TestCase *testCase = TestCaseRepo::getById(caseId);
+            TestCase *testCase = TestCaseRepo::findById(caseId);
             if (!testCase)
                 continue;
-            if (testCase->status() == 1) {
+            if (testCase->recordStatus() == RecordStatus::Active) {
                 RelayTestCaseOption caseOption;
                 caseOption.id = testCase->id();
                 caseOption.name = testCase->name();
@@ -298,8 +300,8 @@ bool RelayTestProfileService::resolve(int templateId,
     }
     *profile = RelayTestProfile{};
 
-    RelayTemplate *relay = TemplateRepo::getById(templateId);
-    if (!relay || relay->status() != QStringLiteral("ACTIVE")) {
+    RelayTemplate *relay = TemplateRepo::findById(templateId);
+    if (!relay || relay->recordStatus() != RecordStatus::Active) {
         delete relay;
         if (error)
             *error = QStringLiteral("所选继电器型号不存在或已停用");
@@ -307,7 +309,7 @@ bool RelayTestProfileService::resolve(int templateId,
     }
 
     // ===== 案例关联关系与案例状态校验 =====
-    const QList<int> linkedCaseIds = TemplateRepo::caseLinkIds(templateId);
+    const QList<int> linkedCaseIds = TemplateCaseLinkRepo::findCaseIds(templateId);
     const QSet<int> linkedCases(linkedCaseIds.cbegin(), linkedCaseIds.cend());
     if (!linkedCases.contains(testCaseId)) {
         delete relay;
@@ -316,8 +318,8 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
 
-    TestCase *testCase = TestCaseRepo::getById(testCaseId);
-    if (!testCase || testCase->status() != 1) {
+    TestCase *testCase = TestCaseRepo::findById(testCaseId);
+    if (!testCase || testCase->recordStatus() != RecordStatus::Active) {
         delete testCase;
         delete relay;
         if (error)
@@ -348,7 +350,8 @@ bool RelayTestProfileService::resolve(int templateId,
     }
 
     // ===== 读取关联案例选择的指标（为空说明尚未配置） =====
-    const auto caseMetrics = TemplateRepo::caseMetricSelections(templateId, testCaseId);
+    const auto caseMetrics = TemplateCaseLinkRepo::findMetricSelections(
+        templateId, testCaseId);
     if (caseMetrics.isEmpty()) {
         delete testCase;
         delete relay;
@@ -379,7 +382,7 @@ bool RelayTestProfileService::resolve(int templateId,
     QSet<QString> matchedMetrics;
 
     // ===== 遍历型号指标配置，与请求指标逐项匹配并校验（位号/启用/名称/上下限） =====
-    const auto itemConfigs = TemplateRepo::listItemConfigs(templateId);
+    const auto itemConfigs = TemplateMetricRepo::findByTemplate(templateId);
     for (TemplateItemConfig *item : itemConfigs) {
         if (!item)
             continue;
@@ -438,6 +441,7 @@ bool RelayTestProfileService::resolve(int templateId,
         metric.name = item->itemName();
         metric.channel = item->channel();
         metric.unit = item->unit();
+        metric.description = item->description();
         metric.hasMin = item->hasMin();
         metric.hasMax = item->hasMax();
         metric.minValue = item->stdMin();
@@ -518,13 +522,13 @@ bool RelayTestProfileService::parseCaseDefinition(
 
     // ===== XML 语法解析与根节点/schemaVersion 校验（不再支持旧 Metrics 节点） =====
     QDomDocument document;
-    QString parseError;
-    int errorLine = 0;
-    int errorColumn = 0;
-    if (!document.setContent(xml, &parseError, &errorLine, &errorColumn)) {
+    const QDomDocument::ParseResult parseResult = document.setContent(xml);
+    if (!parseResult) {
         if (error)
             *error = QStringLiteral("测试案例XML错误（%1:%2）：%3")
-                         .arg(errorLine).arg(errorColumn).arg(parseError);
+                         .arg(parseResult.errorLine)
+                         .arg(parseResult.errorColumn)
+                         .arg(parseResult.errorMessage);
         return false;
     }
 

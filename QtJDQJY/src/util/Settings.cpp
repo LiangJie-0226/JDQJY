@@ -1,10 +1,3 @@
-#include "Settings.h"
-#include "SettingMeta.h"
-#include "persist/Repository/SystemConfigRepo.h"
-#include "persist/Repository/SystemConfigAuditRepo.h"
-#include <QCoreApplication>
-#include <QDir>
-
 /**
  * @file Settings.cpp
  * @brief 应用配置管理实现（便携 INI 模式）。
@@ -16,13 +9,26 @@
  *   - 更新程序（替换 exe）不会丢失用户设置
  *   - 无需 Windows 注册表或 %AppData%，方便离线部署
  */
+#include "Settings.h"
+#include "SettingMeta.h"
+#include "persist/Repository/SystemConfigRepo.h"
+#include "persist/Repository/SystemConfigAuditRepo.h"
+#include <QCoreApplication>
+#include <QDir>
 
+/**
+ * @brief 获取 Settings 单例（惰性创建，线程安全）。
+ * @return 单例指针。
+ */
 Settings *Settings::instance()
 {
     static Settings inst; // C++11 静态局部变量，线程安全的单例
     return &inst;
 }
 
+/**
+ * @brief 构造函数：绑定 <exe>/config/settings.ini 并确保目录存在。
+ */
 Settings::Settings()
     : m_settings(QCoreApplication::applicationDirPath() + "/config/settings.ini",
                  QSettings::IniFormat)
@@ -31,16 +37,31 @@ Settings::Settings()
     QDir().mkpath(QCoreApplication::applicationDirPath() + "/config");
 }
 
+/**
+ * @brief 读取配置值，未命中时返回默认值。
+ * @param key          配置键名。
+ * @param defaultValue 键缺失时的回退值。
+ * @return 配置值 QVariant。
+ */
 QVariant Settings::value(const QString &key, const QVariant &defaultValue) const
 {
     return m_settings.value(key, defaultValue);
 }
 
+/**
+ * @brief 写入配置键值对，立即落盘到 INI 文件。
+ * @param key   配置键名。
+ * @param value 配置值。
+ */
 void Settings::setValue(const QString &key, const QVariant &value)
 {
     m_settings.setValue(key, value);
 }
 
+/**
+ * @brief 获取数据库文件完整路径（可经 settings.ini 中的 dbPath 重定向）。
+ * @return 数据库文件绝对路径。
+ */
 QString Settings::dbPath() const
 {
     // 默认：<exe 目录>/data/relay.db
@@ -50,6 +71,10 @@ QString Settings::dbPath() const
     return value("dbPath", defaultPath).toString();
 }
 
+/**
+ * @brief 设置数据库文件路径（写入 settings.ini）。
+ * @param path 数据库文件绝对路径。
+ */
 void Settings::setDbPath(const QString &path)
 {
     setValue("dbPath", path);
@@ -104,11 +129,20 @@ void Settings::syncSystemConfigToDb()
         repo->setValues(values);
 }
 
+/**
+ * @brief 按分类查询 system_config 配置项（description, value）对。
+ * @param category 配置分类标识。
+ * @return 描述-值对列表。
+ */
 QList<QPair<QString, QString>> Settings::systemConfigByCategory(const QString &category) const
 {
     return SystemConfigRepo::instance()->findByCategory(category);
 }
 
+/**
+ * @brief 注入审计操作人获取函数（由 main.cpp 在登录后调用）。
+ * @param provider 返回当前登录用户名的 callable。
+ */
 void Settings::setAuditActorProvider(std::function<QString()> provider)
 {
     m_auditActorProvider = std::move(provider);

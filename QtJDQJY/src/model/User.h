@@ -8,6 +8,7 @@
 #define USER_H
 
 #include <QString>
+#include "ModelEnums.h"
 
 /**
  * @brief 系统用户记录。
@@ -24,8 +25,12 @@ struct User {
     QString updatedAt;         ///< 最后更新时间
     QString lastLogin;         ///< 最后登录时间
 
-    /// 判断用户记录是否有效（已持久化）。
+    /** @brief 判断用户记录是否有效（已持久化）。 */
     bool isValid() const { return userId > 0; }
+    /** @brief 返回强类型用户角色，避免业务层比较魔法字符串。 */
+    UserRole userRole() const { return userRoleFromText(role); }
+    /** @brief 使用强类型角色更新数据库兼容文本。 */
+    void setUserRole(UserRole value) { role = userRoleToText(value); }
 };
 
 #endif // USER_H

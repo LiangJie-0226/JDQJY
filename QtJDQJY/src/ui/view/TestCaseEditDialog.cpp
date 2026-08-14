@@ -125,11 +125,13 @@ void TestCaseEditDialog::buildUi()
         QByteArray data = f.readAll();
         f.close();
         QDomDocument doc;
-        QString err;
-        int line, col;
-        if (!doc.setContent(data, &err, &line, &col)) {
+        const QDomDocument::ParseResult parseResult = doc.setContent(data);
+        if (!parseResult) {
             QMessageBox::warning(this, QStringLiteral("解析失败"),
-                QStringLiteral("XML 解析错误（第 %1 行 %2 列）：%3").arg(line).arg(col).arg(err));
+                QStringLiteral("XML 解析错误（第 %1 行 %2 列）：%3")
+                    .arg(parseResult.errorLine)
+                    .arg(parseResult.errorColumn)
+                    .arg(parseResult.errorMessage));
             return;
         }
         if (doc.documentElement().firstChildElement(QStringLiteral("Header")).isNull()) {

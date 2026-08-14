@@ -1,10 +1,3 @@
-#ifndef GLASSPANEL_H
-#define GLASSPANEL_H
-
-#include <QFrame>
-#include <QLabel>
-#include <QVBoxLayout>
-
 /**
  * @file GlassPanel.h
  * @brief 通用「玻璃面板」容器，提供圆角、半透明背景与标题/副标题。
@@ -12,6 +5,12 @@
  * QSS 通过 objectName="GlassPanel" 控制外观；调用方通过 body() 拿到内容区，
  * 在其上自行布局。组件名/标题位置由本控件固化，外部不可干预，确保 v4 视觉一致。
  */
+#ifndef GLASSPANEL_H
+#define GLASSPANEL_H
+
+#include <QFrame>
+#include <QLabel>
+#include <QVBoxLayout>
 class GlassPanel : public QFrame
 {
     Q_OBJECT

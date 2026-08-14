@@ -14,6 +14,7 @@
 
 #include <QObject>
 #include <QString>
+#include "ModelEnums.h"
 
 /**
  * @brief 测试指标基础定义模型（字典表）。
@@ -23,8 +24,10 @@
  */
 class TemplateItem : public QObject
 {
+    Q_OBJECT
+    Q_DISABLE_COPY(TemplateItem)
 public:
-    /// 构造空指标定义对象。
+    /** @brief 构造空指标定义对象。 */
     explicit TemplateItem(QObject *parent = nullptr) : QObject(parent) {}
 
     // 主键（template_item_id）
@@ -36,11 +39,11 @@ public:
     void setItemBit(int v) { m_itemBit = v; }
 
     /** 指标名称（如"吸合电压"）。 */
-    QString itemName() const { return m_itemName; }
+    const QString &itemName() const { return m_itemName; }
     void setItemName(const QString &v) { m_itemName = v; }
 
     /** 计量单位（V/mΩ/ms/W/Ω）。 */
-    QString unit() const { return m_unit; }
+    const QString &unit() const { return m_unit; }
     void setUnit(const QString &v) { m_unit = v; }
 
     /** 默认标准下限；hasMin()==false 表示无下限要求。 */
@@ -56,12 +59,14 @@ public:
     void   clearStdMax() { m_stdMax = 0.0; m_hasMax = false; }
 
     /** 描述/备注。 */
-    QString description() const { return m_description; }
+    const QString &description() const { return m_description; }
     void setDescription(const QString &v) { m_description = v; }
 
     /** 启用状态：1=启用，0=禁用。 */
-    bool status() const { return m_status; }
-    void setStatus(bool v) { m_status = v; }
+    bool status() const { return m_status == RecordStatus::Active; }
+    RecordStatus recordStatus() const { return m_status; }
+    void setStatus(bool v) { m_status = v ? RecordStatus::Active : RecordStatus::Inactive; }
+    void setRecordStatus(RecordStatus v) { m_status = v; }
 
 private:
     int     m_id          = -1;     ///< 主键（template_item_id），-1 表示未持久化
@@ -73,7 +78,7 @@ private:
     bool    m_hasMin      = false;  ///< 是否存在下限要求
     bool    m_hasMax      = false;  ///< 是否存在上限要求
     QString m_description;          ///< 描述/备注
-    bool    m_status      = true;   ///< 启用状态：true=启用，false=禁用
+    RecordStatus m_status = RecordStatus::Active; ///< 启用状态。
 };
 
 #endif // TEMPLATEITEM_H

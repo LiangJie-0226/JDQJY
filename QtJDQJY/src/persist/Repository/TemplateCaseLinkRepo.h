@@ -1,0 +1,32 @@
+/**
+ * @file TemplateCaseLinkRepo.h
+ * @brief 继电器型号、测试案例与指标选择关联数据访问对象。
+ */
+#ifndef TEMPLATECASELINKREPO_H
+#define TEMPLATECASELINKREPO_H
+
+#include "model/TemplateCaseMetricSelection.h"
+#include <QList>
+
+/** @brief 专门访问 template_case_link 与 template_case_item_link。 */
+class TemplateCaseLinkRepo final
+{
+public:
+    /** @brief 查询型号已经关联的测试案例主键。 */
+    static QList<int> findCaseIds(int templateId);
+
+    /** @brief 在一个事务内全量替换型号与测试案例的关联。 */
+    static bool replaceCaseIds(int templateId, const QList<int> &caseIds);
+
+    /** @brief 查询型号在指定案例下选中的指标及触点通道。 */
+    static QList<TemplateCaseMetricSelection> findMetricSelections(
+        int templateId, int caseId);
+
+    /** @brief 在一个事务内全量替换型号—案例的指标选择。 */
+    static bool replaceMetricSelections(
+        int templateId,
+        int caseId,
+        const QList<TemplateCaseMetricSelection> &selections);
+};
+
+#endif // TEMPLATECASELINKREPO_H

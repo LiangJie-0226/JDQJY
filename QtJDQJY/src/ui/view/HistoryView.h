@@ -3,11 +3,12 @@
  * @brief 历史记录视图（筛选 + 分页 + 详情/导出）。
  *
  * 顶部筛选行（DUT SN / 批次 / 时间范围 / 结果）→ 中央 QTableWidget →
- * 底部 PaginationBar。双击行或点「查看详情」打开 SessionDetailDialog。
+ * 底部 PaginationBar。双击行或点「查看详情」打开 SubTaskDetailDialog。
  */
 #ifndef HISTORYVIEW_H
 #define HISTORYVIEW_H
 
+#include <QString>
 #include <QWidget>
 
 class HistoryService;
@@ -24,7 +25,7 @@ class PaginationBar;
  * @brief 历史记录视图：筛选查询、分页表格、详情与 PDF 导出。
  *
  * 依赖 HistoryService 做分页查询、ReportService 做报告导出；
- * 双击行或点「查看详情」弹出 SessionDetailDialog。
+ * 双击行或点「查看详情」弹出 SubTaskDetailDialog。
  */
 class HistoryView : public QWidget
 {
@@ -39,25 +40,30 @@ public:
     HistoryView(HistoryService *hist, ReportService *rep, QWidget *parent = nullptr);
 
 public slots:
-    /// 按当前筛选条件重新查询并刷新表格与分页栏。
+    /** @brief 按当前筛选条件重新查询并刷新表格与分页栏。 */
     void reload();
 
 private slots:
-    void onSearchClicked();         ///< 「查询」：回到第 1 页并刷新
-    void onResetClicked();          ///< 「重置」：清空筛选条件并刷新
-    void onDetailClicked();         ///< 「查看详情」：打开选中会话的详情对话框
-    void onExportSelectedClicked(); ///< 「导出选中」：将选中会话导出为 PDF
-    void onPageChanged(int);        ///< 分页栏翻页后刷新表格
+    /** @brief 「查询」：回到第 1 页并刷新。 */
+    void onSearchClicked();
+    /** @brief 「重置」：清空筛选条件并刷新。 */
+    void onResetClicked();
+    /** @brief 「查看详情」：打开选中会话的详情对话框。 */
+    void onDetailClicked();
+    /** @brief 「导出选中」：将选中会话导出为 PDF。 */
+    void onExportSelectedClicked();
+    /** @brief 分页栏翻页后刷新表格。 */
+    void onPageChanged(int);
 
 private:
-    /// 构建视图 UI：筛选条 + 表格 + 分页栏。
+    /** @brief 构建视图 UI：筛选条 + 表格 + 分页栏。 */
     void buildUi();
 
     /**
-     * @brief 取当前选中行的会话 ID。
-     * @return 会话 ID；未选中时返回 -1
+     * @brief 取当前选中行的子任务 UUID。
+     * @return 子任务 UUID；未选中时返回空字符串
      */
-    int  selectedSessionId() const;
+    QString selectedSubTaskId() const;
 
     HistoryService *m_hist = nullptr; ///< 历史会话查询服务
     ReportService  *m_rep = nullptr;  ///< 报告导出服务

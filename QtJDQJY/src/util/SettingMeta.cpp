@@ -1,61 +1,143 @@
-#include "SettingMeta.h"
-
 /**
  * @file SettingMeta.cpp
- * @brief 默认配置项元数据实现
- *
- * 作者：LiangJie
- * 创建时间：2026-04-29
- * 修改时间：2026-04-29
- *
- * 集中定义应用程序所有结构化配置项，便于 UI 层统一渲染与持久化管理。
- *
- * ┌─────────────────────────────────────────────────────────────┐
- * │ 决策 4C：双真相源按语义拆分                                  │
- * │   Ini → settings.ini（单机/便携偏好，每台机器独立）           │
- * │   Db  → system_config 表（业务参数，可审计、可跨终端同步）    │
- * └─────────────────────────────────────────────────────────────┘
- *
- * TODO（LiangJie 决策 5–10 行）：
- *   下面每一项的 storage 字段都给了默认建议，请按你的运维场景调整。
- *   判断标准：
- *     - "改了之后另一台机器也要看到一样的值吗？"  → Yes 选 Db
- *     - "这只是这台机当前用户的偏好吗？"          → Yes 选 Ini
- *     - 涉及合规/审计的参数（决策 3B 关键 key）   → 必须 Db
+ * @brief 系统设置元数据定义实现（当前只有一个函数：defaultSettingMetas）。
  */
-
-using S = SettingStorage;
+#include "SettingMeta.h"
+#include <QCoreApplication>
 
 /**
- * @brief 集中定义全部默认配置项元数据（外观 / 导出 / 系统）。
+ * @brief 返回系统设置的全部元数据列表（静态定义；首次调用后复用同一份内存）。
+ *
+ * 每个 SettingMeta 描述一个设置项的 key / 描述 / 默认值 / 存储策略。
+ * Storage 决定真相源：
+ *   - SettingStorage::Db  → DB 是真相源，INI 作缓存；启动时 DB→INI，保存时 INI→DB
+ *   - SettingStorage::Ini → INI 是真相源，DB 不参与
+ *
+ * @attention **调用时机约束**：kList 的默认值依赖于 QCoreApplication::applicationDirPath()，
+ *            因此本函数**必须在 QApplication 构造之后**首次调用，
+ *            否则返回的路径为空字符串；禁止在静态初始化期调用。
+ *
+ * @return 设置元数据列表的引用，调用方请勿修改。
  */
 const QList<SettingMeta> &defaultSettingMetas()
 {
-    // P9：静态局部变量，C++11 起线程安全初始化；多次调用零分配
-    static const QList<SettingMeta> kMetas = {
-        // 外观 ─────────────────────────────────────────
-        {"system_config/theme",                "界面主题",          "外观", "combo", "dark_industrial",
-         {}, {}, 0, {"dark_industrial", "light"}, "切换整体界面配色方案",                             S::Ini},
+    using S = SettingStorage;
+    static const QList<SettingMeta> kList = {
+        // ============ 数据库配置 ============
+        {"dbPath",
+         "数据库文件路径",
+         QCoreApplication::applicationDirPath() + "/data/relay.db",
+         S::Ini, "数据存储", "path", {}, {}, 1.0, {},
+         "修改后重新启动软件生效。"},
 
-        // 导出 ─────────────────────────────────────────
-        {"system_config/report_output_dir",    "报告输出目录",      "导出", "path", "",
-         {}, {}, 0, {}, "PDF/Word 报告默认保存位置",                                                    S::Db},
-        {"system_config/testcase_template_dir","测试案例模板目录",  "导出", "path", "data/templates",
-         {}, {}, 0, {}, "测试案例 XML 模板存放目录（运维可直接编辑）",                                  S::Ini},
+        // ============ TCP通信配置 ============
+        {"device/port",
+         "TCP监听端口",
+         6000, S::Ini, "设备通信", "spin", 1, 65535, 1.0, {},
+         "Qt作为TCP服务端监听该端口，修改后重新启动软件生效。"},
 
-        // 系统 ─────────────────────────────────────────
-        {"system_config/device_port",          "串口端口",          "系统", "combo", "COM1",
-         {}, {}, 0, {"COM1","COM2","COM3","COM4","COM5","COM6"}, "串口通信端口",                       S::Db},
-        {"system_config/device_baud",          "波特率",            "系统", "combo", "115200",
-         {}, {}, 0, {"9600","19200","38400","57600","115200"}, "串口波特率",                            S::Db},
-        {"system_config/auto_save",            "自动保存",          "系统", "check", true,
-         {}, {}, 0, {}, "测试完成后自动保存结果",                                                       S::Db},
-        {"system_config/language",             "界面语言",          "系统", "combo", "zh-CN",
-         {}, {}, 0, {"zh-CN","en"}, "界面显示语言",                                                     S::Ini},
-        {"system_config/default_template",     "默认型号",          "系统", "line",  "JZC32F-24DC",
-         {}, {}, 0, {}, "默认继电器型号编码",                                                           S::Db},
-        {"system_config/data_retention_days",  "数据保留天数",      "系统", "spin",  365,
-         1, 3650, 1, {}, "历史数据保留天数",                                                            S::Db},
+        // ============ 程控电源串口配置 ============
+        {"power_supply/slot1/portName",
+         "卡槽1电源串口",
+         "COM9", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽1独立程控电源的串口名，例如COM9；保存后下一次任务生效。"},
+        {"power_supply/slot2/portName",
+         "卡槽2电源串口",
+         "", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽2独立程控电源串口；不得与其他卡槽重复。"},
+        {"power_supply/slot3/portName",
+         "卡槽3电源串口",
+         "", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽3独立程控电源串口；不得与其他卡槽重复。"},
+        {"power_supply/slot4/portName",
+         "卡槽4电源串口",
+         "", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽4独立程控电源串口；不得与其他卡槽重复。"},
+        {"power_supply/slot5/portName",
+         "卡槽5电源串口",
+         "", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽5独立程控电源串口；不得与其他卡槽重复。"},
+        {"power_supply/slot6/portName",
+         "卡槽6电源串口",
+         "", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽6独立程控电源串口；不得与其他卡槽重复。"},
+        {"power_supply/slot7/portName",
+         "卡槽7电源串口",
+         "", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽7独立程控电源串口；不得与其他卡槽重复。"},
+        {"power_supply/slot8/portName",
+         "卡槽8电源串口",
+         "", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
+         "卡槽8独立程控电源串口；不得与其他卡槽重复。"},
+        {"power_supply/baudRate",
+         "程控电源波特率",
+         9600, S::Ini, "程控电源", "combo", {}, {}, 1.0,
+         {"9600", "19200", "38400", "57600", "115200"},
+         "串口格式固定为8数据位、无校验、1停止位、无流控。"},
+        {"power_supply/currentRangeA",
+         "电流范围（A）",
+         1.5, S::Ini, "程控电源", "doublespin", 0.001, 20.0, 0.1, {},
+         "任务开始前通过NORMal:CURRent:RANGe命令设置。"},
+        {"power_supply/voltageToleranceV",
+         "到压容差（V）",
+         0.05, S::Ini, "程控电源", "doublespin", 0.001, 5.0, 0.01, {},
+         "实测值进入目标电压±该容差后才计为一次稳定样本。"},
+        {"power_supply/readyTimeoutMs",
+         "到压超时（ms）",
+         10000, S::Ini, "程控电源", "spin", 1000, 120000, 500.0, {},
+         "超时仍未到达目标电压时，不向MCU下发开始任务。"},
+        {"power_supply/pollIntervalMs",
+         "读压周期（ms）",
+         200, S::Ini, "程控电源", "spin", 50, 5000, 50.0},
+        {"power_supply/stableSamples",
+         "连续稳定次数",
+         3, S::Ini, "程控电源", "spin", 1, 20, 1.0, {},
+         "连续多次到压可避免单个瞬时值误触发任务。"},
+
+        // ============ 测试案例模板路径 ============
+        {"system_config/testcase_template_dir",
+         "测试案例 XML 模板路径",
+         QCoreApplication::applicationDirPath() + "/data/templates",
+         S::Ini, "文件路径", "path", {}, {}, 1.0, {},
+         "用于创建测试案例时读取XML模板。"},
+
+        // ============ 报告输出 ============
+        {"system_config/report_output_dir",
+         "报告输出目录",
+         QCoreApplication::applicationDirPath() + "/reports",
+         S::Db, "文件路径", "path", {}, {}, 1.0, {},
+         "校验报告和导出文件的默认保存目录。"},
+
+        // ============ 应用行为 ============
+        {"system_config/autoLogin",
+         "自动登录",
+         false, S::Ini, "应用行为", "check"},
+        {"system_config/lockIntervalSeconds",
+         "无操作锁屏时间（秒）",
+         0, S::Ini, "应用行为", "spin", 0, 86400, 60.0, {},
+         "0表示不自动锁屏。"},
+        {"system_config/language",
+         "界面语言",
+         "zh_CN", S::Ini, "应用行为", "combo", {}, {}, 1.0,
+         {"zh_CN", "en_US"}},
+        {"system_config/theme",
+         "主题名称",
+         "dark_industrial", S::Db, "应用行为", "combo", {}, {}, 1.0,
+         {"dark_industrial", "light"}},
+        {"system_config/startupMaximized",
+         "启动时最大化",
+         true, S::Ini, "窗口显示", "check"},
+        {"system_config/startupWidth",
+         "非最大化时的窗口宽度",
+         1280, S::Ini, "窗口显示", "spin", 860, 3840, 10.0},
+        {"system_config/startupHeight",
+         "非最大化时的窗口高度",
+         768, S::Ini, "窗口显示", "spin", 540, 2160, 10.0},
+
+        // ============ 历史查询 ============
+        {"system_config/historyPageSize",
+         "历史记录每页条数",
+         20, S::Ini, "历史记录", "spin", 10, 200, 10.0},
     };
-    return kMetas;
+    return kList;
 }

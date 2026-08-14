@@ -116,7 +116,7 @@ LoginDialog::LoginDialog(QWidget *parent) : QDialog(parent)
     cl->addWidget(lblTitle);
     cl->addSpacing(4);
 
-    auto *lblSub = new QLabel("JDQJY V3.0", card);
+    auto *lblSub = new QLabel("", card);
     lblSub->setAlignment(Qt::AlignHCenter);
     lblSub->setStyleSheet(
         "font-size:11px; color:#8ea6c7;"
@@ -185,7 +185,7 @@ LoginDialog::LoginDialog(QWidget *parent) : QDialog(parent)
     outer->addSpacing(16);
 
     // 页脚
-    auto *footer = new QLabel("JDQJY V3.0 · 继电器智能校验装置 · 2026", this);
+    auto *footer = new QLabel("继电器智能校验装置 · 2026", this);
     footer->setAlignment(Qt::AlignHCenter);
     footer->setStyleSheet(
         "color:#4a6280; font-size:10px;"

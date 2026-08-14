@@ -6,6 +6,7 @@
  * Created: 2026-05-07
  */
 #include "BacpHeartbeatCodec.h"
+#include <QDebug>
 
 namespace {
 constexpr quint8 kMagic = 0xBAU;             ///< BACP同步字。
@@ -36,6 +37,8 @@ QByteArray BacpHeartbeatCodec::process(const QByteArray &data)
         return responses;
 
     m_receiveBuffer.append(data);
+    m_lastFrameCount = 0;
+    m_lastHbCount = 0;
 
     for (;;) {
         const qsizetype magicIndex = m_receiveBuffer.indexOf(char(kMagic));
@@ -71,18 +74,35 @@ QByteArray BacpHeartbeatCodec::process(const QByteArray &data)
 
         const quint16 receivedCrc = quint16(quint8(frame.at(frameLength - 2)))
                                     | (quint16(quint8(frame.at(frameLength - 1))) << 8U);
-        if (crc16(frame.first(frameLength - kCrcSize)) != receivedCrc)
+        const quint16 computedCrc = crc16(frame.first(frameLength - kCrcSize));
+        if (computedCrc != receivedCrc) {
+            qDebug().noquote()
+                << QStringLiteral("[Codec] CRC校验失败 calc=0x%1 recv=0x%2")
+                       .arg(computedCrc, 4, 16, QLatin1Char('0'))
+                       .arg(receivedCrc, 4, 16, QLatin1Char('0'));
             continue;
+        }
 
         const bool isHeartbeat = quint8(frame.at(2)) == kHeartbeat;
         const bool isGlobal = quint8(frame.at(5)) == kGlobalChannel;
         const bool requestsAck = (quint8(frame.at(6)) & kAckRequired) != 0U;
+
+        ++m_lastFrameCount;
         if (isHeartbeat && isGlobal && requestsAck) {
+            ++m_lastHbCount;
             int slot = -1;
             /* 缓存设备号，供上层按slot路由到对应工位卡片。 */
             if (parseSlot(frame, slot)) {
                 m_lastSlot = slot;
                 m_slotPending = true;
+                qDebug().noquote()
+                    << QStringLiteral("[Codec] 心跳帧解析成功 boardId=%1 → slot=%2")
+                           .arg(slot + 1).arg(slot);
+            } else {
+                const int rawParam0 = quint8(frame.at(8));
+                qDebug().noquote()
+                    << QStringLiteral("[Codec] 心跳帧slot越界 rawParam0=%1 (期望1..%2)")
+                           .arg(rawParam0).arg(kMaxSlots);
             }
             responses.append(buildHeartbeatAck(frame));
         }
@@ -98,6 +118,22 @@ int BacpHeartbeatCodec::takeSlot()
         return -1;
     m_slotPending = false;
     return m_lastSlot;
+}
+
+/** @brief 至少解析出一帧且全部为心跳帧时返回true，用于日志窗口过滤心跳噪音。 */
+bool BacpHeartbeatCodec::isOnlyHeartbeat() const
+{
+    return m_lastFrameCount > 0 && m_lastFrameCount == m_lastHbCount;
+}
+
+/** @brief 快速头字节比对：magic + version + heartbeat cmd。 */
+bool BacpHeartbeatCodec::looksLikeHeartbeat(const QByteArray &data)
+{
+    if (data.size() < 3)
+        return false;
+    return quint8(data.at(0)) == 0xBAU
+        && quint8(data.at(1)) == 0x01U
+        && quint8(data.at(2)) == 0x10U;
 }
 
 /** @brief 从已校验完整帧的 param[0] 解析板卡槽位。 */
@@ -119,6 +155,13 @@ bool BacpHeartbeatCodec::parseSlot(const QByteArray &frame, int &slot)
 /** @brief 生成固定20字节的空负载心跳请求，供自动测试复用。 */
 QByteArray BacpHeartbeatCodec::buildHeartbeatRequest(quint8 sequence)
 {
+    return buildHeartbeatRequest(sequence, 0U);
+}
+
+/** @brief 生成固定20字节的空负载心跳请求，param[0] 可指定 1 基板卡 ID。 */
+QByteArray BacpHeartbeatCodec::buildHeartbeatRequest(quint8 sequence,
+                                                     quint8 boardId)
+{
     QByteArray frame(kHeaderSize + kCrcSize, char(0));
     frame[0] = char(kMagic);
     frame[1] = char(kVersion);
@@ -126,6 +169,7 @@ QByteArray BacpHeartbeatCodec::buildHeartbeatRequest(quint8 sequence)
     frame[5] = char(kGlobalChannel);
     frame[6] = char(kAckRequired);
     frame[7] = char(sequence);
+    frame[8] = char(boardId);
 
     const quint16 checksum = crc16(frame.first(kHeaderSize));
     frame[kHeaderSize] = char(checksum & 0xFFU);

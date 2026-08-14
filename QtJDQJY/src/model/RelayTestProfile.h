@@ -1,11 +1,3 @@
-#ifndef RELAYTESTPROFILE_H
-#define RELAYTESTPROFILE_H
-
-#include <QList>
-#include <QMap>
-#include <QString>
-#include <QStringList>
-
 /**
  * @file RelayTestProfile.h
  * @brief 实验工作台使用的数据库配置快照。
@@ -14,6 +6,12 @@
  * Qt会把型号、关联案例及指标阈值解析为一个不可歧义的配置快照，后续BACP
  * 服务只接收该快照，避免UI层直接处理协议字节。
  */
+#ifndef RELAYTESTPROFILE_H
+#define RELAYTESTPROFILE_H
+
+#include <QList>
+#include <QMap>
+#include <QString>
 
 /** @brief 数据库中可供工作台选择的测试案例摘要。 */
 struct RelayTestCaseOption
@@ -40,10 +38,11 @@ struct RelayModelOption
 struct RelayMetricRule
 {
     int linkId = -1;          ///< template_item_link.link_id
-    int itemBit = -1;         ///< 指标位编号0~15
+    int itemBit = -1;         ///< 指标位编号0~11
     QString name;             ///< 指标名称
     QString channel;          ///< NC、NO或空
     QString unit;             ///< 数据库计量单位
+    QString description;      ///< template_item.description指标说明/备注
     bool hasMin = false;      ///< 是否存在下限
     bool hasMax = false;      ///< 是否存在上限
     double minValue = 0.0;    ///< 下限

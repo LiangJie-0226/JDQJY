@@ -2,7 +2,7 @@
 # RelayTesterHost - Qt 6.x qmake project
 # IDE: Qt Creator (open this file directly)
 # -------------------------------------------------
-QT += core gui widgets network sql charts printsupport xml
+QT += core gui widgets network serialport sql charts printsupport xml
 
 CONFIG += c++17
 CONFIG += utf8_source
@@ -29,38 +29,39 @@ SOURCES += \
     src/app/Application.cpp \
     src/comm/DeviceConnectionService.cpp \
     src/comm/TcpLink.cpp \
-    src/model/Measurement.cpp \
-    src/model/SubTask.cpp \
-    src/model/MeasureRecord.cpp \
-    src/model/TestSession.cpp \
     src/persist/Database.cpp \
+    src/persist/TransactionGuard.cpp \
     src/persist/Schema.cpp \
-    src/persist/Repository/ResultRepo.cpp \
-    src/persist/Repository/SessionRepo.cpp \
-    src/persist/Repository/SubTaskRepo.cpp \
+    src/persist/Repository/CalibTaskRepo.cpp \
     src/persist/Repository/MeasureRecordRepo.cpp \
+    src/persist/Repository/SubTaskRepo.cpp \
     src/persist/Repository/SystemConfigAuditRepo.cpp \
     src/persist/Repository/SystemConfigRepo.cpp \
     src/persist/Repository/TemplateRepo.cpp \
+    src/persist/Repository/TemplateMetricRepo.cpp \
+    src/persist/Repository/TemplateCaseLinkRepo.cpp \
     src/persist/Repository/TestCaseRepo.cpp \
     src/persist/Repository/UserRepo.cpp \
     src/protocol/BacpHeartbeatCodec.cpp \
+    src/protocol/BacpProtocolFormatter.cpp \
     src/protocol/BacpRelayTestCodec.cpp \
     src/service/AuthService.cpp \
     src/service/HistoryService.cpp \
+    src/service/PowerSupplyService.cpp \
     src/service/RelayTestProfileService.cpp \
     src/service/RelayTestCommandService.cpp \
+    src/service/RelayTestWorkflowService.cpp \
     src/service/ReportService.cpp \
     src/service/TemplateService.cpp \
     src/service/TestCaseService.cpp \
     src/service/TestCaseXmlCodec.cpp \
     src/ui/MainWindow.cpp \
-    src/ui/view/CreateTaskDialog.cpp \
     src/ui/view/HistoryView.cpp \
     src/ui/view/LoginDialog.cpp \
-    src/ui/view/SessionDetailDialog.cpp \
+    src/ui/view/SubTaskDetailDialog.cpp \
     src/ui/view/SettingsView.cpp \
     src/ui/view/TaskExecuteView.cpp \
+    src/ui/view/TaskMetricDialog.cpp \
     src/ui/view/TemplateEditDialog.cpp \
     src/ui/view/TemplateView.cpp \
     src/ui/view/TestCaseEditDialog.cpp \
@@ -79,9 +80,10 @@ HEADERS += \
     src/comm/DeviceConnectionService.h \
     src/comm/LinkBase.h \
     src/comm/TcpLink.h \
-    src/model/Measurement.h \
-    src/model/SubTask.h \
+    src/model/CalibTask.h \
     src/model/MeasureRecord.h \
+    src/model/ModelEnums.h \
+    src/model/SubTask.h \
     src/model/RelayTemplate.h \
     src/model/RelayTestProfile.h \
     src/model/TemplateCaseMetricSelection.h \
@@ -89,37 +91,42 @@ HEADERS += \
     src/model/TemplateItemConfig.h \
     src/model/TestCase.h \
     src/model/TestPlan.h \
-    src/model/TestSession.h \
     src/model/User.h \
     src/persist/Database.h \
+    src/persist/DaoHelper.h \
+    src/persist/TransactionGuard.h \
     src/persist/Schema.h \
-    src/persist/Repository/ResultRepo.h \
-    src/persist/Repository/SessionRepo.h \
-    src/persist/Repository/SubTaskRepo.h \
+    src/persist/Repository/CalibTaskRepo.h \
     src/persist/Repository/MeasureRecordRepo.h \
+    src/persist/Repository/SubTaskRepo.h \
     src/persist/Repository/SystemConfigAuditRepo.h \
     src/persist/Repository/SystemConfigRepo.h \
     src/persist/Repository/TemplateRepo.h \
+    src/persist/Repository/TemplateMetricRepo.h \
+    src/persist/Repository/TemplateCaseLinkRepo.h \
     src/persist/Repository/TestCaseRepo.h \
     src/persist/Repository/UserRepo.h \
     src/protocol/BacpHeartbeatCodec.h \
+    src/protocol/BacpProtocolFormatter.h \
     src/protocol/BacpRelayTestCodec.h \
     src/service/AuthService.h \
     src/service/HistoryService.h \
+    src/service/PowerSupplyService.h \
     src/service/RelayTestProfileService.h \
     src/service/RelayTestCommandService.h \
+    src/service/RelayTestWorkflowService.h \
     src/service/ReportService.h \
     src/service/TemplateService.h \
     src/service/TestCaseService.h \
     src/service/TestCaseXmlCodec.h \
     src/ui/MainWindow.h \
     src/ui/Theme.h \
-    src/ui/view/CreateTaskDialog.h \
     src/ui/view/HistoryView.h \
     src/ui/view/LoginDialog.h \
-    src/ui/view/SessionDetailDialog.h \
+    src/ui/view/SubTaskDetailDialog.h \
     src/ui/view/SettingsView.h \
     src/ui/view/TaskExecuteView.h \
+    src/ui/view/TaskMetricDialog.h \
     src/ui/view/TemplateEditDialog.h \
     src/ui/view/TemplateView.h \
     src/ui/view/TestCaseEditDialog.h \
@@ -135,10 +142,6 @@ HEADERS += \
 
 # 资源
 RESOURCES += resource/relay.qrc
-
-# 翻译文件
-TRANSLATIONS += translations/relay_zh_CN.ts \
-                translations/relay_en.ts
 
 # Windows 图标与元信息
 win32 {
@@ -158,15 +161,10 @@ linux {
     QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN/lib\'
 }
 
-# 统一输出目录：build/{Qt版本}/debug|release
-# 默认输出到项目内 build/；Docker/Shadow Build 可通过 BUILD_ROOT 覆盖
-CONFIG(debug, debug|release) {
-    BUILD_MODE = debug
-} else {
-    BUILD_MODE = release
-}
+# 统一输出目录：固定使用项目 build/6.10.2。
+# Qt Creator、命令行脚本和 CI 均默认输出到该目录；仍可通过 BUILD_ROOT 显式覆盖。
 isEmpty(BUILD_ROOT) {
-    BUILD_ROOT = $$_PRO_FILE_PWD_/build/$$QT_VERSION/$$BUILD_MODE
+    BUILD_ROOT = $$clean_path($$PWD/build/6.10.2)
 } else {
     BUILD_ROOT = $$clean_path($$BUILD_ROOT)
 }

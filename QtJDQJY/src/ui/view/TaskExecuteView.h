@@ -1,15 +1,29 @@
+/**
+ * @file TaskExecuteView.h
+ * @brief UIv3实验工作台视图。
+ *
+ * 页面采用8个继电器工位卡片：初始仅1个工位显示识别结果，其余工位
+ * 显示“未识别”。校验和任务执行过程统一显示在卡片顶部，不使用弹窗。
+ *
+ * 工作台启动一项试验的固定调用顺序：
+ * 1. reloadCatalog()：读取数据库中的型号、关联案例和测试指标；
+ * 2. resolveCurrentSelection()：生成当前工位不可变的执行快照；
+ * 3. startValidation()/advanceValidation()：当前临时等待500 ms完成启动前校验；
+ * 4. startExecutionRequested()：请求MainWindow通过业务服务下发BACP开始命令；
+ * 5. onTestStarted()/onTestFinished()：根据MCU反馈更新卡片并闭合持久化记录。
+ *
+ * 本类只负责工作台交互、状态展示和执行记录生命周期，不直接编码协议字节流。
+ */
 #ifndef TASKEXECUTEVIEW_H
 #define TASKEXECUTEVIEW_H
 
 #include <QWidget>
+#include <QList>
 #include <QVector>
-#include <QMap>
 #include <QString>
 
 #include "model/RelayTestProfile.h"
 #include "model/TestPlan.h"
-#include "model/SubTask.h"
-#include "model/MeasureRecord.h"
 
 class QLabel;
 class QPushButton;
@@ -17,20 +31,7 @@ class QGridLayout;
 class QTimer;
 class RelayWorkstationCard;
 class RelayTestProfileService;
-class SubTaskRepo;
-class MeasureRecordRepo;
 
-/**
- * @file TaskExecuteView.h
- * @brief UIv3实验工作台视图。
- *
- * 页面采用8个继电器工位卡片：初始仅1个工位显示识别结果，其余工位
- * 显示“未识别”。校验和任务执行过程统一显示在卡片顶部，不使用弹窗，
- * 卡片底部也不显示额外状态栏。
- *
- * 本类只管理界面状态。扫码解析、继电器型号匹配和BACP报文处理应位于
- * 业务层或通信层，完成后调用 setPlan() 或后续扫码结果接口更新页面。
- */
 class TaskExecuteView : public QWidget
 {
     Q_OBJECT
@@ -43,61 +44,92 @@ public:
     explicit TaskExecuteView(RelayTestProfileService *profileService,
                              QWidget *parent = nullptr);
 
-    /** @brief 设置当前测试计划并更新第一个已识别工位。 */
-    void setPlan(const TestPlan &plan);
-
-    /** @brief 返回当前测试计划。 */
-    const TestPlan &plan() const { return m_plan; }
-
-    /** @brief 返回当前数据库选择解析出的完整任务配置快照。 */
-    const RelayTestProfile &currentProfile() const { return m_profile; }
-
-    /** @brief 返回当前选中工位（0基槽位）。 */
-    int currentSlot() const { return m_currentSlot; }
+    /**
+     * @brief 返回指定工位的完整任务配置快照。
+     * @param slot 零基工位编号，范围0～7。
+     * @return 工位有效时返回对应快照；无效时返回只读空快照。
+     */
+    const RelayTestProfile &profileForSlot(int slot) const;
 
 public slots:
-    /** @brief 重新读取数据库型号、案例关联和指标配置。 */
+    /**
+     * @brief 重新读取数据库型号、案例关联和指标配置。
+     *
+     * 这是工作台准备试验配置的第一个入口。
+     */
     void reloadCatalog();
 
-signals:
-    /** @brief 保留原有创建任务请求，供主窗口兼容使用。 */
-    void createTaskRequested();
+    /**
+     * @brief 第slot路测试被MCU接受后建立执行记录并切换卡片状态。
+     * @param slot 零基工位编号。
+     * @param protocolTaskId BACP任务流水号，用于后续结果关联。
+     */
+    void onTestStarted(int slot,
+                       quint32 protocolTaskId,
+                       const QString &calibTaskId,
+                       const QString &subTaskId);
 
-    /** @brief 校验通过后请求业务层启动测试。 */
-    void startExecutionRequested();
-
-    /** @brief 保留原有导出结果请求，供主窗口兼容使用。 */
-    void exportResultsRequested();
-
-public slots:
-    /** @brief 根据测试控制器状态码更新当前卡片顶部执行过程。 */
-    void onTestStateChanged(int state);
+    /** @brief 开始命令发送失败、被MCU拒绝或应答超时时恢复工作台状态。 */
+    void onTestStartFailed(int slot, const QString &reason);
 
     /**
-     * @brief 接收某槽位测量结果并落库（measure_record 含 slot）。
-     * @param slot    槽位（0基，对应板卡ID-1）
-     * @param channel 通道号
-     * @param itemType 指标类型
-     * @param value   实测值
-     * @param unit    单位
+     * @brief 接收未来TEST_FINISHED解析结果并闭合任务持久化生命周期。
+     * @param slot 零基工位编号。
+     * @param passed 整体任务是否合格。
+     * @param completedCycles 实际完成轮次。
+     * @param failMetricMask 不合格指标位掩码。
      */
-    void onMeasurement(int slot, int channel, int itemType, double value, const QString &unit);
-
-    /** @brief 第 slot 路测试开始：建立 sub_task 记录（含 slot）并切换卡片状态。 */
-    void onTestStarted(int slot);
-
-    /** @brief 第 slot 路测试结束：更新 sub_task 结论并写入落库。 */
-    void onTestFinished(int slot, bool overallPass);
+    void onTestFinished(int slot,
+                        bool passed,
+                        int completedCycles,
+                        quint16 failMetricMask);
 
     /** @brief 第 slot 路嵌入式设备连接状态变化，按槽位更新对应卡片。 */
     void onConnectionStateChanged(int slot, bool connected);
 
+signals:
+    /**
+     * @brief 启动前校验通过后，请求业务层下发开始试验命令。
+     * @param slotIndices 本次批次中已经完成校验的零基工位编号集合。
+     */
+    void startExecutionRequested(const QList<int> &slotIndices);
+
 private:
+    /** @brief 一个工位独立持有的配置、校验、连接和执行状态。 */
+    struct SlotExecutionContext
+    {
+        TestPlan plan;                  ///< 当前工位测试计划。
+        RelayTestProfile profile;       ///< 数据库与XML解析后的不可变执行快照。
+        QString subTaskId;              ///< 当前运行子任务UUID。
+        quint32 protocolTaskId = 0U;    ///< 当前BACP任务流水号。
+        int validationIndex = 0;        ///< 校验步骤索引，后续用于逐项硬件指令应答。
+        bool profileLoaded = false;     ///< 配置快照是否解析成功。
+        bool connected = false;         ///< 对应嵌入式客户端是否在线。
+        bool validated = false;         ///< 当前临时校验或后续硬件校验是否通过。
+        bool startPending = false;      ///< 已下发开始请求，正在等待MCU应答。
+        bool running = false;           ///< 当前工位是否正在执行任务。
+    };
+
     /** @brief 构建工作台整体布局。 */
     void buildUi();
 
     /** @brief 创建8张工位卡片并建立卡片信号连接。 */
     void buildCards();
+
+    /** @brief 响应单台/8工位显示模式切换。 */
+    void handleModeButtonClicked();
+
+    /** @brief 响应统一的“校验/开始任务”按钮。 */
+    void handleActionButtonClicked();
+
+    /** @brief 返回本次单台或8工位批次中可参加实验的卡槽。 */
+    QList<int> participatingSlots() const;
+
+    /** @brief 型号选择变化后重新生成当前工位配置快照。 */
+    void handleRelayTypeChanged(int slot, const QString &modelCode);
+
+    /** @brief 测试案例变化后重新生成当前工位配置快照。 */
+    void handleTestPlanChanged(int slot, const QString &caseName);
 
     /** @brief 根据单台/8工位模式重新排列卡片。 */
     void rebuildCardGrid();
@@ -105,10 +137,17 @@ private:
     /** @brief 选中指定的已识别工位。 */
     void selectSlot(int slotIndex);
 
-    /** @brief 开始500ms间隔的自动校验过程。 */
+    /** @brief 打开指定工位当前任务的指标计算详情弹框。 */
+    void showTaskMetrics(int slotIndex);
+
+    /**
+     * @brief 开始临时500 ms校验延迟并锁定型号、案例选择器。
+     *
+     * 后续替换为逐项下发硬件检查指令并等待MCU应答。
+     */
     void startValidation();
 
-    /** @brief 推进一项自动校验。 */
+    /** @brief 临时延迟结束后标记校验完成并请求下发开始命令。 */
     void advanceValidation();
 
     /** @brief 取消校验并恢复待校验状态。 */
@@ -124,36 +163,36 @@ private:
     bool resolveCurrentSelection();
 
     /** @brief 根据当前方案生成执行步骤名称。 */
-    QString executionStepText(int state) const;
+    QString executionStepText(int slot, int state) const;
 
     /** @brief 更新标题栏当前继电器摘要。 */
     void refreshCurrentRelaySummary();
 
-    TestPlan m_plan;                    ///< 当前测试计划
+    /** @brief 返回当前选中工位的可写执行上下文。 */
+    SlotExecutionContext &currentContext();
+
+    /** @brief 返回当前选中工位的只读执行上下文。 */
+    const SlotExecutionContext &currentContext() const;
+
+    /** @brief 按工位状态刷新顶部操作按钮文字和可用状态。 */
+    void refreshActionButton();
+
     RelayTestProfileService *m_profileService = nullptr; ///< 数据库任务配置服务
     QList<RelayModelOption> m_catalog;  ///< 当前启用型号及关联案例目录
-    RelayTestProfile m_profile;         ///< 当前任务配置快照
     QVector<RelayWorkstationCard *> m_cards; ///< 8个工位卡片
+    QVector<SlotExecutionContext> m_slotContexts = QVector<SlotExecutionContext>(8); ///< 8工位独立状态。
+    QList<int> m_validationSlots;      ///< 当前500 ms批次校验覆盖的所有卡槽。
     int m_currentSlot = 0;              ///< 当前选中工位
-    int m_validationIndex = 0;          ///< 当前校验步骤索引
     bool m_singleMode = false;          ///< 是否为单台铺满模式
-    bool m_validated = false;           ///< 当前工位是否已经校验通过
-    bool m_running = false;             ///< 当前工位是否正在执行
-    bool m_deviceConnected = false;     ///< 当前选中槽位的嵌入式设备连接状态
-    QVector<bool> m_slotConnected = QVector<bool>(8, false);  ///< 各槽位连接状态
-    bool m_profileLoaded = false;       ///< 型号、案例和指标是否成功解析
 
     QGridLayout *m_cardGrid = nullptr;  ///< 卡片网格布局
-    QTimer *m_validationTimer = nullptr;///< 500ms校验节拍定时器
+    QTimer *m_validationTimer = nullptr;///< 临时500 ms一次性校验定时器
     QLabel *m_currentMark = nullptr;    ///< 当前工位标识
     QLabel *m_currentTitle = nullptr;   ///< 当前继电器型号
     QLabel *m_currentSubtitle = nullptr;///< 电压、触点和样品摘要
     QPushButton *m_modeButton = nullptr;///< 单台/8工位切换按钮
     QPushButton *m_actionButton = nullptr; ///< 校验并开始任务按钮
 
-    SubTaskRepo *m_subTaskRepo = nullptr;       ///< sub_task 落库（含 slot）
-    MeasureRecordRepo *m_measureRepo = nullptr; ///< measure_record 落库（含 slot）
-    QMap<int, QString> m_slotSubTaskId;         ///< 各槽位当前执行 sub_task_id
 };
 
 #endif // TASKEXECUTEVIEW_H

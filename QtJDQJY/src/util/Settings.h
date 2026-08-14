@@ -62,6 +62,32 @@ public:
     /** @brief 设置Qt TCP服务端监听端口。 */
     void setDevicePort(int port) { setValue("device/port", port); }
 
+    // ===== 程控电源 =====
+    /**
+     * @brief 获取指定卡槽独立程控电源的串口名称。
+     * @param slot 零基卡槽编号，合法范围为0～7。
+     * @return 卡槽专属串口；卡槽1兼容旧版power_supply/portName配置。
+     */
+    QString powerSupplyPortName(int slot) const
+    {
+        const QString legacyPort = value("power_supply/portName", "COM9").toString();
+        const QString defaultPort = slot == 0 ? legacyPort : QString();
+        return value(QString("power_supply/slot%1/portName").arg(slot + 1),
+                     defaultPort).toString();
+    }
+    /** @brief 获取程控电源波特率，默认9600。 */
+    int powerSupplyBaudRate() const { return value("power_supply/baudRate", 9600).toInt(); }
+    /** @brief 获取程控电源电流范围，单位A。 */
+    double powerSupplyCurrentRangeA() const { return value("power_supply/currentRangeA", 1.5).toDouble(); }
+    /** @brief 获取目标电压稳定判定容差，单位V。 */
+    double powerSupplyVoltageToleranceV() const { return value("power_supply/voltageToleranceV", 0.05).toDouble(); }
+    /** @brief 获取等待目标电压的超时时间，单位ms。 */
+    int powerSupplyReadyTimeoutMs() const { return value("power_supply/readyTimeoutMs", 10000).toInt(); }
+    /** @brief 获取实测电压轮询周期，单位ms。 */
+    int powerSupplyPollIntervalMs() const { return value("power_supply/pollIntervalMs", 200).toInt(); }
+    /** @brief 获取连续稳定样本数。 */
+    int powerSupplyStableSamples() const { return value("power_supply/stableSamples", 3).toInt(); }
+
     // ===== 导出（system_config 表同步） =====
     /** @brief 获取报告输出目录 */
     QString reportOutputDir() const { return value("system_config/report_output_dir").toString(); }

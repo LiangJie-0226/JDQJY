@@ -7,6 +7,8 @@
  * Updated: 2026-05-07  改为 TemplateItemConfig 接口
  */
 #include "TemplateService.h"
+#include "persist/Repository/TemplateCaseLinkRepo.h"
+#include "persist/Repository/TemplateMetricRepo.h"
 #include "persist/Repository/TemplateRepo.h"
 #include "persist/Repository/TestCaseRepo.h"
 #include "model/RelayTemplate.h"
@@ -15,6 +17,11 @@
 TemplateService::TemplateService(QObject *parent)
     : QObject(parent) {}
 
+/**
+ * @brief 新增继电器型号，成功后 emit templatesChanged()。
+ * @param t RelayTemplate 对象指针。
+ * @return 插入成功返回 true。
+ */
 bool TemplateService::addTemplate(RelayTemplate *t)
 {
     bool ok = TemplateRepo::insert(t);
@@ -22,6 +29,11 @@ bool TemplateService::addTemplate(RelayTemplate *t)
     return ok;
 }
 
+/**
+ * @brief 更新已有型号，成功后 emit templatesChanged()。
+ * @param t RelayTemplate 对象指针。
+ * @return 更新成功返回 true。
+ */
 bool TemplateService::updateTemplate(RelayTemplate *t)
 {
     bool ok = TemplateRepo::update(t);
@@ -29,6 +41,11 @@ bool TemplateService::updateTemplate(RelayTemplate *t)
     return ok;
 }
 
+/**
+ * @brief 按主键删除型号，成功后 emit templatesChanged()。
+ * @param id relay_template_id。
+ * @return 删除成功返回 true。
+ */
 bool TemplateService::deleteTemplate(int id)
 {
     bool ok = TemplateRepo::remove(id);
@@ -36,72 +53,142 @@ bool TemplateService::deleteTemplate(int id)
     return ok;
 }
 
+/**
+ * @brief 按主键查询单条型号（含指标配置）。
+ * @param id     relay_template_id。
+ * @param parent QObject 父对象。
+ * @return 查到时返回 RelayTemplate；未查到返回 nullptr。
+ */
 RelayTemplate *TemplateService::getTemplate(int id, QObject *parent)
 {
-    return TemplateRepo::getById(id, parent);
+    return TemplateRepo::findById(id, parent);
 }
 
+/**
+ * @brief 多条件过滤 + 分页查询型号列表。
+ * @param keyword       关键词模糊匹配。
+ * @param voltageType   电压类型过滤。
+ * @param contactGroups 触点组数过滤。
+ * @param page          页码（1基）。
+ * @param pageSize      每页记录数。
+ * @param parent        QObject 父对象。
+ * @return RelayTemplate 列表。
+ */
 QList<RelayTemplate *> TemplateService::pageFiltered(
     const QString &keyword, const QString &voltageType, int contactGroups,
     int page, int pageSize, QObject *parent)
 {
     if (page < 1) page = 1;
     int offset = (page - 1) * pageSize;
-    return TemplateRepo::listFiltered(keyword, voltageType, contactGroups, offset, pageSize, parent);
+    return TemplateRepo::findPageFiltered(
+        keyword, voltageType, contactGroups, offset, pageSize, parent);
 }
 
+/**
+ * @brief 统计多条件过滤下的型号总数。
+ * @param keyword       关键词过滤。
+ * @param voltageType   电压类型过滤。
+ * @param contactGroups 触点组数过滤。
+ * @return 匹配的记录总数。
+ */
 int TemplateService::totalCountFiltered(
     const QString &keyword, const QString &voltageType, int contactGroups)
 {
     return TemplateRepo::countFiltered(keyword, voltageType, contactGroups);
 }
 
+/**
+ * @brief 查询某个型号关联的全部指标配置。
+ * @param templateId relay_template_id。
+ * @param parent     QObject 父对象。
+ * @return TemplateItemConfig 列表。
+ */
 QList<TemplateItemConfig *> TemplateService::templateItemConfigs(int templateId, QObject *parent)
 {
-    return TemplateRepo::listItemConfigs(templateId, parent);
+    return TemplateMetricRepo::findByTemplate(templateId, parent);
 }
 
+/**
+ * @brief 事务内保存型号指标配置（先删后插），成功后 emit templatesChanged()。
+ * @param templateId relay_template_id。
+ * @param items      配置列表。
+ * @return 全部写入成功返回 true。
+ */
 bool TemplateService::saveTemplateItemConfigs(int templateId, const QList<TemplateItemConfig *> &items)
 {
-    bool ok = TemplateRepo::replaceItemConfigs(templateId, items);
+    bool ok = TemplateMetricRepo::replaceByTemplate(templateId, items);
     if (ok) emit templatesChanged();
     return ok;
 }
 
+/**
+ * @brief 查询型号关联的测试案例 ID 列表。
+ * @param templateId relay_template_id。
+ * @return test_case_id 列表。
+ */
 QList<int> TemplateService::linkedCaseIds(int templateId)
 {
-    return TemplateRepo::caseLinkIds(templateId);
+    return TemplateCaseLinkRepo::findCaseIds(templateId);
 }
 
+/**
+ * @brief 事务内替换型号与案例的关联关系，成功后 emit templatesChanged()。
+ * @param templateId relay_template_id。
+ * @param caseIds    案例 ID 列表。
+ * @return 全部写入成功返回 true。
+ */
 bool TemplateService::saveLinkedCases(int templateId, const QList<int> &caseIds)
 {
-    bool ok = TemplateRepo::setCaseLinks(templateId, caseIds);
+    bool ok = TemplateCaseLinkRepo::replaceCaseIds(templateId, caseIds);
     if (ok) emit templatesChanged();
     return ok;
 }
 
+/**
+ * @brief 查询指定型号-案例组合下已选的指标项。
+ * @param templateId relay_template_id。
+ * @param caseId     test_case_id。
+ * @return TemplateCaseMetricSelection 列表。
+ */
 QList<TemplateCaseMetricSelection> TemplateService::caseMetricSelections(
     int templateId, int caseId)
 {
-    return TemplateRepo::caseMetricSelections(templateId, caseId);
+    return TemplateCaseLinkRepo::findMetricSelections(templateId, caseId);
 }
 
+/**
+ * @brief 事务内替换指定型号-案例的指标选择，成功后 emit templatesChanged()。
+ * @param templateId relay_template_id。
+ * @param caseId     test_case_id。
+ * @param selections 指标选择列表。
+ * @return 全部写入成功返回 true。
+ */
 bool TemplateService::saveCaseMetricSelections(
     int templateId, int caseId,
     const QList<TemplateCaseMetricSelection> &selections)
 {
-    const bool ok = TemplateRepo::replaceCaseMetricSelections(
+    const bool ok = TemplateCaseLinkRepo::replaceMetricSelections(
         templateId, caseId, selections);
     if (ok) emit templatesChanged();
     return ok;
 }
 
+/**
+ * @brief 列出所有测试指标定义（按 item_bit 排序）。
+ * @param parent QObject 父对象。
+ * @return TemplateItem 列表。
+ */
 QList<TemplateItem *> TemplateService::itemDefs(QObject *parent)
 {
-    return TemplateRepo::listItemDefs(parent);
+    return TemplateMetricRepo::findAllDefinitions(parent);
 }
 
+/**
+ * @brief 取全部活跃测试案例（limit=1000）。
+ * @param parent QObject 父对象。
+ * @return TestCase 列表。
+ */
 QList<TestCase *> TemplateService::allTestCases(QObject *parent)
 {
-    return TestCaseRepo::all(parent);
+    return TestCaseRepo::findAllEnabled(parent);
 }

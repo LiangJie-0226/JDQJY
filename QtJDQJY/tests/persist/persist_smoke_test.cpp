@@ -1,0 +1,172 @@
+/**
+ * @file persist_smoke_test.cpp
+ * @brief 持久层最小回归测试：迁移、外键、事务与任务父子关系。
+ */
+#include "model/CalibTask.h"
+#include "model/MeasureRecord.h"
+#include "model/SubTask.h"
+#include "persist/Database.h"
+#include "persist/Repository/CalibTaskRepo.h"
+#include "persist/Repository/MeasureRecordRepo.h"
+#include "persist/Repository/SubTaskRepo.h"
+#include "persist/Schema.h"
+#include "persist/TransactionGuard.h"
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+
+namespace {
+
+bool expect(bool condition, const QString &message)
+{
+    if (condition)
+        return true;
+    qCritical().noquote() << QStringLiteral("[失败] %1").arg(message);
+    return false;
+}
+
+int scalarInt(Database *database, const QString &sql)
+{
+    QSqlQuery query = database->exec(sql);
+    return query.next() ? query.value(0).toInt() : -1;
+}
+
+QString scalarText(Database *database, const QString &sql)
+{
+    QSqlQuery query = database->exec(sql);
+    return query.next() ? query.value(0).toString() : QString();
+}
+
+} // namespace
+
+int main(int argc, char *argv[])
+{
+    QCoreApplication application(argc, argv);
+    QTemporaryDir temporaryDirectory;
+    if (!expect(temporaryDirectory.isValid(), QStringLiteral("无法创建临时目录")))
+        return 1;
+
+    QString error;
+    const QString databasePath = temporaryDirectory.filePath(QStringLiteral("persist_test.db"));
+    if (!expect(Schema::ensureInitialized(databasePath, &error), error))
+        return 2;
+    if (!expect(Schema::ensureInitialized(databasePath, &error),
+                QStringLiteral("数据库初始化必须可重复执行：%1").arg(error)))
+        return 3;
+
+    Database *database = Database::instance();
+    if (!expect(scalarInt(database, QStringLiteral("PRAGMA foreign_keys")) == 1,
+                QStringLiteral("外键约束未启用")))
+        return 4;
+    if (!expect(scalarInt(database, QStringLiteral("PRAGMA user_version")) == 5,
+                QStringLiteral("数据库版本不是5")))
+        return 5;
+    if (!expect(scalarInt(database, QStringLiteral("SELECT COUNT(*) FROM template_item")) == 12,
+                QStringLiteral("指标字典应包含bit0~bit11共12项")))
+        return 6;
+
+    {
+        TransactionGuard transaction(database);
+        if (!expect(transaction.active(), QStringLiteral("无法开启回滚测试事务")))
+            return 7;
+        QSqlQuery query = database->exec(
+            QStringLiteral("INSERT INTO system_config(key,value) VALUES('rollback_test','1')"));
+        if (!expect(!query.lastError().isValid(), query.lastError().text()))
+            return 8;
+    }
+    if (!expect(scalarInt(database,
+                         QStringLiteral("SELECT COUNT(*) FROM system_config "
+                                        "WHERE key='rollback_test'")) == 0,
+                QStringLiteral("TransactionGuard 析构时没有回滚")))
+        return 9;
+
+    CalibTask batchTask;
+    batchTask.setRelayTemplateId(1);
+    batchTask.setRelayModel(QStringLiteral("JZC32F-24DC"));
+    batchTask.setTestCaseId(1);
+    batchTask.setCycleCount(1);
+    batchTask.setStartTime(QDateTime::currentDateTime());
+    if (!expect(CalibTaskRepo::insert(&batchTask), QStringLiteral("批次任务写入失败")))
+        return 10;
+
+    SubTask subTask;
+    subTask.setCalibTaskId(batchTask.id());
+    subTask.setTestCaseId(1);
+    subTask.setProtocolTaskId(0x12345678U);
+    subTask.setRelaySn(QStringLiteral("SMOKE-001"));
+    subTask.setSlot(0);
+    if (!expect(!SubTaskRepo::insert(&subTask).isEmpty(),
+                QStringLiteral("合法父子任务写入失败")))
+        return 11;
+
+    /* 同一批次再插入卡槽2，验证一条calib_task可关联多个卡槽sub_task。 */
+    SubTask secondSubTask;
+    secondSubTask.setCalibTaskId(batchTask.id());
+    secondSubTask.setTestCaseId(1);
+    secondSubTask.setProtocolTaskId(0x12345679U);
+    secondSubTask.setRelaySn(QStringLiteral("SMOKE-002"));
+    secondSubTask.setSlot(1);
+    if (!expect(!SubTaskRepo::insert(&secondSubTask).isEmpty(),
+                QStringLiteral("同一批次的第二卡槽子任务写入失败")))
+        return 15;
+
+    MeasureRecord measurement;
+    measurement.setSubTaskId(subTask.id());
+    measurement.setCycleNo(1);
+    measurement.setItemBit(0);
+    measurement.setItemName(QStringLiteral("线圈功率"));
+    measurement.setUnit(QStringLiteral("W"));
+    measurement.setMaximum(1.0);
+    measurement.setValue(0.75);
+    measurement.setValid(true);
+    measurement.setOutcome(TestOutcome::Pass);
+    measurement.setSlot(0);
+    measurement.setTimestampUs(1234U);
+    if (!expect(MeasureRecordRepo::insert(&measurement),
+                QStringLiteral("测量记录写入失败")))
+        return 12;
+
+    MeasureRecord storedMeasurement;
+    if (!expect(MeasureRecordRepo::findById(measurement.id(), &storedMeasurement)
+                    && storedMeasurement.itemBit() == 0
+                    && storedMeasurement.valid()
+                    && storedMeasurement.outcome() == TestOutcome::Pass,
+                QStringLiteral("测量记录读回内容不正确")))
+        return 13;
+
+    SubTask orphanTask;
+    orphanTask.setCalibTaskId(QStringLiteral("missing-parent"));
+    if (!expect(SubTaskRepo::insert(&orphanTask).isEmpty(),
+                QStringLiteral("外键未拒绝孤立子任务")))
+        return 14;
+
+    /* 一个卡槽完成时主任务仍应运行；全部卡槽结束后才允许闭合主任务。 */
+    if (!expect(SubTaskRepo::markFinished(subTask.id(), QStringLiteral("PASS"), 1, 0, 0)
+                    && CalibTaskRepo::refreshSummary(batchTask.id())
+                    && scalarText(database,
+                                  QStringLiteral("SELECT status FROM calib_task WHERE calib_task_id='%1'")
+                                      .arg(batchTask.id())) == QStringLiteral("RUNNING"),
+                QStringLiteral("首个卡槽完成后主任务不应提前结束")))
+        return 16;
+    if (!expect(SubTaskRepo::markAborted(secondSubTask.id())
+                    && CalibTaskRepo::refreshSummary(batchTask.id())
+                    && scalarText(database,
+                                  QStringLiteral("SELECT status FROM calib_task WHERE calib_task_id='%1'")
+                                      .arg(batchTask.id())) == QStringLiteral("COMPLETED")
+                    && scalarInt(database,
+                                 QStringLiteral("SELECT pass_count FROM calib_task WHERE calib_task_id='%1'")
+                                     .arg(batchTask.id())) == 1
+                    && scalarInt(database,
+                                 QStringLiteral("SELECT fail_count FROM calib_task WHERE calib_task_id='%1'")
+                                     .arg(batchTask.id())) == 1,
+                QStringLiteral("全部卡槽结束后主任务汇总不正确")))
+        return 17;
+
+    // 测试结束前主动关闭SQLite及WAL文件，保证临时目录能够被完整回收。
+    database->close();
+    qInfo() << "[通过] 持久层迁移、事务、外键和任务父子关系验证完成";
+    return 0;
+}

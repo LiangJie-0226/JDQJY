@@ -33,11 +33,11 @@ public:
     explicit LoginDialog(QWidget *parent = nullptr);
 
 protected:
-    /// 首次显示后应用深色标题栏（需窗口已原生化）。
+    /** @brief 首次显示后应用深色标题栏（需窗口已原生化）。 */
     void showEvent(QShowEvent *e) override;
 
 private slots:
-    /// 执行登录：调用 AuthService 认证，成功则持久化账号并 accept()。
+    /** @brief 执行登录：调用 AuthService 认证，成功则持久化账号并 accept()。 */
     void doLogin();
 
 private:

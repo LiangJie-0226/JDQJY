@@ -3,6 +3,7 @@
 #include "app_adc_buffer.h"
 #include "app_storage.h"
 #include "app_coil_measure.h"
+#include "app_relay_test.h"
 #include "bsp_ads1278.h"
 #include "bsp_amc131m02.h"
 #include "bsp_sdram.h"
@@ -10,7 +11,6 @@
 #include "bsp_data_flash.h"
 #include "bsp_led.h"
 #include "bsp_relay_control.h"
-#include "test.h"
 #include "usb_debug.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -19,7 +19,6 @@
 static void app_led_task(void *argument);
 static void app_usb_task(void *argument);
 static void app_net_task(void *argument);
-static void app_test_task(void *argument);
 static const char *app_storage_status_text(app_storage_status_t status);
 
 /* 任务创建失败位图：各位分别对应LED、USB、网络和ADC测试任务。 */
@@ -28,22 +27,12 @@ static const char *app_storage_status_text(app_storage_status_t status);
 #define APP_TASK_CREATE_ERROR_NET                (1UL << 2U)
 #define APP_TASK_CREATE_ERROR_ADC                (1UL << 3U)
 #define APP_TASK_CREATE_ERROR_AMC131M02          (1UL << 4U)
+#define APP_TASK_CREATE_ERROR_RELAY_TEST         (1UL << 5U)
 
 static uint32_t s_task_create_error_mask;
 static size_t s_task_create_free_heap;
 static void app_ads1278_task(void *argument);
 static void app_amc131m02_task(void *argument);
-static int app_amc131m02_format_channels_log(
-    char *line,
-    size_t line_size,
-    const bsp_amc131m02_sample_t *sample,
-    const app_coil_measurement_t *measurement,
-    uint8_t drdy_level);
-static int app_adc_append_sample(char *line,
-                                 uint32_t line_size,
-                                 int offset,
-                                 uint32_t channel,
-                                 int32_t code);
 
 /*
  * 将存储管理层状态码转换为便于现场调试的中文说明。
@@ -83,6 +72,7 @@ static const char *app_storage_status_text(app_storage_status_t status)
 void app_tasks_create(void)
 {
     BaseType_t create_status;
+    uint8_t relay_test_ready;
 
     s_task_create_error_mask = 0U;
 
@@ -97,11 +87,30 @@ void app_tasks_create(void)
      * 初始化失败不阻断USB任务，确保仍可通过启动日志看到具体状态。
      */
     (void)app_storage_init();
+    relay_test_ready = app_relay_test_init();
+    if(relay_test_ready == 0U) {
+        s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
+        bsp_led_error_on();
+    }
 
     create_status = xTaskCreate(app_led_task, "led_task", APP_TASK_LED_STACK_SIZE, NULL, APP_TASK_LED_PRIORITY, NULL);
     if(create_status != pdPASS) {
         s_task_create_error_mask |= APP_TASK_CREATE_ERROR_LED;
         bsp_led_error_on();
+    }
+
+    /* 三种继电器试验在独立任务执行，任何业务延时都不会阻塞网络和USB。 */
+    if(relay_test_ready != 0U) {
+        create_status = xTaskCreate(app_relay_test_task,
+                                    "relay_test",
+                                    APP_TASK_RELAY_TEST_STACK_SIZE,
+                                    NULL,
+                                    APP_TASK_RELAY_TEST_PRIORITY,
+                                    NULL);
+        if(create_status != pdPASS) {
+            s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
+            bsp_led_error_on();
+        }
     }
 
     create_status = xTaskCreate(app_usb_task, "usb_task", APP_TASK_USB_STACK_SIZE, NULL, APP_TASK_USB_PRIORITY, NULL);
@@ -147,8 +156,6 @@ void app_tasks_create(void)
         bsp_led_error_off();
     }
 
-    /* 网络集成阶段不创建自动发送测试任务，避免产生非业务报文。 */
-    // xTaskCreate(app_test_task, "test_task", APP_TASK_TEST_STACK_SIZE, NULL, APP_TASK_TEST_PRIORITY, NULL);
 }
 
 /* LED 心跳任务：用于观察系统调度是否正常运行。 */
@@ -182,12 +189,12 @@ static void app_usb_task(void *argument)
     ready_length = snprintf(ready_text,
                             sizeof(ready_text),
                             "\r\n[USB虚拟串口] PB14-DM PB15-DP 已就绪\r\n"
-                            "[ADC] 4秒后启动ADS1278 DRDY EXTI + SPI DMA采样\r\n"
-                            "[隔离ADC] 8.5秒后启动AMC131M02双通道验证\r\n"
+                            "[ADC] 4秒后启动ADS1278采样与SDRAM环形缓冲\r\n"
+                            "[隔离ADC] 8.5秒后启动AMC131M02线圈监测\r\n"
                             "[存储] SDRAM=%s 代码Flash=0x%06lX(%s) 数据Flash=0x%06lX(%s)\r\n"
                             "[存储] 启动自检=%d（%s） 管理层=%s ADC缓冲=%lu/%lu帧\r\n"
                             "[系统] 任务创建错误位图=0x%02lX，剩余FreeRTOS堆=%lu字节"
-                            "（位0=运行灯 位1=USB 位2=网络 位3=ADS1278 位4=AMC131M02）\r\n",
+                            "（位0=运行灯 位1=USB 位2=网络 位3=ADS1278 位4=AMC131M02 位5=试验任务）\r\n",
                             (0U != bsp_sdram_ready()) ? "正常" : "异常",
                             (unsigned long)bsp_code_flash_jedec_id(),
                             (0U != bsp_code_flash_ready()) ? "正常" : "异常",
@@ -251,76 +258,28 @@ static void app_net_task(void *argument)
     }
 }
 
-/*
- * ADS1278 临时验证任务：
- * 1. 每隔APP_TASK_ADC_CAPTURE_PERIOD_MS读取一帧并写入SDRAM环形缓冲。
- * 2. 每次读取双片菊花链的一帧，即16通道×24bit。
- * 3. USB日志仍按200ms限速，采集和打印周期互不绑定。
- * 4. 每次取走完整帧后，BSP等待下一次DRDY下降沿启动一次SPI DMA；
- *    中断频率跟随本任务约1ms周期，不会产生52.7kHz空采集中断风暴。
+/**
+ * @brief ADS1278产品采样任务。
+ *
+ * 任务按固定周期读取双片ADS1278菊花链产生的16通道完整帧，并将新帧写入
+ * SDRAM环形缓冲。逐通道电压打印属于前期精度测试功能，正式任务不再执行，
+ * 从而避免USB日志占用采样任务时间和系统带宽。
+ *
+ * @param argument FreeRTOS任务参数，当前未使用。
  */
-static int app_adc_append_sample(char *line,
-                                 uint32_t line_size,
-                                 int offset,
-                                 uint32_t channel,
-                                 int32_t code)
-{
-    int32_t voltage_uv;
-    uint64_t magnitude_uv;
-    const char *sign;
-    int written;
-
-    if((offset < 0) || ((uint32_t)offset >= line_size)) {
-        return offset;
-    }
-
-    voltage_uv = bsp_ads1278_code_to_uv(code);
-    if(voltage_uv < 0) {
-        sign = "-";
-        magnitude_uv = (uint64_t)(-(int64_t)voltage_uv);
-    } else {
-        sign = "";
-        magnitude_uv = (uint64_t)voltage_uv;
-    }
-
-    written = snprintf(&line[offset],
-                       line_size - (uint32_t)offset,
-                       " CH%02lu=%s%lu.%03lumV",
-                       (unsigned long)(channel + 1U),
-                       sign,
-                       (unsigned long)(magnitude_uv / 1000ULL),
-                       (unsigned long)(magnitude_uv % 1000ULL));
-    if(written < 0) {
-        return written;
-    }
-    if((uint32_t)written >= (line_size - (uint32_t)offset)) {
-        return (int)(line_size - 1U);
-    }
-    return offset + written;
-}
-
 static void app_ads1278_task(void *argument)
 {
     bsp_ads1278_frame_t frame;
-    bsp_ads1278_diag_t diag;
-    bsp_ads1278_dma_diag_t dma_diag;
     bsp_ads1278_status_t status;
-    /*
-     * 格式化缓冲使用静态存储，避免大数组占用adc_test任务栈。
-     * 该任务只有一个实例，因此不存在多实例重入冲突。
-     */
-    static char line[768];
+    static char line[160];
     int length;
     uint16_t write_length;
-    uint32_t channel;
     TickType_t now;
-    TickType_t last_report;
     uint32_t last_sequence = 0U;
 
     (void)argument;
     /* 先让ENET/lwIP建立稳定链路，再启动ADC时钟和采样。 */
     vTaskDelay(pdMS_TO_TICKS(4000U));
-    last_report = xTaskGetTickCount();
 
     /*
      * ADS1278是产品功能外设，只在ADC任务真正启动时初始化。
@@ -360,10 +319,8 @@ static void app_ads1278_task(void *argument)
     }
     vTaskDelay(pdMS_TO_TICKS(200U));
     (void)bsp_ads1278_request_frame();
-    last_report = xTaskGetTickCount();
 
     while(1) {
-        length = 0;
         now = xTaskGetTickCount();
         status = bsp_ads1278_get_latest_frame(&frame);
         if(BSP_ADS1278_OK == status) {
@@ -374,170 +331,24 @@ static void app_ads1278_task(void *argument)
                     &frame,
                     (uint32_t)(now * (TickType_t)portTICK_PERIOD_MS));
             }
-            if((now - last_report) >= pdMS_TO_TICKS(APP_TASK_ADS1278_REPORT_PERIOD_MS)) {
-                last_report = now;
-                length = snprintf(line,
-                                  sizeof(line),
-                                  "[ADS1278]");
-                for(channel = 0U;
-                    (channel < BSP_ADS1278_CHANNEL_COUNT) &&
-                    (length >= 0) &&
-                    ((uint32_t)length < sizeof(line) - 2U);
-                    channel++) {
-                    length = app_adc_append_sample(
-                        line,
-                        sizeof(line),
-                        length,
-                        channel,
-                        frame.channel[channel]);
-                }
-                if((length >= 0) && ((uint32_t)length < sizeof(line) - 2U)) {
-                    line[length++] = '\r';
-                    line[length++] = '\n';
-                    line[length] = '\0';
-                }
-            }
-        } else if(BSP_ADS1278_ERROR_NO_DATA == status) {
-            if((now - last_report) >= pdMS_TO_TICKS(APP_TASK_ADS1278_REPORT_PERIOD_MS)) {
-                last_report = now;
-                bsp_ads1278_get_dma_diag(&dma_diag);
-                length = snprintf(line,
-                                  sizeof(line),
-                                  "[ADS1278][等待新帧] DRDY=%u busy=%u armed=%u has=%u"
-                                  " RX剩余=%lu TX剩余=%lu DMA错误标志=0x%02X"
-                                  " SPI_STAT=0x%08lX\r\n",
-                                  (unsigned int)bsp_ads1278_data_ready(),
-                                  (unsigned int)dma_diag.busy,
-                                  (unsigned int)dma_diag.armed,
-                                  (unsigned int)dma_diag.has_frame,
-                                  (unsigned long)dma_diag.rx_remaining,
-                                  (unsigned long)dma_diag.tx_remaining,
-                                  (unsigned int)dma_diag.error_flags,
-                                  (unsigned long)dma_diag.spi_status);
-            }
-        } else {
-            if((now - last_report) >= pdMS_TO_TICKS(APP_TASK_ADS1278_REPORT_PERIOD_MS)) {
-                last_report = now;
-                bsp_ads1278_get_diag(&diag);
-                length = snprintf(line,
-                                  sizeof(line),
-                                  "[ADS1278] read_error=%d DRDY=%u"
-                                  " phase=%u byte=%lu SPI_STAT=0x%08lX"
-                                  " DMA错误=%lu DRDY重叠=%lu\r\n",
-                                  (int)status,
-                                  (unsigned int)bsp_ads1278_data_ready(),
-                                  (unsigned int)diag.phase,
-                                  (unsigned long)diag.byte_index,
-                                  (unsigned long)diag.spi_status,
-                                  (unsigned long)bsp_ads1278_dma_error_count(),
-                                  (unsigned long)bsp_ads1278_dma_overrun_count());
-            }
-        }
-
-        if(length > 0) {
-            write_length = ((uint32_t)length < sizeof(line)) ?
-                           (uint16_t)length :
-                           (uint16_t)(sizeof(line) - 1U);
-            (void)usb_debug_write((const uint8_t *)line, write_length);
         }
 
         vTaskDelay(pdMS_TO_TICKS(APP_TASK_ADC_CAPTURE_PERIOD_MS));
     }
 }
 
-/*
- * 将驱动返回的uV整数格式化为mV三位小数；不使用%f，避免嵌入式
- * printf浮点支持或任务栈配置不完整时触发HardFault。
- */
-/*
- * 将mV×1000整数定点值格式化为三位小数字符串。
+/**
+ * @brief AMC131M02线圈监测任务。
  *
- * 采样、校准和日志全程不使用浮点运算，避免AMC131M02任务再次进入
- * HardFault。输入3929会被显示为3.929mV。
- */
-static int app_format_mv_x1000_3dec(char *text,
-                                    size_t text_size,
-                                    int32_t voltage_mv_x1000)
-{
-    uint64_t absolute_value;
-    const char *sign;
-
-    if((NULL == text) || (0U == text_size)) {
-        return 0;
-    }
-
-    sign = (voltage_mv_x1000 < 0) ? "-" : "";
-    absolute_value = (voltage_mv_x1000 < 0) ?
-        (uint64_t)(-(int64_t)voltage_mv_x1000) :
-        (uint64_t)voltage_mv_x1000;
-
-    return snprintf(text,
-                    text_size,
-                    "%s%lu.%03lu",
-                    sign,
-                    (unsigned long)(absolute_value / 1000ULL),
-                    (unsigned long)(absolute_value % 1000ULL));
-}
-
-static int app_amc131m02_format_channels_log(
-    char *line,
-    size_t line_size,
-    const bsp_amc131m02_sample_t *sample,
-    const app_coil_measurement_t *measurement,
-    uint8_t drdy_level)
-{
-    char channel0_text[24];
-    char channel1_text[24];
-    char current_text[24];
-    char resistance_text[24];
-
-    if((NULL == line) || (0U == line_size) || (NULL == sample) ||
-       (NULL == measurement)) {
-        return 0;
-    }
-
-    if((app_format_mv_x1000_3dec(channel0_text,
-                                 sizeof(channel0_text),
-                                 sample->channel0_adc_uv) <= 0) ||
-       (app_format_mv_x1000_3dec(channel1_text,
-                                 sizeof(channel1_text),
-                                 sample->channel1_coil_uv) <= 0) ||
-       (app_format_mv_x1000_3dec(current_text,
-                                 sizeof(current_text),
-                                 measurement->current_ua) <= 0) ||
-       (app_format_mv_x1000_3dec(resistance_text,
-                                 sizeof(resistance_text),
-                                 (int32_t)measurement->resistance_milliohm) <= 0)) {
-        return 0;
-    }
-
-    return snprintf(line,
-                    line_size,
-                    "[AMC131M02] CH0_ADC=%smV CH1_COIL=%smV PD4_DRDY#=%u "
-                    "I=%smA R=%sOhm P=%lumW 稳定=%u 故障=0x%02lX "
-                    "STATUS=0x%04X CRC=正常\r\n",
-                    channel0_text,
-                    channel1_text,
-                    (unsigned int)drdy_level,
-                    current_text,
-                    resistance_text,
-                    (unsigned long)measurement->power_mw,
-                    (unsigned int)measurement->stable,
-                    (unsigned long)measurement->fault_flags,
-                    (unsigned int)sample->status);
-}
-
-/*
- * AMC131M02线圈监测任务：
- * 1. 延后到网络和ADS1278完成初始化后再配置SPI0/CLKIN，便于区分启动故障；
- * 2. 初始化时核对ID、寄存器写确认和隔离侧电源SEC_FAIL；
- * 3. 每200ms连续读取两帧，第一帧清FIFO，第二帧作为本次有效采样；
- * 4. 从驱动获取已完成单位、分压和校准换算的CH0_ADC与CH1_COIL数据。
+ * 任务负责初始化隔离ADC、周期读取双通道样本，并将样本交给
+ * app_coil_measure_update()生成供三种试验共用的物理量快照。逐通道周期日志
+ * 属于前期精度验证功能，正式任务只保留初始化和致命错误日志。
+ *
+ * @param argument FreeRTOS任务参数，当前未使用。
  */
 static void app_amc131m02_task(void *argument)
 {
     static bsp_amc131m02_sample_t sample;
-    static app_coil_measurement_t measurement;
     static bsp_amc131m02_diagnostics_t diagnostics;
     static bsp_amc131m02_calibration_segment_t calibration[
         BSP_AMC131M02_CALIBRATION_SEGMENT_COUNT];
@@ -546,7 +357,6 @@ static void app_amc131m02_task(void *argument)
     uint32_t calibration_count = 0U;
     static char line[256];
     int length;
-    uint8_t drdy_before_read;
 
     (void)argument;
     vTaskDelay(pdMS_TO_TICKS(APP_TASK_AMC131M02_START_DELAY_MS));
@@ -566,9 +376,7 @@ static void app_amc131m02_task(void *argument)
 #else
     bsp_amc131m02_reset_calibration();
 #endif
-#if (APP_TASK_AMC131M02_MEASUREMENT_ENABLE != 0U)
     app_coil_measure_init();
-#endif
     status = bsp_amc131m02_init();
     bsp_amc131m02_get_diagnostics(&diagnostics);
     length = snprintf(line,
@@ -613,60 +421,14 @@ static void app_amc131m02_task(void *argument)
 #endif
 
     while(1) {
-        /* 保存读取前的PD4实际电平；当前直接输出单帧，不做软件平均。 */
-        drdy_before_read = bsp_amc131m02_data_ready();
 #if (BSP_AMC131M02_CONFIG_ASYNC_DMA_ENABLE != 0U)
         status = bsp_amc131m02_async_get_sample(&sample);
 #else
         status = bsp_amc131m02_read_sample(&sample);
 #endif
         if(BSP_AMC131M02_OK == status) {
-#if (APP_TASK_AMC131M02_MEASUREMENT_ENABLE != 0U)
             app_coil_measure_update(&sample);
-            (void)app_coil_measure_get_latest(&measurement);
-            length = app_amc131m02_format_channels_log(
-                line, sizeof(line), &sample, &measurement, drdy_before_read);
-#else
-            length = snprintf(line,
-                              sizeof(line),
-                              "[AMC131M02] CH0_ADC=%lduV CH1_COIL=%lduV "
-                              "PD4_DRDY#=%u STATUS=0x%04X CRC=正常\r\n",
-                              (long)sample.channel0_adc_uv,
-                              (long)sample.channel1_coil_uv,
-                              (unsigned int)drdy_before_read,
-                              (unsigned int)sample.status);
-#endif
-        } else {
-            length = snprintf(line,
-                              sizeof(line),
-                              "[AMC131M02] 读取失败=%d PD4_DRDY#=%u STATUS=0x%04X\r\n",
-                              (int)status,
-                              (unsigned int)drdy_before_read,
-                              (unsigned int)bsp_amc131m02_last_status());
         }
-
-        if(length > 0) {
-            (void)usb_debug_write((const uint8_t *)line,
-                                  (uint16_t)(((uint32_t)length < sizeof(line)) ?
-                                  (uint32_t)length : (sizeof(line) - 1U)));
-        }
-        vTaskDelay(pdMS_TO_TICKS(APP_TASK_AMC131M02_REPORT_PERIOD_MS));
-    }
-}
-
-/*
- * 测试任务：
- * 1. 只负责业务测试，不直接操作 tcp_client/socket。
- * 2. 延时等待 app_net 完成初始化和连接尝试。
- * 3. 调用 test_send_demo() 后，示例消息进入RMII默认队列。
- */
-static void app_test_task(void *argument)
-{
-    (void)argument;
-
-    vTaskDelay(pdMS_TO_TICKS(5000U));
-    while(1) {
-        test_send_demo();
-        vTaskDelay(pdMS_TO_TICKS(5000U));
+        vTaskDelay(pdMS_TO_TICKS(APP_TASK_AMC131M02_SAMPLE_PERIOD_MS));
     }
 }

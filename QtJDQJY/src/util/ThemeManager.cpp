@@ -1,68 +1,132 @@
-#include "ThemeManager.h"
-#include "Settings.h"
-#include <QApplication>
-#include <QFile>
-#include <QDir>
-#include <QDebug>
-
 /**
  * @file ThemeManager.cpp
- * @brief 主题管理器实现文件
+ * @brief ThemeManager 实现：QSS 主题加载（嵌入资源 / 外置文件查找链）。
  *
- * 实现主题加载逻辑：优先从应用目录下 qss 文件夹读取（便于用户自定义），
- * 若本地文件不存在则回退到 Qt 资源系统中的内置主题。
+ * Author : LiangJie
+ * Created: 2026-04-29
+ * Updated: 2026-05-08
+ *   - 查找链：./resource/qss/dark_industrial.qss → :/qss/dark_industrial.qss
+ *   - 离线部署时也可直接把 qss 丢在 exe 同级 resource/qss/ 下
  */
+#include "ThemeManager.h"
+#include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSettings>
+#include <QWidget>
 
+/**
+ * @brief 获取 ThemeManager 单例（惰性创建，构造函数中初始化主题列表）。
+ * @return 单例指针。
+ */
 ThemeManager *ThemeManager::instance()
 {
-    // C++11 静态局部变量保证线程安全的单例初始化
     static ThemeManager inst;
     return &inst;
 }
 
+/**
+ * @brief 获取全局主题名称列表（当前只有 dark_industrial 一种主题）。
+ * @return 主题名称列表。
+ */
 QStringList ThemeManager::availableThemes() const
 {
-    // 返回内置支持的主题名称列表
-    return QStringList() << "dark_industrial" << "light";
+    return m_themes;
 }
 
+/**
+ * @brief 返回当前已加载的主题名称。
+ * @return 主题名；若从未调用 loadTheme() 则返回空字符串。
+ */
 QString ThemeManager::currentTheme() const
 {
-    // 从配置中读取上次使用的主题，默认使用 dark_industrial
-    return Settings::instance()->value("system_config/theme", "dark_industrial").toString();
+    return m_currentTheme;
 }
 
-void ThemeManager::loadTheme(const QString &name)
+/**
+ * @brief 叠加外置 QSS 文件（resource/qss/xxx_overlay.qss，若存在）后设置应用全局样式表。
+ * @param themeName 主题名称（如 "dark_industrial"）。
+ * @return 成功加载返回 true。
+ */
+bool ThemeManager::loadTheme(const QString &themeName)
 {
-    // 优先尝试从应用目录下的 qss 文件夹加载（允许用户自定义主题）
-    QString path = themeFilePath(name);
-    QFile f(path);
-    if (!f.exists()) {
-        // 本地文件不存在时，回退到 Qt 内置资源路径
-        path = ":/qss/" + name + ".qss";
-        f.setFileName(path);
-    }
+    const auto qss = loadDefaultTheme(themeName);
+    if (qss.isEmpty())
+        return false;
 
-    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        // 读取 QSS 内容并设置为全局样式表
-        QString qss = QString::fromUtf8(f.readAll());
-        qApp->setStyleSheet(qss);
-        // 保存当前主题到配置
-        Settings::instance()->setValue("system_config/theme", name);
-        qDebug() << "Theme loaded:" << name;
-    } else {
-        qWarning() << "Failed to load theme:" << path;
-    }
+    // 若有外置叠加 qss，拼接到后头以覆盖/定制样式
+    QByteArray overlay = loadOverlay(themeName);
+    QByteArray finalQss = overlay.isEmpty() ? qss : qss + "\n" + overlay;
+
+    qApp->setStyleSheet(QString::fromUtf8(finalQss));
+    m_currentTheme = themeName;
+    return true;
 }
 
+/**
+ * @brief 加载指定主题的 QSS 文件（查找链：外置目录 → Qt 资源）。
+ * @param themeName 主题名称。
+ * @return QSS 字节数组，未找到返回空。
+ */
+QByteArray ThemeManager::loadDefaultTheme(const QString &themeName)
+{
+    // 决策 9：查找链 - 外置 > Qt 资源，以方便运维人员在部署后定制样式
+    const QString relativePath = QStringLiteral("resource/qss/") + themeName + QStringLiteral(".qss");
+
+    // 1. 从 exe 同级 resource/qss/ 目录尝试
+    const QString exeDir = QCoreApplication::applicationDirPath();
+    const QString filePath = exeDir + QStringLiteral("/") + relativePath;
+    if (QFileInfo::exists(filePath)) {
+        QFile f(filePath);
+        if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+            return f.readAll();
+    }
+
+    // 2. 回退到 Qt 资源
+    const QString resPath = QStringLiteral(":/qss/") + themeName + QStringLiteral(".qss");
+    QFile f(resPath);
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return f.readAll();
+
+    return {};
+}
+
+/**
+ * @brief 检查并加载可选的叠加样式（resource/qss/xxx_overlay.qss），不影响 default 主题。
+ * @param themeName 主题名称。
+ * @return 叠加 QSS 字节数组，文件不存在时返回空。
+ */
+QByteArray ThemeManager::loadOverlay(const QString &themeName) const
+{
+    const QString relativePath = QStringLiteral("resource/qss/") + themeName + QStringLiteral("_overlay.qss");
+    const QString filePath = QCoreApplication::applicationDirPath() + QStringLiteral("/") + relativePath;
+    if (!QFileInfo::exists(filePath))
+        return {};
+    QFile f(filePath);
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return f.readAll();
+    return {};
+}
+
+/** @brief 对外暴露 QSS 文件查找路径（供设置页面显示当前主题文件位置）。 */
+QString ThemeManager::themeFilePath(const QString &themeName) const
+{
+    const QString rp = QStringLiteral("resource/qss/") + themeName + QStringLiteral(".qss");
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/") + rp;
+}
+
+/**
+ * @brief 启动时调用：读取持久化配置中的 theme 键并加载对应 QSS。
+ *
+ * 默认主题在主题名缺失时回落到 "dark_industrial"。
+ */
 void ThemeManager::loadDefaultTheme()
 {
-    // 加载当前配置中保存的主题（若未保存则使用默认主题）
-    loadTheme(currentTheme());
-}
-
-QString ThemeManager::themeFilePath(const QString &name) const
-{
-    // 构建应用目录下 qss 子文件夹中的主题文件路径
-    return QApplication::applicationDirPath() + "/qss/" + name + ".qss";
+    const QSettings s;
+    const QString name = s.value(QStringLiteral("system_config/theme"),
+                                 QStringLiteral("dark_industrial")).toString();
+    if (!loadTheme(name))
+        loadTheme(QStringLiteral("dark_industrial"));
 }

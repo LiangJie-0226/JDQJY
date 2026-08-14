@@ -2,7 +2,11 @@
 #define APP_TASK_H
 
 /*
- * 模块功能：集中定义FreeRTOS任务参数并创建LED、USB、网络和ADC采样任务。
+ * @file app_task.h
+ * @brief 集中定义产品级FreeRTOS任务参数并创建系统任务。
+ *
+ * 本文件只保存任务栈、优先级和周期等系统调度参数，不保存试验案例参数，
+ * 也不放置仅用于上板精度验证的周期日志开关。
  * 栈大小单位是StackType_t字数，在本工程Cortex-M7上1字为4字节。
  */
 
@@ -12,21 +16,21 @@
 #define APP_TASK_LED_STACK_SIZE                 256U
 #define APP_TASK_USB_STACK_SIZE                 512U
 #define APP_TASK_NET_STACK_SIZE                 3072U
-#define APP_TASK_TEST_STACK_SIZE                512U
 #define APP_TASK_ADS1278_STACK_SIZE             1024U
 /*
  * AMC任务包含CRC、64位定点计算、中值滤波及较长snprintf调用。512个
  * StackType_t在实板出现过HardFault，预留1024个单元（GD32H7上约4KB）。
  */
 #define APP_TASK_AMC131M02_STACK_SIZE           1024U
+#define APP_TASK_RELAY_TEST_STACK_SIZE           1024U
 
 /* 各任务优先级，数值越大优先级越高。 */
 #define APP_TASK_LED_PRIORITY                   2U
 #define APP_TASK_USB_PRIORITY                   3U
 #define APP_TASK_NET_PRIORITY                   2U
-#define APP_TASK_TEST_PRIORITY                  2U
 #define APP_TASK_ADS1278_PRIORITY               2U
 #define APP_TASK_AMC131M02_PRIORITY             2U
+#define APP_TASK_RELAY_TEST_PRIORITY             2U
 
 /* 周期参数，单位ms。 */
 #define APP_TASK_LED_BLINK_PERIOD_MS            500U
@@ -35,16 +39,14 @@
 /* 最小网络验证：USB枚举并输出启动信息后，再单独启动ENET/lwIP。 */
 #define APP_TASK_NET_START_DELAY_MS             1500U
 
-/* ADS1278轮询采集与限速日志配置。 */
+/* ADS1278采样帧写入SDRAM环形缓冲的任务周期。 */
 #define APP_TASK_ADC_CAPTURE_PERIOD_MS          APP_ADC_BUFFER_CAPTURE_PERIOD_MS
-#define APP_TASK_ADS1278_REPORT_PERIOD_MS       200U
 
-/* AMC131M02线圈电源监测ADC上板验证参数。 */
+/* AMC131M02启动延时与业务采样周期。 */
 #define APP_TASK_AMC131M02_START_DELAY_MS       8500U
-#define APP_TASK_AMC131M02_REPORT_PERIOD_MS     200U
+#define APP_TASK_AMC131M02_SAMPLE_PERIOD_MS     200U
 /* 新增功能按阶段上板；确认基础采样稳定后依次改为1。 */
 #define APP_TASK_AMC131M02_CALIBRATION_STORAGE_ENABLE 0U
-#define APP_TASK_AMC131M02_MEASUREMENT_ENABLE   1U
 
 /* 应用日志等级。 */
 #define APP_LOG_LEVEL_NONE                      0U

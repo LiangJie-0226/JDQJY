@@ -1,7 +1,10 @@
 #ifndef APP_COIL_MEASURE_H
 #define APP_COIL_MEASURE_H
 
-/*
+/**
+ * @file app_coil_measure.h
+ * @brief AMC131M02线圈电压、电流及派生指标计算接口。
+ *
  * AMC131M02线圈测量应用层。
  * BSP只负责输出CH0分流电压和CH1线圈电压，本模块负责滤波、物理量计算
  * 与业务故障判断。所有公开量均使用整数单位，避免实时任务使用浮点库。
@@ -50,8 +53,20 @@ typedef struct
     uint8_t valid;
 } app_coil_measurement_t;
 
+/** @brief 清空滤波窗口和最新测量快照。 */
 void app_coil_measure_init(void);
+
+/**
+ * @brief 根据一帧AMC131M02样本更新线圈测量快照。
+ * @param sample 驱动层已换算为微伏的双通道样本，不允许为NULL。
+ */
 void app_coil_measure_update(const bsp_amc131m02_sample_t *sample);
+
+/**
+ * @brief 线程安全地读取最新有效线圈测量快照。
+ * @param measurement 接收快照的输出地址。
+ * @return 已有有效数据返回1；参数错误或尚无数据返回0。
+ */
 uint8_t app_coil_measure_get_latest(app_coil_measurement_t *measurement);
 
 #ifdef __cplusplus

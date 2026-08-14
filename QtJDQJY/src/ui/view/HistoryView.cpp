@@ -3,10 +3,9 @@
  * @brief HistoryView 实现：玻璃面板 + 筛选 + 分页表 + 详情。
  */
 #include "HistoryView.h"
-#include "SessionDetailDialog.h"
+#include "SubTaskDetailDialog.h"
 #include "service/HistoryService.h"
 #include "service/ReportService.h"
-#include "model/TestSession.h"
 #include "ui/widget/GlassPanel.h"
 #include "ui/widget/PaginationBar.h"
 
@@ -98,6 +97,8 @@ void HistoryView::buildUi()
     m_result->addItem("全部", QString());
     m_result->addItem("PASS", QString("PASS"));
     m_result->addItem("FAIL", QString("FAIL"));
+    m_result->addItem("ABORTED", QString("ABORTED"));
+    m_result->addItem("PENDING", QString("PENDING"));
 
     m_btnSearch = new QPushButton("查询", panel->body());
     m_btnSearch->setObjectName("SolidBtn");
@@ -122,7 +123,7 @@ void HistoryView::buildUi()
 
     // ===== 会话表格 =====
     m_table = new QTableWidget(panel->body());
-    QStringList headers = {"ID", "DUT 序列号", "批次", "开始时间", "结束时间", "判定", "备注"};
+    QStringList headers = {"任务号", "DUT 序列号", "批次", "开始时间", "结束时间", "判定", "槽位"};
     m_table->setColumnCount(headers.size());
     m_table->setHorizontalHeaderLabels(headers);
     m_table->verticalHeader()->setVisible(false);
@@ -161,42 +162,48 @@ void HistoryView::reload()
     int total = m_hist->totalCount(q);
     m_pager->setTotalCount(total);
     q.page = m_pager->currentPage();
-    auto sessions = m_hist->search(q, this);
+    const QList<HistoryRecord> records = m_hist->search(q);
 
-    m_table->setRowCount(sessions.size());
-    for (int r = 0; r < sessions.size(); ++r) {
-        auto *s = sessions[r];
+    m_table->setRowCount(records.size());
+    for (int r = 0; r < records.size(); ++r) {
+        const HistoryRecord &record = records.at(r);
         auto put = [&](int c, const QString &txt, bool storeId = false) {
             auto *it = new QTableWidgetItem(txt);
-            if (storeId) it->setData(Qt::UserRole, s->id());
+            if (storeId) it->setData(Qt::UserRole, record.subTaskId);
             m_table->setItem(r, c, it);
         };
-        put(0, QString::number(s->id()), true);
-        put(1, s->dutSn());
-        put(2, s->dutLot());
-        put(3, s->startedAt().toString("yyyy-MM-dd hh:mm:ss"));
-        put(4, s->finishedAt().toString("yyyy-MM-dd hh:mm:ss"));
-        put(5, s->overallResult().isEmpty() ? "—" : s->overallResult());
+        put(0, record.taskNo, true);
+        put(1, record.relaySn);
+        put(2, record.taskNo);
+        put(3, record.startedAt.isValid()
+                   ? record.startedAt.toString("yyyy-MM-dd hh:mm:ss")
+                   : "—");
+        put(4, record.finishedAt.isValid()
+                   ? record.finishedAt.toString("yyyy-MM-dd hh:mm:ss")
+                   : "—");
+        put(5, record.result.isEmpty() ? "—" : record.result);
         // 第 5 列着色
         if (auto *it5 = m_table->item(r, 5)) {
-            if (s->overallResult() == "PASS") it5->setForeground(QColor("#67f7b1"));
-            else if (s->overallResult() == "FAIL") it5->setForeground(QColor("#ff5378"));
+            if (record.result == "PASS") it5->setForeground(QColor("#67f7b1"));
+            else if (record.result == "FAIL" || record.result == "ABORTED")
+                it5->setForeground(QColor("#ff5378"));
         }
-        put(6, s->notes());
+        put(6, record.slot >= 0
+                   ? QStringLiteral("工位#%1").arg(record.slot + 1)
+                   : "—");
     }
-    qDeleteAll(sessions);
 }
 
 /**
- * @brief 取当前选中行的会话 ID（存于第 0 列 Qt::UserRole）。
- * @return 会话 ID；未选中时返回 -1
+ * @brief 取当前选中行的子任务 UUID（存于第 0 列 Qt::UserRole）。
+ * @return 子任务 UUID；未选中时返回空字符串
  */
-int HistoryView::selectedSessionId() const
+QString HistoryView::selectedSubTaskId() const
 {
     auto sel = m_table->selectionModel()->selectedRows();
-    if (sel.isEmpty()) return -1;
+    if (sel.isEmpty()) return QString();
     auto *it = m_table->item(sel.first().row(), 0);
-    return it ? it->data(Qt::UserRole).toInt() : -1;
+    return it ? it->data(Qt::UserRole).toString() : QString();
 }
 
 /// 「查询」槽：回到第 1 页并重新加载。
@@ -218,42 +225,44 @@ void HistoryView::onResetClicked()
     reload();
 }
 
-/// 「查看详情」槽：校验选中行后加载会话并弹出 SessionDetailDialog。
+/// 「查看详情」槽：校验选中行后加载历史记录并弹出 SubTaskDetailDialog。
 void HistoryView::onDetailClicked()
 {
-    int id = selectedSessionId();
-    if (id < 0) {
+    const QString subTaskId = selectedSubTaskId();
+    if (subTaskId.isEmpty()) {
         QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
         return;
     }
-    TestSession *picked = m_hist->sessionById(id, this);
-    if (!picked) {
+    HistoryRecord record;
+    if (!m_hist->recordById(subTaskId, &record)) {
         QMessageBox::warning(this, "未找到", "无法读取该会话。");
         return;
     }
-    SessionDetailDialog dlg(picked, m_hist, m_rep, this);
+    SubTaskDetailDialog dlg(record, m_rep, this);
     dlg.exec();
-    picked->deleteLater();
 }
 
 /// 「导出选中」槽：弹保存对话框，将选中会话经 ReportService 导出为 PDF。
 void HistoryView::onExportSelectedClicked()
 {
-    int id = selectedSessionId();
-    if (id < 0) {
+    const QString subTaskId = selectedSubTaskId();
+    if (subTaskId.isEmpty()) {
         QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
         return;
     }
-    TestSession *picked = m_hist->sessionById(id, this);
-    if (!picked) return;
-    QString def = QString("session_%1_%2.pdf").arg(id).arg(picked->dutSn());
+    HistoryRecord record;
+    if (!m_hist->recordById(subTaskId, &record))
+        return;
+    const QString dut = record.relaySn.isEmpty()
+        ? QStringLiteral("DUT") : record.relaySn;
+    QString def = QString("subtask_%1_%2.pdf")
+                      .arg(subTaskId.left(8), dut);
     QString path = QFileDialog::getSaveFileName(this, "导出 PDF", def, "PDF (*.pdf)");
     if (!path.isEmpty()) {
-        bool ok = m_rep->exportPdf(id, path);
+        bool ok = m_rep->exportPdf(subTaskId, path);
         if (ok) QMessageBox::information(this, "导出成功", "已保存到\n" + path);
         else    QMessageBox::warning(this, "导出失败", "PDF 渲染失败。");
     }
-    picked->deleteLater();
 }
 
 /// 翻页槽：分页栏页码变化后重新加载当前页。

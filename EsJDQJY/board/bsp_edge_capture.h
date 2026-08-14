@@ -18,10 +18,10 @@ extern "C" {
 #endif
 
 /*
- * 比较器输出电平标准目前仍需上板确认。保持为0时，初始化函数拒绝配置GPIO，
- * 防止5V非容忍输入损坏MCU。确认H1接口为3.3V安全逻辑后改为1。
+ * 原理图H1后的U32/U33使用RS0108完成AVDD5V_2到IOVDD3V3电平转换，MCU侧
+ * 为3.3V安全逻辑，因此允许初始化比较器GPIO。上板仍需用逻辑分析仪核对极性。
  */
-#define BSP_EDGE_CAPTURE_CONFIG_INPUT_LEVEL_CONFIRMED  0U
+#define BSP_EDGE_CAPTURE_CONFIG_INPUT_LEVEL_CONFIRMED  1U
 
 /* TIMER1当前未被其他模块使用，固定作为比较器同步采样定时器。 */
 #define BSP_EDGE_CAPTURE_CONFIG_TIMER                  TIMER1

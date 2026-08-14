@@ -1,84 +1,213 @@
-#include "Database.h"
-#include <QCoreApplication>
-#include <QDir>
-
 /**
  * @file Database.cpp
- * @brief Database 类的实现，提供 SQLite 数据库连接的完整生命周期管理。
+ * @brief 应用级 SQLite 数据库连接管理（单例），负责打开/关闭 db 文件。
  */
+#include "Database.h"
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QStandardPaths>
+#include <QStringList>
+#include <QThread>
 
-Database *Database::instance()
-{
-    // C++11 保证静态局部变量线程安全初始化
-    static Database inst;
-    return &inst;
-}
+/** @brief 数据库文件名（不含路径）。 */
+static const QString kDbFile = QStringLiteral("jdqjy.db");
+static const QString kConnectionName = QStringLiteral("RelayTesterHost.MainDatabase");
 
 Database::Database(QObject *parent)
     : QObject(parent)
+    , m_db(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), kConnectionName))
+    , m_connectionName(kConnectionName)
+    , m_ownerThread(QThread::currentThread())
 {
 }
 
 Database::~Database()
 {
-    // 析构时自动关闭数据库连接，防止资源泄漏
     close();
+    m_db = QSqlDatabase();
+    QSqlDatabase::removeDatabase(m_connectionName);
 }
 
-/** @brief 打开数据库连接：已打开则直接复用，否则解析路径、确保目录存在后打开 SQLite。 */
+/**
+ * @brief 获取全局唯一 Database 实例。
+ * @return Database 单例指针（故意泄漏，避免 QApplication 析构后 static 析构触发 QSqlDatabase
+ *          "connection is still in use" 警告或崩溃）。
+ */
+Database *Database::instance()
+{
+    static Database *db = new Database; // NOLINT(cppcoreguidelines-owning-memory)
+    return db;
+}
+
+/**
+ * @brief 打开 SQLite 数据库，自动定位 db 文件路径，启用 WAL + 外键。
+ * @param path     数据库文件路径；空串则默认使用 AppDataLocation/jdqjy.db。
+ * @return 成功返回 true；失败时记录 lastError 并返回 false。
+ */
 bool Database::open(const QString &path)
 {
-    // 若数据库已打开，直接返回成功，避免重复初始化
-    if (m_db.isOpen())
-        return true;
+    if (!checkThread("open"))
+        return false;
 
-    // 确定数据库文件路径：使用传入路径，或默认应用目录下的 relay.db
-    QString dbPath = path;
-    if (dbPath.isEmpty())
-        dbPath = QDir(QCoreApplication::applicationDirPath()).filePath("relay.db");
+    m_lastError.clear();
+    QString databasePath = path;
+    if (path.isEmpty()) {
+        const QString directoryPath =
+            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        QDir directory(directoryPath);
+        if (!directory.exists() && !directory.mkpath(QStringLiteral("."))) {
+            setError(QStringLiteral("open"),
+                     tr("无法创建数据库目录：%1").arg(directoryPath));
+            return false;
+        }
+        databasePath = directory.filePath(kDbFile);
+    }
 
-    // 确保数据库文件所在目录存在，不存在则自动创建
-    QDir().mkpath(QFileInfo(dbPath).absolutePath());
+    if (m_db.isOpen()) {
+        if (QDir::cleanPath(m_db.databaseName()) == QDir::cleanPath(databasePath))
+            return true;
+        m_db.close();
+    }
 
-    // 添加 SQLite 数据库驱动并设置数据库文件名
-    m_db = QSqlDatabase::addDatabase("QSQLITE");
-    m_db.setDatabaseName(dbPath);
-    return m_db.open();
+    m_db.setDatabaseName(databasePath);
+    if (!m_db.open()) {
+        setError(QStringLiteral("open"), m_db.lastError().text());
+        return false;
+    }
+
+    const QStringList pragmas {
+        QStringLiteral("PRAGMA journal_mode=WAL"),
+        QStringLiteral("PRAGMA foreign_keys=ON"),
+        QStringLiteral("PRAGMA busy_timeout=5000")
+    };
+    for (const QString &pragma : pragmas) {
+        QSqlQuery query(m_db);
+        if (!query.exec(pragma)) {
+            setError(QStringLiteral("open/%1").arg(pragma), query.lastError().text());
+            m_db.close();
+            return false;
+        }
+    }
+
+    QSqlQuery foreignKeysQuery(m_db);
+    if (!foreignKeysQuery.exec(QStringLiteral("PRAGMA foreign_keys"))
+        || !foreignKeysQuery.next()
+        || foreignKeysQuery.value(0).toInt() != 1) {
+        setError(QStringLiteral("open/foreign_keys"),
+                 tr("SQLite 外键约束未成功启用"));
+        m_db.close();
+        return false;
+    }
+    return true;
 }
 
+/** @brief 关闭数据库连接。 */
 void Database::close()
 {
-    // 仅在数据库已打开状态下执行关闭，避免重复关闭异常
-    if (m_db.isOpen())
+    if (m_db.isValid() && m_db.isOpen())
         m_db.close();
 }
 
+/** @brief 返回数据库是否已成功打开。 */
 bool Database::isOpen() const
 {
-    return m_db.isOpen();
+    return m_db.isValid() && m_db.isOpen();
 }
 
-QSqlQuery Database::exec(const QString &sql)
-{
-    // 基于当前数据库连接创建查询对象并立即执行
-    QSqlQuery query(m_db);
-    query.exec(sql);
-    return query;
-}
-
-QSqlQuery Database::prepare(const QString &sql)
-{
-    // 基于当前数据库连接创建查询对象并预处理 SQL（支持占位符绑定）
-    QSqlQuery query(m_db);
-    query.prepare(sql);
-    return query;
-}
-
+/** @brief 返回最后一次数据库错误文本描述。 */
 QString Database::lastError() const
 {
-    return m_db.lastError().text();
+    if (!m_lastError.isEmpty())
+        return m_lastError;
+    return m_db.isValid() ? m_db.lastError().text() : tr("数据库连接无效");
 }
 
-bool Database::transaction() { return m_db.transaction(); }
-bool Database::commit()      { return m_db.commit(); }
-bool Database::rollback()    { return m_db.rollback(); }
+/**
+ * @brief 直接执行 SQL 语句并返回结果集。
+ * @param sql 待执行的 SQL 字符串。
+ * @return 执行后的 QSqlQuery 对象。
+ */
+QSqlQuery Database::exec(const QString &sql)
+{
+    if (!checkThread("exec") || !isOpen()) {
+        if (m_lastError.isEmpty())
+            setError(QStringLiteral("exec"), tr("数据库尚未打开"));
+        return QSqlQuery();
+    }
+    QSqlQuery query(m_db);
+    if (!query.exec(sql))
+        setError(QStringLiteral("exec"), query.lastError().text());
+    return query;
+}
+
+/**
+ * @brief 创建预处理 SQL 查询对象。
+ * @param sql 待预处理的 SQL 字符串（可含 ? 占位符）。
+ * @return 预处理后的 QSqlQuery 对象。
+ */
+QSqlQuery Database::prepare(const QString &sql)
+{
+    if (!checkThread("prepare") || !isOpen()) {
+        if (m_lastError.isEmpty())
+            setError(QStringLiteral("prepare"), tr("数据库尚未打开"));
+        return QSqlQuery();
+    }
+    QSqlQuery query(m_db);
+    if (!query.prepare(sql))
+        setError(QStringLiteral("prepare"), query.lastError().text());
+    return query;
+}
+
+/** @brief 开启事务。 */
+bool Database::transaction()
+{
+    if (!checkThread("transaction") || !isOpen())
+        return false;
+    if (!m_db.transaction()) {
+        setError(QStringLiteral("transaction"), m_db.lastError().text());
+        return false;
+    }
+    return true;
+}
+
+/** @brief 提交事务。 */
+bool Database::commit()
+{
+    if (!checkThread("commit") || !isOpen())
+        return false;
+    if (!m_db.commit()) {
+        setError(QStringLiteral("commit"), m_db.lastError().text());
+        return false;
+    }
+    return true;
+}
+
+/** @brief 回滚事务。 */
+bool Database::rollback()
+{
+    if (!checkThread("rollback") || !isOpen())
+        return false;
+    if (!m_db.rollback()) {
+        setError(QStringLiteral("rollback"), m_db.lastError().text());
+        return false;
+    }
+    return true;
+}
+
+bool Database::checkThread(const char *operation)
+{
+    if (QThread::currentThread() == m_ownerThread)
+        return true;
+    setError(QString::fromLatin1(operation),
+             tr("SQLite 连接只能在创建它的线程中使用"));
+    return false;
+}
+
+void Database::setError(const QString &operation, const QString &detail)
+{
+    m_lastError = tr("数据库操作“%1”失败：%2").arg(operation, detail);
+    qWarning().noquote() << "[Persist]" << m_lastError;
+}

@@ -2,7 +2,6 @@
     <qresource prefix="/">
         <file>qss/dark_industrial.qss</file>
         <file>qss/light.qss</file>
-        <file>report/templates/standard_report.html</file>
         <file>icons/app.ico</file>
         <file>icons/eye-open.svg</file>
         <file>icons/eye-closed.svg</file>

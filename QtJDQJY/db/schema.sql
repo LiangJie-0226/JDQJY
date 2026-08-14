@@ -71,13 +71,14 @@ CREATE INDEX IF NOT EXISTS idx_template_status  ON relay_template(status);
 -- ============================================================
 -- 测试指标基础定义表（字典级，全局唯一）
 --
--- item_bit 与测试项位编号对应（0~8）：
+-- item_bit 与测试项位编号对应（0~11）：
 --   0 线圈功率  1 线圈阻抗  2 吸合电压  3 保持电压  4 释放电压
---   5 接触电阻  6 吸合时间  7 释放时间  8 回跳时间
+--   5 接触电阻  6 吸合时间  7 释放时间  8 吸合回跳时间
+--   9 吸合断开时间  10 释放断开时间  11 释放回跳时间
 -- ============================================================
 CREATE TABLE IF NOT EXISTS template_item (
     template_item_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_bit         INTEGER NOT NULL UNIQUE,        -- 测试项位编号 0~8
+    item_bit         INTEGER NOT NULL UNIQUE,        -- 测试项位编号 0~11
     item_name        TEXT NOT NULL,                  -- 指标名称，如"吸合电压"
     unit             TEXT NOT NULL DEFAULT '',       -- 计量单位，如 V / mΩ / ms / W / Ω
     std_min          REAL,                           -- 默认标准范围下限（NULL=无限制）
@@ -89,7 +90,7 @@ CREATE TABLE IF NOT EXISTS template_item (
 -- ============================================================
 -- 继电器型号 ↔ 测试指标 关联配置表（中间表）
 --
--- 每个型号在此表中拥有 9~10 行配置（接触电阻 bit5 拆 NC/NO）。
+-- 每个型号最多拥有 12~13 行配置（接触电阻 bit5 拆 NC/NO）。
 -- 阈值（std_min/std_max）与启用/必测状态均为型号特定。
 -- ============================================================
 CREATE TABLE IF NOT EXISTS template_item_link (
@@ -208,12 +209,13 @@ CREATE TABLE IF NOT EXISTS sub_task (
     sub_task_id   TEXT     PRIMARY KEY,                -- UUID
     calib_task_id TEXT     NOT NULL,                   -- 关联 calib_task.calib_task_id
     test_case_id  INTEGER,                             -- 覆盖父任务测试案例（NULL=沿用父任务）
+    protocol_task_id INTEGER DEFAULT 0,                -- BACP 32位任务流水号，用于结果关联
     relay_sn      TEXT,                                -- 继电器铭牌序号
     slot          INTEGER  DEFAULT -1,                 -- 槽位（0基，对应板卡ID-1；-1=未绑定）
     cycle_count   INTEGER  DEFAULT 0,                  -- 实际已执行轮次数
     pass_count    INTEGER  DEFAULT 0,                  -- 合格轮次数
     fail_count    INTEGER  DEFAULT 0,                  -- 不合格轮次数
-    result        TEXT     DEFAULT 'PENDING',          -- PENDING / PASS / FAIL
+    result        TEXT     DEFAULT 'PENDING',          -- PENDING / PASS / FAIL / ABORTED
     fail_items    INTEGER  DEFAULT 0,                  -- 不合格项目位掩码（与 item_bit 对应）
     started_at    DATETIME,                            -- 开始时间
     finished_at   DATETIME,                            -- 结束时间
@@ -239,11 +241,16 @@ CREATE TABLE IF NOT EXISTS measure_record (
     sub_task_id       TEXT     NOT NULL,               -- 关联 sub_task.sub_task_id
     template_link_id  INTEGER,                         -- 关联 template_item_link.link_id（可空）
     cycle_no          INTEGER  NOT NULL,               -- 轮次序号（1/2/3…）
+    item_bit          INTEGER  DEFAULT -1,             -- 指标位编号0～11
+    channel           TEXT     NOT NULL DEFAULT '',    -- 指标通道：NC/NO/空
     item_name         TEXT     NOT NULL,               -- 指标名称快照，如"吸合电压"
     unit              TEXT     NOT NULL DEFAULT '',    -- 计量单位快照，如 V / mΩ / ms
     std_min_snap      REAL,                            -- 标准下限快照（NULL=无下限要求）
     std_max_snap      REAL,                            -- 标准上限快照（NULL=无上限要求）
     value             REAL,                            -- 实测值
+    valid             INTEGER  DEFAULT 1,              -- 1=测量有效，0=无有效采样
+    timestamp_us      INTEGER  DEFAULT 0,              -- MCU统一计时基准下的微秒时间戳
+    fault_flags       INTEGER  DEFAULT 0,              -- MCU采样/捕获/计算故障位图
     result            TEXT     DEFAULT 'PENDING',      -- PENDING / PASS / FAIL
     slot              INTEGER  DEFAULT -1,             -- 槽位（0基，对应板卡ID-1；-1=未绑定）
     created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,

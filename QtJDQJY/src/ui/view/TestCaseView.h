@@ -31,37 +31,37 @@ public:
     explicit TestCaseView(TestCaseService *svc, QWidget *parent = nullptr);
 
 public slots:
-    /// 重新拉取并刷新表格（按当前搜索/筛选/分页条件）
+    /** @brief 重新拉取并刷新表格（按当前搜索/筛选/分页条件）。 */
     void reload();
 
 private slots:
-    /// 新增案例：弹出编辑对话框并写入 DB
+    /** @brief 新增案例：弹出编辑对话框并写入 DB。 */
     void onAddClicked();
-    /// 编辑选中案例：加载后回填并落库
+    /** @brief 编辑选中案例：加载后回填并落库。 */
     void onEditClicked();
-    /// 删除选中案例：二次确认后删除
+    /** @brief 删除选中案例：二次确认后删除。 */
     void onDeleteClicked();
-    /// 查看选中案例详情（只读对话框）
+    /** @brief 查看选中案例详情（只读对话框）。 */
     void onViewClicked();
-    /// 下载空的 XML 案例模板到本地
+    /** @brief 下载空的 XML 案例模板到本地。 */
     void onDownloadTemplateClicked();
-    /// 上传 XML 文件并解析为新案例
+    /** @brief 上传 XML 文件并解析为新案例。 */
     void onUploadClicked();
-    /// 搜索框回车或清空：回到第 1 页并刷新
+    /** @brief 搜索框回车或清空：回到第 1 页并刷新。 */
     void onSearchEdited();
-    /// 状态筛选变更：回到第 1 页并刷新
+    /** @brief 状态筛选变更：回到第 1 页并刷新。 */
     void onFilterChanged();
-    /// 分页切换：刷新当前页
+    /** @brief 分页切换：刷新当前页。 */
     void onPageChanged(int page);
 
 private:
-    /// 构建标题行 + 玻璃面板 + 工具栏 + 分页表格
+    /** @brief 构建标题行 + 玻璃面板 + 工具栏 + 分页表格。 */
     void buildUi();
-    /// 返回当前选中行的案例 ID；无选中返回 -1
+    /** @brief 返回当前选中行的案例 ID；无选中返回 -1。 */
     int  selectedCaseId() const;
-    /// 取某行的案例 ID（序号列 UserRole 携带）
+    /** @brief 取某行的案例 ID（序号列 UserRole 携带）。 */
     int  caseIdAtRow(int row) const;
-    /// 查看详情弹窗
+    /** @brief 查看详情弹窗。 */
     void showCaseDetail(int id);
 
     TestCaseService *m_svc = nullptr;        ///< 案例业务服务

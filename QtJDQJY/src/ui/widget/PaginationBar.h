@@ -26,13 +26,13 @@ class PaginationBar : public QWidget
 public:
     explicit PaginationBar(QWidget *parent = nullptr);
 
-    /// 当前页码（1-based）。
+    /** @brief 当前页码（1-based）。 */
     int currentPage() const { return m_page; }
-    /// 每页条数。
+    /** @brief 每页条数。 */
     int pageSize() const { return m_pageSize; }
-    /// 总记录数。
+    /** @brief 总记录数。 */
     int totalCount() const { return m_total; }
-    /// 总页数（至少为 1）。
+    /** @brief 总页数（至少为 1）。 */
     int totalPages() const;
 
     /**
@@ -42,10 +42,10 @@ public:
     void setPageSize(int n);
 
 public slots:
-    /// 由视图查询完成后回调；保留当前页号但若超出范围会被钳制到末页
+    /** @brief 由视图查询完成后回调；保留当前页号但若超出范围会被钳制到末页。 */
     void setTotalCount(int total);
 
-    /// 主动切到指定页（不会触发 pageChanged，避免循环）
+    /** @brief 主动切到指定页（不会触发 pageChanged，避免循环）。 */
     void goToPage(int page);
 
 signals:

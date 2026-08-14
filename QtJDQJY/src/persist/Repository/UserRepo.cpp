@@ -1,68 +1,94 @@
 /**
  * @file UserRepo.cpp
- * @brief UserRepo 实现：user 表读写、SHA-256 密码散列与默认账号种子。
+ * @brief user 表 CRUD + 鉴权查询实现。
+ *
+ * Author : LiangJie
+ * Created: 2026-08-08
  */
 #include "UserRepo.h"
 #include "persist/Database.h"
+#include "persist/DaoHelper.h"
+#include "persist/TransactionGuard.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QSqlQuery>
+#include <QVariant>
 
-namespace {
-/// 将查询当前行按固定列序映射为 User 结构（列序见各 SELECT 语句）。
-User userFromQuery(const QSqlQuery &q)
-{
-    User u;
-    u.userId       = q.value(0).toInt();
-    u.username     = q.value(1).toString();
-    u.passwordHash = q.value(2).toString();
-    u.displayName  = q.value(3).toString();
-    u.role         = q.value(4).toString();
-    u.createdAt    = q.value(5).toString();
-    u.updatedAt    = q.value(6).toString();
-    u.lastLogin    = q.value(7).toString();
-    return u;
-}
-}
+// ========== 单例 ==========
 
-/// 计算字符串的 SHA-256 十六进制散列（用于密码存储）。
-static QString sha256(const QString &text)
-{
-    return QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex();
-}
-
+/**
+ * @brief Meyers 单例：第一次调用时构造，进程结束析构。
+ *
+ * 设计权衡：
+ *   - 不使用 std::call_once 显式同步（C++17 magic statics 已保证线程安全）
+ *   - 由于构造函数为 default，无线程局部状态泄漏风险
+ *   - 进程退出顺序未定义，但本类只持有公共 DB 句柄；DB::instance()
+ *     在其他静态析构时仍可用（Qt 自带 QtCore::QCoreApplication 静态析构兜底）
+ */
 UserRepo *UserRepo::instance()
 {
     static UserRepo inst;
     return &inst;
 }
 
+// ========== 静态行映射 & 工具 ==========
+
+namespace {
+
+/** @brief SHA-256 密码哈希（Hex 编码）；生产应使用 PBKDF2/bcrypt 等带盐算法。 */
+QString sha256(const QString &s)
+{
+    return QCryptographicHash::hash(s.toUtf8(), QCryptographicHash::Sha256).toHex();
+}
+
+/**
+ * @brief 把 SELECT 结果的当前行转换为 User 值对象（不做 new）。
+ *
+ * 注：User 是 POD 结构体（公开字段），无 setter，故采用直接赋值。
+ */
+User userFromQuery(const QSqlQuery &q)
+{
+    User u;
+    u.userId       = q.value("user_id").toInt();
+    u.username     = q.value("username").toString();
+    u.passwordHash = q.value("password_hash").toString();
+    u.displayName  = q.value("display_name").toString();
+    u.role         = q.value("role").toString();
+    u.createdAt    = q.value("created_at").toString();
+    u.updatedAt    = q.value("updated_at").toString();
+    u.lastLogin    = q.value("last_login").toString();
+    return u;
+}
+
+// bool01 见 persist/DaoHelper.h
+using DaoHelper::bool01;
+
+} // namespace
+
 User UserRepo::findByUsername(const QString &username) const
 {
-    // 使用预处理语句，防止 SQL 注入
-    auto q = Database::instance()->prepare(
-        "SELECT user_id, username, password_hash, display_name, role, "
-        "       created_at, updated_at, last_login "
-        "FROM user WHERE username=?");
-    q.addBindValue(username);
-    if (!q.exec() || !q.next()) return {};
-
-    return userFromQuery(q);
+    return DaoHelper::queryOne(Database::instance(),
+        "SELECT user_id, username, password_hash, display_name, role,"
+        "       created_at, updated_at, last_login"
+        " FROM user WHERE username=?",
+        QVariantList{username},
+        [](const QSqlQuery &q) -> User {
+            return userFromQuery(q);
+        });
 }
 
 QList<User> UserRepo::findAll() const
 {
-    QList<User> users;
-    auto q = Database::instance()->prepare(
-        "SELECT user_id, username, password_hash, display_name, role, "
-        "       created_at, updated_at, last_login "
-        "FROM user "
-        "ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, username");
-    if (!q.exec()) return users;
-
-    while (q.next())
-        users.append(userFromQuery(q));
-    return users;
+    return DaoHelper::queryRows(Database::instance(),
+        "SELECT user_id, username, password_hash, display_name, role,"
+        "       created_at, updated_at, last_login"
+        " FROM user"
+        " ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, username",
+        {},
+        [](const QSqlQuery &q) -> User {
+            return userFromQuery(q);
+        });
 }
 
 bool UserRepo::createUser(const QString &username,
@@ -71,92 +97,101 @@ bool UserRepo::createUser(const QString &username,
                           const QString &role)
 {
     const QString now = QDateTime::currentDateTime().toString(Qt::ISODate);
-    auto q = Database::instance()->prepare(
-        "INSERT INTO user "
-        "(username, password_hash, display_name, role, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)");
-    q.addBindValue(username.trimmed());
-    q.addBindValue(sha256(password));
-    q.addBindValue(displayName.trimmed());
-    q.addBindValue(role);
-    q.addBindValue(now);
-    q.addBindValue(now);
-    return q.exec();
+    QVariantList binds {
+        username.trimmed(), sha256(password), displayName.trimmed(),
+        role, now, now
+    };
+    return DaoHelper::execInsert(Database::instance(),
+        "INSERT INTO user"
+        " (username, password_hash, display_name, role, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)", binds) >= 0;
 }
 
+bool UserRepo::updateLastLogin(int userId)
+{
+    const QString now = QDateTime::currentDateTime().toString(Qt::ISODate);
+    return DaoHelper::execUpdate(Database::instance(),
+        "UPDATE user SET last_login=?, updated_at=? WHERE user_id=?",
+        QVariantList{now, now, userId});
+}
+
+/**
+ * @brief 更新显示名、角色；password 非空时同时重置密码（哈希存储）。
+ *
+ * 有意保留原始 prepare 模式：需要判断 numRowsAffected == 1 区分"用户不存在"与"更新失败"，
+ * DaoHelper::execUpdate 只返回 bool，无法表达该语义。
+ */
 bool UserRepo::updateUser(int userId,
                           const QString &displayName,
                           const QString &role,
                           const QString &password)
 {
     const QString now = QDateTime::currentDateTime().toString(Qt::ISODate);
-    if (password.isEmpty()) {
-        // 不重置密码的分支；WHERE 排除内置 admin，防止默认管理员被改名或降权
-        auto q = Database::instance()->prepare(
-            "UPDATE user "
-            "SET display_name=?, role=?, updated_at=? "
-            "WHERE user_id=? AND username<>'admin'");
-        q.addBindValue(displayName.trimmed());
-        q.addBindValue(role);
-        q.addBindValue(now);
-        q.addBindValue(userId);
-        return q.exec() && q.numRowsAffected() > 0;
+    QString sqlText = "UPDATE user SET display_name=?, role=?, updated_at=?";
+    QVariantList binds { displayName.trimmed(), role, now };
+    if (!password.isEmpty()) {
+        sqlText += ", password_hash=?";
+        binds << sha256(password);
     }
+    sqlText += " WHERE user_id=?";
+    binds << userId;
 
-    // password 非空：同时重置密码散列；同样保护内置 admin
-    auto q = Database::instance()->prepare(
-        "UPDATE user "
-        "SET display_name=?, role=?, password_hash=?, updated_at=? "
-        "WHERE user_id=? AND username<>'admin'");
-    q.addBindValue(displayName.trimmed());
-    q.addBindValue(role);
-    q.addBindValue(sha256(password));
-    q.addBindValue(now);
-    q.addBindValue(userId);
-    return q.exec() && q.numRowsAffected() > 0;
+    auto q = Database::instance()->prepare(sqlText);
+    for (const auto &v : binds) q.addBindValue(v);
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("UPDATE_USER"), sqlText, q);
+        return false;
+    }
+    if (q.numRowsAffected() != 1) {
+        qDebug() << "UserRepo::updateUser: 未命中 user_id=" << userId;
+        return false;
+    }
+    return true;
 }
 
 bool UserRepo::deleteUser(int userId)
 {
-    // WHERE 排除内置 admin，保证默认管理员账号不可删除
-    auto q = Database::instance()->prepare(
-        "DELETE FROM user WHERE user_id=? AND username<>'admin'");
+    auto q = Database::instance()->prepare("DELETE FROM user WHERE user_id=?");
     q.addBindValue(userId);
-    return q.exec() && q.numRowsAffected() > 0;
+    if (!q.exec()) {
+        DaoHelper::logQueryError(QStringLiteral("DELETE_USER"), q.lastQuery(), q);
+        return false;
+    }
+    return q.numRowsAffected() == 1;
 }
 
-bool UserRepo::updateLastLogin(int userId)
-{
-    auto q = Database::instance()->prepare(
-        "UPDATE user SET last_login=?, updated_at=? WHERE user_id=?");
-    const QString now = QDateTime::currentDateTime().toString(Qt::ISODate);
-    q.addBindValue(now);
-    q.addBindValue(now);
-    q.addBindValue(userId);
-    return q.exec();
-}
-
+/** @brief 首次启动时插入默认 admin/operator；存在则跳过。 */
 void UserRepo::seedDefaultUsers()
 {
-    struct SeedEntry {
-        const char *username;
-        const char *password;
-        const char *displayName;
-        const char *role;
-    };
-    static const SeedEntry seeds[] = {
-        { "admin",    "admin123",    "管理员", "admin"    },
-        { "operator", "operator123", "操作员", "operator" },
-    };
-    for (const auto &s : seeds) {
-        auto q = Database::instance()->prepare(
-            "INSERT OR IGNORE INTO user "
-            "(username, password_hash, display_name, role) "
-            "VALUES (?, ?, ?, ?)");
-        q.addBindValue(QString(s.username));
-        q.addBindValue(sha256(QString(s.password)));
-        q.addBindValue(QString(s.displayName));
-        q.addBindValue(QString(s.role));
-        q.exec();
+    TransactionGuard tx(Database::instance());
+    if (!tx) {
+        qWarning() << "UserRepo::seedDefaultUsers: failed to begin transaction";
+        return;
     }
+    // admin
+    if (DaoHelper::execInsert(Database::instance(),
+            "INSERT OR IGNORE INTO user"
+            " (username, password_hash, display_name, role, created_at, updated_at)"
+            " VALUES ('admin', ?, '系统管理员', 'admin', ?, ?)",
+            QVariantList{sha256("admin"),
+                         QDateTime::currentDateTime().toString(Qt::ISODate),
+                         QDateTime::currentDateTime().toString(Qt::ISODate)}) < 0)
+    {
+        tx.rollback();
+        return;
+    }
+    // operator
+    if (DaoHelper::execInsert(Database::instance(),
+            "INSERT OR IGNORE INTO user"
+            " (username, password_hash, display_name, role, created_at, updated_at)"
+            " VALUES ('operator', ?, '默认操作员', 'operator', ?, ?)",
+            QVariantList{sha256("operator"),
+                         QDateTime::currentDateTime().toString(Qt::ISODate),
+                         QDateTime::currentDateTime().toString(Qt::ISODate)}) < 0)
+    {
+        tx.rollback();
+        return;
+    }
+    if (!tx.commit())
+        qWarning() << "UserRepo::seedDefaultUsers: commit failed";
 }

@@ -1,14 +1,13 @@
+/**
+ * @file AuthService.h
+ * @brief 登录认证与用户管理服务（单例）。
+ */
 #ifndef AUTHSERVICE_H
 #define AUTHSERVICE_H
 
 #include <QObject>
 #include <QList>
 #include "model/User.h"
-
-/**
- * @file AuthService.h
- * @brief 登录认证与用户管理服务（单例）。
- */
 
 /**
  * @class AuthService
@@ -21,7 +20,7 @@ class AuthService : public QObject
 {
     Q_OBJECT
 public:
-    /// 获取全局单例。
+    /** @brief 获取全局单例。 */
     static AuthService *instance();
 
     /**
@@ -32,17 +31,17 @@ public:
      */
     User login(const QString &username, const QString &password);
 
-    /// 注销当前用户并发射 loggedOut（未登录时为空操作）。
+    /** @brief 注销当前用户并发射 loggedOut（未登录时为空操作）。 */
     void logout();
 
-    /// 当前登录用户（未登录时返回无效 User）。
+    /** @brief 当前登录用户（未登录时返回无效 User）。 */
     const User &currentUser() const { return m_currentUser; }
 
-    /// 计算明文密码的 SHA-256 哈希（小写十六进制）。
+    /** @brief 计算明文密码的 SHA-256 哈希（小写十六进制）。 */
     static QString hashPassword(const QString &plaintext);
 
     // ===== 用户管理（转发 UserRepo；内置 admin 保护规则由 Repo 保证） =====
-    /// 全部用户列表。
+    /** @brief 全部用户列表。 */
     QList<User> allUsers() const;
     /**
      * @brief 新建用户。
@@ -64,7 +63,7 @@ public:
      */
     bool updateUser(int userId, const QString &displayName,
                     const QString &role, const QString &password = QString());
-    /// 删除用户（内置 admin 由 Repo 保护不可删）。
+    /** @brief 删除用户（内置 admin 由 Repo 保护不可删）。 */
     bool deleteUser(int userId);
 
 signals:

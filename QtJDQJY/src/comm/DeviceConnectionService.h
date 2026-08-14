@@ -1,18 +1,3 @@
-#ifndef DEVICECONNECTIONSERVICE_H
-#define DEVICECONNECTIONSERVICE_H
-
-/* QObject提供连接状态信号和对象生命周期管理。 */
-#include <QObject>
-#include <QByteArray>
-/* QString用于向界面上报可读的监听或套接字错误信息。 */
-#include <QString>
-/* QMap用于按QTcpSocket指针索引多路嵌入式客户端。 */
-#include <QMap>
-/* 引入多客户端TCP服务端链路（与本文件同目录）。 */
-#include "TcpLink.h"
-/* 内嵌会话需要 BacpHeartbeatCodec 完整类型。 */
-#include "protocol/BacpHeartbeatCodec.h"
-
 /**
  * @file DeviceConnectionService.h
  * @brief Qt多客户端连接管理服务。
@@ -21,6 +6,28 @@
  * 每个客户端独立维护一路 BacpHeartbeatCodec 会话，按嵌入式心跳帧上报的
  * 设备号(0..N-1) 路由到对应槽位；信号全部携带 slot 以区分不同设备。
  * 内置 BacpHeartbeatCodec 自动应答嵌入式 BACP 心跳，不解析业务协议。
+ */
+#ifndef DEVICECONNECTIONSERVICE_H
+#define DEVICECONNECTIONSERVICE_H
+
+#include <QObject>
+#include <QByteArray>
+#include <QString>
+#include <QMap>
+#include "TcpLink.h"
+#include "protocol/BacpHeartbeatCodec.h"
+
+/**
+ * @brief Qt多客户端连接管理服务。
+ *
+ * @section threading 线程模型
+ * - **通信线程**：m_link（TcpLink）运行于独立的 m_thread，负责 TCP 监听与套接字 I/O。
+ * - **主线程**：本对象的公共 API（sendRawData/isConnected 等）和所有私槽
+ *   （onClientConnected 等）均在主线程执行；跨线程信号通过 Qt::AutoConnection
+ *   自动排队。
+ * - **m_clients 线程安全**：仅主线程访问（私槽 + 公共查询接口），无需额外加锁。
+ * - **sendRawData** 可从任意线程调用：内部 writeToSocket 在非通信线程中
+ *   通过 BlockingQueuedConnection 将写入委托给通信线程。
  */
 class DeviceConnectionService final : public QObject
 {
@@ -46,6 +53,8 @@ public:
      * @brief 向指定 slot 的已连接嵌入式客户端发送原始二进制数据。
      * @param slot 设备槽位（0..N-1，由嵌入式心跳帧上报的设备号决定）。
      * @param data 待发送字节。
+     * @note 线程安全：可从任意线程调用；内部 writeToSocket 在非通信线程中
+     *       自动通过 BlockingQueuedConnection 跨线程写入。
      */
     bool sendRawData(int slot, const QByteArray &data);
     /** @brief 返回服务端是否正在监听。 */
@@ -87,12 +96,22 @@ private:
 
     /** @brief 根据 socket 找到已连接槽位，未识别时返回 -1。 */
     int slotOf(QTcpSocket *socket) const;
+    /**
+     * @brief 在 TcpLink 所属通信线程中写入数据。
+     *
+     * 已在通信线程 → 直接调用 m_link->write()。
+     * 在其他线程   → 通过 BlockingQueuedConnection 将 lambda 投递到通信线程同步等待结果。
+     *
+     * @note QTcpSocket 非线程安全，禁止跨线程直写；本函数封装了线程调度逻辑。
+     */
+    bool writeToSocket(QTcpSocket *socket, const QByteArray &data);
     /** @brief 停止监听并回收所有客户端会话。 */
     void stopAll();
 
     TcpLink *m_link = nullptr;          ///< 多客户端 TCP 服务端链路，运行在独立线程。
     QThread *m_thread = nullptr;        ///< TCP 监听和套接字事件线程。
-    QMap<QTcpSocket *, ClientSession> m_clients;  ///< 按 socket 索引的多路客户端会话。
+    /** @brief 按 socket 索引的多路客户端会话；仅主线程访问，无需锁。 */
+    QMap<QTcpSocket *, ClientSession> m_clients;
     quint16 m_listenPort = 0U;         ///< 当前实际监听端口。
 };
 

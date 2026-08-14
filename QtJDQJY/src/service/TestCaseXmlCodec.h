@@ -23,10 +23,17 @@ class TestCase;
 class TestCaseXmlCodec
 {
 public:
-    /// 读取空白模板（占位符保留字面），用于"下载模板"按钮。
+    /**
+     * @brief 读取空白模板（占位符保留字面），用于"下载模板"按钮。
+     * @return 模板 XML 字符串。
+     */
     static QString loadEmptyTemplate();
 
-    /// 用 TestCase 字段渲染模板，得到完整 XML。
+    /**
+     * @brief 用 TestCase 字段渲染模板，得到完整 XML。
+     * @param tc 预填充的 TestCase 对象。
+     * @return 渲染后的完整 XML 字符串。
+     */
     static QString renderFromTestCase(const TestCase *tc);
 
     /**
@@ -39,10 +46,16 @@ public:
     static bool parse(const QByteArray &data, TestCase *out, QString *errMsg);
 
 private:
-    /// 解析当前模板目录，确保返回的目录存在（不存在则创建）。
+    /**
+     * @brief 解析当前模板目录，确保返回的目录存在（不存在则创建）。
+     * @return 模板文件所在目录路径。
+     */
     static QString resolveTemplateDir();
 
-    /// 内置兜底模板内容（外部模板文件缺失时使用）。
+    /**
+     * @brief 内置兜底模板内容（外部模板文件缺失时使用）。
+     * @return 默认模板 XML 字符串。
+     */
     static QString builtinFallbackTemplate();
 };
 

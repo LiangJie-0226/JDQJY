@@ -2,9 +2,9 @@
  * @file SystemConfigAuditRepo.h
  * @brief system_config_audit 表数据访问对象（决策 3B 关键 key 变更审计）。
  *
- * 作者：LiangJie
- * 创建时间：2026-04-29
- * 修改时间：2026-04-29
+ * Author : LiangJie
+ * Created: 2026-04-29
+ * Updated: 2026-04-29
  */
 #ifndef SYSTEMCONFIGAUDITREPO_H
 #define SYSTEMCONFIGAUDITREPO_H
@@ -21,7 +21,14 @@
 class SystemConfigAuditRepo
 {
 public:
-    /// 写一条审计记录（仅在 key 属于 criticalKeys 且 oldValue != newValue 时调用）
+    /**
+     * @brief 写一条审计记录（仅在 key 属于 criticalKeys 且 oldValue != newValue 时调用）。
+     * @param key       配置键名。
+     * @param oldValue  旧值。
+     * @param newValue  新值。
+     * @param changedBy 变更人（操作员用户名）。
+     * @return 写入成功返回 true。
+     */
     static bool append(const QString &key,
                        const QString &oldValue,
                        const QString &newValue,

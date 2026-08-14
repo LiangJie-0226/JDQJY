@@ -1,35 +1,44 @@
 /**
  * @file HistoryService.h
- * @brief 历史记录业务服务（分页 + 多条件搜索）。
+ * @brief 历史记录业务服务（基于 calib_task / sub_task 新任务表）。
  */
 #ifndef HISTORYSERVICE_H
 #define HISTORYSERVICE_H
 
-#include <QObject>
-#include <QList>
-#include <QString>
 #include <QDateTime>
+#include <QList>
+#include <QObject>
+#include <QString>
 
-class TestSession;
-class Measurement;
-
-/// 搜索条件结构（避免参数列表过长）
+/** @brief 历史查询条件。 */
 struct HistoryQuery {
-    QString dutSn;         ///< 被测品 SN（空 = 不过滤）
-    QString dutLot;        ///< 批次号（空 = 不过滤）
-    QDateTime from;        ///< 开始时间下限（无效 = 不限）
-    QDateTime to;          ///< 开始时间上限（无效 = 不限）
-    QString result;        ///< "PASS" / "FAIL" / 空 = 全部
-    int page = 1;          ///< 页码（1 基）
-    int pageSize = 20;     ///< 每页条数
+    QString dutSn;          ///< 被测继电器 SN（匹配 sub_task.relay_sn）。
+    QString dutLot;         ///< 批次/任务号（匹配 calib_task.task_no）。
+    QDateTime from;         ///< 开始时间下限。
+    QDateTime to;           ///< 开始时间上限。
+    QString result;         ///< PASS / FAIL / ABORTED / 空 = 全部。
+    int page = 1;
+    int pageSize = 20;
+};
+
+/** @brief 历史列表行：一个 sub_task 对应一只被测继电器。 */
+struct HistoryRecord {
+    QString subTaskId;      ///< sub_task UUID。
+    QString calibTaskId;    ///< calib_task UUID。
+    QString taskNo;         ///< 批次任务号。
+    QString relayModel;     ///< 型号快照。
+    QString operatorName;   ///< 操作员。
+    QString relaySn;        ///< 被测继电器 SN。
+    int slot = -1;          ///< 0 基槽位。
+    QString result;         ///< PENDING / PASS / FAIL / ABORTED。
+    QDateTime startedAt;
+    QDateTime finishedAt;
 };
 
 /**
- * @class HistoryService
- * @brief 历史记录业务服务（分页 + 多条件搜索）。
+ * @brief 历史记录业务服务。
  *
- * 面向历史查询页，统一转发 SessionRepo / ResultRepo，
- * UI 不直接访问持久层。
+ * 面向校验报告页，统一转发 SubTaskRepo 的批次联表查询；UI 不直接访问持久层。
  */
 class HistoryService : public QObject
 {
@@ -37,17 +46,14 @@ class HistoryService : public QObject
 public:
     explicit HistoryService(QObject *parent = nullptr);
 
-    /// 按条件分页查询会话列表（按开始时间降序）
-    QList<TestSession *> search(const HistoryQuery &q, QObject *parent = nullptr);
+    /** @brief 按条件分页查询历史记录（按开始时间降序）。 */
+    QList<HistoryRecord> search(const HistoryQuery &q) const;
 
-    /// 同条件下的总记录数
-    int totalCount(const HistoryQuery &q);
+    /** @brief 同条件下总记录数。 */
+    int totalCount(const HistoryQuery &q) const;
 
-    /// 单个会话的全部测量记录（用于详情/报告）
-    QList<Measurement *> resultsOf(int sessionId, QObject *parent = nullptr);
-
-    /// 按 ID 取单个会话（用于详情/导出前校验，UI 不直接访问 SessionRepo）
-    TestSession *sessionById(int id, QObject *parent = nullptr);
+    /** @brief 按 sub_task UUID 取单条历史记录。 */
+    bool recordById(const QString &subTaskId, HistoryRecord *out) const;
 };
 
 #endif // HISTORYSERVICE_H

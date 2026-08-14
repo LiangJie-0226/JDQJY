@@ -8,6 +8,7 @@
 #include "RelayWorkstationCard.h"
 
 #include "ui/Theme.h"
+#include <QDebug>
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -123,6 +124,7 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     setObjectName(QStringLiteral("RelayWorkstationCard"));
     setProperty("selected", false);
     setProperty("state", QStringLiteral("idle"));
+    setProperty("connected", false);
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
@@ -132,11 +134,18 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
 
     auto *header = new QHBoxLayout();
     header->setSpacing(6);
+
+    // 连接指示灯：8x8 圆点，绿=在线，灰=离线
+    m_ledLabel = new QLabel(this);
+    m_ledLabel->setObjectName(QStringLiteral("WorkstationLed"));
+    m_ledLabel->setFixedSize(8, 8);
+
     auto *slotLabel = new QLabel(QStringLiteral("#%1").arg(slotIndex + 1), this);
     slotLabel->setObjectName(QStringLiteral("WorkstationSlot"));
     m_stateLabel = new QLabel(QStringLiteral("未识别"), this);
     m_stateLabel->setObjectName(QStringLiteral("WorkstationState"));
     m_stateLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    header->addWidget(m_ledLabel);
     header->addWidget(slotLabel);
     header->addStretch(1);
     header->addWidget(m_stateLabel);
@@ -289,7 +298,7 @@ void RelayWorkstationCard::setRelay(const QString &model,
                       QStringLiteral("指标：—"));
 
     setRecognized(true);
-    setState(State::Idle, QStringLiteral("已匹配 · 方案已加载"));
+    setState(State::Idle, QStringLiteral("待校验"));
 }
 
 /**
@@ -347,6 +356,16 @@ void RelayWorkstationCard::setRelayTypes(const QStringList &models)
 }
 
 /**
+ * @brief 同时启用或禁用继电器型号和测试案例选择器。
+ * @param enabled true允许编辑；false用于校验、等待应答和任务执行期间锁定配置。
+ */
+void RelayWorkstationCard::setSelectionEnabled(bool enabled)
+{
+    m_typeCombo->setEnabled(enabled);
+    m_planCombo->setEnabled(enabled);
+}
+
+/**
  * @brief 透传吸合状态给内部示意图。
  * @param energized true 吸合，false 释放
  */
@@ -390,5 +409,30 @@ void RelayWorkstationCard::refreshStyle()
     style()->polish(this);
     m_stateLabel->style()->unpolish(m_stateLabel);
     m_stateLabel->style()->polish(m_stateLabel);
+    m_ledLabel->style()->unpolish(m_ledLabel);
+    m_ledLabel->style()->polish(m_ledLabel);
     update();
+}
+
+/**
+ * @brief 更新卡片的嵌入式板卡TCP连接状态。
+ * @param connected true=在线有心跳，false=离线/超时
+ *
+ * 驱动两个视觉变化：
+ * 1. 卡片 dynamic property \"connected\" → QSS 边框外发光（绿/无）
+ * 2. 头部指示灯 QLabel#WorkstationLed → 绿点/灰点
+ */
+void RelayWorkstationCard::setConnected(bool connected)
+{
+    if (m_connected == connected)
+        return;
+    m_connected = connected;
+    setProperty("connected", connected);
+    m_ledLabel->setProperty("connected", connected);
+    refreshStyle();
+
+    qDebug().noquote()
+        << QStringLiteral("[Card] setConnected slot=%1 boardId=%2 connected=%3")
+               .arg(m_slotIndex).arg(m_slotIndex + 1)
+               .arg(connected ? QStringLiteral("true → 绿灯") : QStringLiteral("false → 灰灯"));
 }

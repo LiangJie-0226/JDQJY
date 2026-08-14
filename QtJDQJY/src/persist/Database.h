@@ -1,13 +1,3 @@
-#ifndef DATABASE_H
-#define DATABASE_H
-
-#include <QObject>
-#include <QSqlDatabase>
-#include <QSqlQuery>
-#include <QSqlError>
-#include <QString>
-#include <memory>
-
 /**
  * @file Database.h
  * @brief 应用程序 SQLite 数据库连接管理类（单例模式）。
@@ -15,6 +5,16 @@
  * 封装 Qt SQL 模块的数据库操作，提供数据库打开、关闭、SQL 执行
  * 及预处理语句准备等功能。所有持久层 Repository 均通过该类访问数据库。
  */
+#ifndef DATABASE_H
+#define DATABASE_H
+
+#include <QObject>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QString>
+#include <QThread>
+
 class Database : public QObject
 {
     Q_OBJECT
@@ -24,10 +24,10 @@ public:
 
     /**
      * @brief 打开 SQLite 数据库文件。
-     * @param path 数据库文件路径；若为空则默认使用应用目录下的 relay.db。
-     * @return 打开成功返回 true，否则返回 false。
+     * @param path 数据库文件路径；若为空则默认使用应用 AppDataLocation 下的 jdqjy.db。
+     * @return 打开并完成 SQLite 参数配置后返回 true，否则返回 false。
      */
-    bool open(const QString &path);
+    bool open(const QString &path = QString());
 
     /** @brief 关闭当前数据库连接。 */
     void close();
@@ -49,7 +49,7 @@ public:
      */
     QSqlQuery prepare(const QString &sql);
 
-    /** @brief 获取最近一次数据库错误描述。 */
+    /** @brief 获取最近一次数据库或连接管理错误描述。 */
     QString lastError() const;
 
     /** @brief 开启事务（SQLite 嵌套事务不支持，由调用方保证不嵌套）。 */
@@ -63,7 +63,16 @@ private:
     explicit Database(QObject *parent = nullptr);
     ~Database();
 
-    QSqlDatabase m_db;  ///< Qt SQL 数据库连接实例
+    /** @brief 检查调用线程是否与数据库连接所属线程一致。 */
+    bool checkThread(const char *operation);
+
+    /** @brief 记录最近一次错误，并统一输出持久层诊断日志。 */
+    void setError(const QString &operation, const QString &detail);
+
+    QSqlDatabase m_db;             ///< 使用命名连接保存的 Qt SQL 值类型句柄。
+    QString m_connectionName;      ///< 命名连接名称，用于安全移除连接。
+    QString m_lastError;           ///< 最近一次包含操作上下文的错误信息。
+    QThread *m_ownerThread = nullptr; ///< SQLite 连接所属线程。
 };
 
 #endif // DATABASE_H

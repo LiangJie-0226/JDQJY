@@ -1,8 +1,3 @@
-#ifndef SCHEMA_H
-#define SCHEMA_H
-
-#include <QStringList>
-
 /**
  * @file Schema.h
  * @brief 数据库结构定义类。
@@ -11,6 +6,10 @@
  * 供 Database 初始化时调用。建表语句使用 IF NOT EXISTS 幂等执行；
  * 旧结构迁移统一收敛在 ensureInitialized() 中，是数据库初始化的唯一入口。
  */
+#ifndef SCHEMA_H
+#define SCHEMA_H
+
+#include <QStringList>
 class Schema
 {
 public:

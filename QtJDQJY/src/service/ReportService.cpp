@@ -1,33 +1,50 @@
 /**
  * @file ReportService.cpp
- * @brief ReportService 实现：纯字符串模板替换 + QPrinter PDF 导出。
- *
- * 技术要点：
- * 1. HTML 模板以内置静态字符串形式存在，通过 {{key}} 占位符注入数据。
- * 2. 数据层自动调用 SessionRepo::getById() 与 ResultRepo::queryBySession() 获取。
- * 3. 阈值判定采用硬编码标准（与 StandardCompareWidget 一致），后续可接入 relay_template。
- * 4. PDF 输出使用 QTextDocument + QPrinter，无需外部依赖。
+ * @brief ReportService 实现：基于 sub_task / measure_record 生成报告。
  */
 #include "ReportService.h"
-#include "model/TestSession.h"
-#include "model/Measurement.h"
-#include "persist/Repository/SessionRepo.h"
-#include "persist/Repository/ResultRepo.h"
+
+#include "model/MeasureRecord.h"
+#include "persist/Repository/MeasureRecordRepo.h"
+#include "persist/Repository/SubTaskRepo.h"
 #include "util/Settings.h"
 
 #include <QDateTime>
-#include <QFileInfo>
-#include <QDir>
-#include <QTextDocument>
-#include <QPrinter>
-#include <QPageSize>
-#include <QPageLayout>
-#include <QMarginsF>
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
+#include <QMarginsF>
+#include <QPageLayout>
+#include <QPageSize>
+#include <QPrinter>
+#include <QTextDocument>
+#include <QVariantMap>
 
-// ------------------------------------------------------------------
-// 内置 HTML 模板
-// ------------------------------------------------------------------
+namespace {
+
+/** @brief 报告表格内使用的空值文本。 */
+QString dash()
+{
+    return QStringLiteral("—");
+}
+
+/** @brief 可选阈值格式化为“下限 ~ 上限”。 */
+QString rangeText(const std::optional<double> &minimum,
+                  const std::optional<double> &maximum)
+{
+    if (!minimum.has_value() && !maximum.has_value())
+        return dash();
+    const QString min = minimum.has_value()
+        ? QString::number(minimum.value(), 'g', 8)
+        : dash();
+    const QString max = maximum.has_value()
+        ? QString::number(maximum.value(), 'g', 8)
+        : dash();
+    return QStringLiteral("%1 ~ %2").arg(min, max);
+}
+
+} // namespace
+
 static const char *s_htmlTemplate = R"templateStr(<!DOCTYPE html>
 <html>
 <head>
@@ -59,33 +76,23 @@ th { background: #f2f2f2; font-weight: bold; }
   <div class="section">
     <h2>一、基本信息</h2>
     <table>
-      <tr><td>被测型号</td><td>{{modelName}}</td><td>DUT SN</td><td>{{dutSn}}</td></tr>
-      <tr><td>批次号</td><td>{{dutLot}}</td><td>测试时间</td><td>{{testTime}}</td></tr>
-      <tr><td>环境温度</td><td>{{temp}}°C</td><td>湿度</td><td>{{humidity}}%RH</td></tr>
-      <tr><td>测试结论</td><td colspan="3" class="{{resultClass}}">{{overallResult}}</td></tr>
+      <tr><td>任务号</td><td>{{taskNo}}</td><td>被测型号</td><td>{{modelName}}</td></tr>
+      <tr><td>DUT SN</td><td>{{dutSn}}</td><td>槽位</td><td>{{slot}}</td></tr>
+      <tr><td>操作员</td><td>{{operator}}</td><td>开始时间</td><td>{{startedAt}}</td></tr>
+      <tr><td>结束时间</td><td>{{finishedAt}}</td><td>测试结论</td><td class="{{resultClass}}">{{overallResult}}</td></tr>
     </table>
   </div>
 
   <div class="section">
-    <h2>二、线圈参数</h2>
+    <h2>二、测量明细</h2>
     <table>
-      <tr><th>参数</th><th>实测值</th><th>标准范围</th><th>判定</th></tr>
-      <tr><td>线圈电阻</td><td>{{coilR}}</td><td>{{coilRStd}}</td><td class="{{coilRClass}}">{{coilRVerdict}}</td></tr>
-      <tr><td>吸合电压</td><td>{{pickupV}}</td><td>{{pickupVStd}}</td><td class="{{pickupVClass}}">{{pickupVVerdict}}</td></tr>
-      <tr><td>释放电压</td><td>{{releaseV}}</td><td>{{releaseVStd}}</td><td class="{{releaseVClass}}">{{releaseVVerdict}}</td></tr>
+      <tr><th>指标</th><th>通道</th><th>轮次</th><th>实测值</th><th>标准范围</th><th>判定</th></tr>
+      {{measureRows}}
     </table>
   </div>
 
   <div class="section">
-    <h2>三、触点参数（每对）</h2>
-    <table>
-      <tr><th>触点</th><th>触点电压</th><th>触点电阻</th><th>动作时间</th><th>判定</th></tr>
-      {{contactTableRows}}
-    </table>
-  </div>
-
-  <div class="section">
-    <h2>四、签章区</h2>
+    <h2>三、签章区</h2>
     <table class="sign-table">
       <tr><td>测试员：___________</td><td style="text-align:right;">日期：___________</td></tr>
       <tr><td>审核员：___________</td><td style="text-align:right;">日期：___________</td></tr>
@@ -95,257 +102,127 @@ th { background: #f2f2f2; font-weight: bold; }
 </html>
 )templateStr";
 
-// ------------------------------------------------------------------
-// 构造
-// ------------------------------------------------------------------
-ReportService::ReportService(QObject *parent) : QObject(parent) {}
-
-// ------------------------------------------------------------------
-// 生成报告编号
-// ------------------------------------------------------------------
-QString ReportService::generateReportId()
+ReportService::ReportService(QObject *parent)
+    : QObject(parent)
 {
-    QDateTime now = QDateTime::currentDateTime();
-    return QStringLiteral("RPT-%1-%2")
-        .arg(now.toString(QStringLiteral("yyyyMMdd-hhmmss")))
-        .arg(now.toMSecsSinceEpoch() % 1000, 3, 10, QChar('0'));
 }
 
-// ------------------------------------------------------------------
-// 加载内置模板
-// ------------------------------------------------------------------
+QString ReportService::generateReportId()
+{
+    const QDateTime now = QDateTime::currentDateTime();
+    return QStringLiteral("RPT-%1-%2")
+        .arg(now.toString(QStringLiteral("yyyyMMdd-hhmmss")))
+        .arg(now.toMSecsSinceEpoch() % 1000, 3, 10, QLatin1Char('0'));
+}
+
 QString ReportService::loadTemplate()
 {
     return QString::fromUtf8(s_htmlTemplate);
 }
 
-// ------------------------------------------------------------------
-// 简单模板替换 {{key}}
-// ------------------------------------------------------------------
-QString ReportService::renderTemplate(const QString &tmpl, const QVariantMap &data)
+QString ReportService::renderTemplate(const QString &tmpl,
+                                      const QVariantMap &data)
 {
     QString html = tmpl;
-    for (auto it = data.begin(); it != data.end(); ++it) {
-        html.replace(QStringLiteral("{{%1}}").arg(it.key()), it.value().toString());
-    }
+    for (auto it = data.cbegin(); it != data.cend(); ++it)
+        html.replace(QStringLiteral("{{%1}}").arg(it.key()),
+                     it.value().toString());
     return html;
 }
 
-// ------------------------------------------------------------------
-// 生成 HTML
-// ------------------------------------------------------------------
-/**
- * @brief 取数（会话 + 测量记录）、按阈值判定、组装模板数据并渲染完整 HTML。
- *        阈值与 StandardCompareWidget 保持一致，缺失数据显示 "--"。
- */
-QString ReportService::generateHtml(int sessionId)
+QString ReportService::generateHtml(const QString &subTaskId)
 {
-    TestSession *session = SessionRepo::getById(sessionId, nullptr);
-    if (!session) {
-        qWarning() << "ReportService: session not found, id =" << sessionId;
-        return QString();
-    }
+    if (subTaskId.isEmpty())
+        return {};
 
-    QList<Measurement *> results = ResultRepo::queryBySession(sessionId, nullptr);
+    SubTaskHistoryRow row;
+    if (!SubTaskRepo::findHistoryById(subTaskId, &row))
+        return {};
 
-    // ---- 提取线圈参数 ----
-    double coilR = -1.0;
-    double pickupV = -1.0;
-    double releaseV = -1.0;
-    bool hasCoilR = false;
-    bool hasPickupV = false;
-    bool hasReleaseV = false;
+    const QList<MeasureRecord> records =
+        MeasureRecordRepo::findBySubTask(subTaskId);
 
-    // ---- 按通道分组触点数据 ----
-    struct ContactData {
-        double contactR = -1.0;
-        QString contactRUnit;
-        double actionTime = -1.0;
-        QString actionTimeUnit;
-        bool hasContactR() const { return contactR >= 0; }
-        bool hasActionTime() const { return actionTime >= 0; }
-    };
-    QMap<int, ContactData> contacts;
-
-    for (Measurement *m : results) {
-        if (!m)
-            continue;
-
-        int type = m->itemType();
-        double val = m->value();
-        const QString &unit = m->unit();
-
-        switch (type) {
-        case 2: // 线圈电阻
-            coilR = val;
-            hasCoilR = true;
-            break;
-        case 4: // 吸合电压
-            pickupV = val;
-            hasPickupV = true;
-            break;
-        case 6: // 释放电压
-            releaseV = val;
-            hasReleaseV = true;
-            break;
-        case 3: // 触点电阻
-            contacts[m->channel()].contactR = val;
-            contacts[m->channel()].contactRUnit = unit;
-            break;
-        case 5: // 吸合时间（动作时间）
-            contacts[m->channel()].actionTime = val;
-            contacts[m->channel()].actionTimeUnit = unit;
-            break;
-        default:
-            break;
-        }
-    }
-
-    // ---- 阈值判定辅助 Lambda（与 StandardCompareWidget 一致） ----
-    auto verdictCoilR = [](double v) { return (v >= 70.0 && v <= 100.0); };
-    auto verdictPickupV = [](double v) { return v <= 3.75; };
-    auto verdictReleaseV = [](double v) { return v >= 0.50; };
-    auto verdictContactR = [](double v, const QString &unit) {
-        if (unit == QLatin1String("Ω") || unit == QLatin1String("ohm") || unit == QLatin1String("Ohm"))
-            return v <= 0.1;
-        // 默认按 mΩ 处理
-        return v <= 100.0;
-    };
-    auto verdictActionTime = [](double v, const QString &unit) {
-        if (unit == QLatin1String("s") || unit == QLatin1String("S") || unit == QLatin1String("sec"))
-            return v <= 0.01;
-        // 默认按 ms 处理
-        return v <= 10.0;
-    };
-
-    // ---- 构建触点参数表格行 ----
-    QString contactRows;
-    if (contacts.isEmpty()) {
-        contactRows = QStringLiteral("<tr><td colspan=\"5\">无触点测量数据</td></tr>");
+    QString measureRows;
+    if (records.isEmpty()) {
+        measureRows = QStringLiteral(
+            "<tr><td colspan=\"6\">无测量数据</td></tr>");
     } else {
-        for (auto it = contacts.begin(); it != contacts.end(); ++it) {
-            int ch = it.key();
-            const ContactData &cd = it.value();
-
-            QString rStr = cd.hasContactR()
-                               ? QStringLiteral("%1 %2").arg(QString::number(cd.contactR, 'f', 2), cd.contactRUnit)
-                               : QStringLiteral("--");
-            QString tStr = cd.hasActionTime()
-                               ? QStringLiteral("%1 %2").arg(QString::number(cd.actionTime, 'f', 2), cd.actionTimeUnit)
-                               : QStringLiteral("--");
-
-            bool pass = true;
-            bool hasData = false;
-            if (cd.hasContactR()) {
-                hasData = true;
-                if (!verdictContactR(cd.contactR, cd.contactRUnit))
-                    pass = false;
-            }
-            if (cd.hasActionTime()) {
-                hasData = true;
-                if (!verdictActionTime(cd.actionTime, cd.actionTimeUnit))
-                    pass = false;
-            }
-
-            QString verdict = hasData ? (pass ? QStringLiteral("PASS") : QStringLiteral("FAIL")) : QStringLiteral("--");
-            QString cls = hasData ? (pass ? QStringLiteral("pass") : QStringLiteral("fail")) : QStringLiteral("");
-
-            contactRows += QStringLiteral(
-                               "<tr><td>PAIR-%1</td><td>--</td><td>%2</td><td>%3</td><td class=\"%4\">%5</td></tr>\n")
-                               .arg(ch)
-                               .arg(rStr, tStr, cls, verdict);
+        for (const MeasureRecord &record : records) {
+            const QString value = record.valid()
+                ? QStringLiteral("%1 %2").arg(
+                      QString::number(record.value(), 'g', 8),
+                      record.unit().toHtmlEscaped())
+                : QStringLiteral("无效");
+            const QString channel = record.channel().isEmpty()
+                ? dash() : record.channel().toHtmlEscaped();
+            const QString result = testOutcomeToText(record.outcome());
+            const QString resultClass = result == QStringLiteral("PASS")
+                ? QStringLiteral("pass") : QStringLiteral("fail");
+            measureRows += QStringLiteral(
+                "<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td><td>%5</td>"
+                "<td class=\"%6\">%7</td></tr>")
+                               .arg(record.itemName().toHtmlEscaped(),
+                                    channel,
+                                    QString::number(record.cycleNo()),
+                                    value,
+                                    rangeText(record.minimum(),
+                                              record.maximum()).toHtmlEscaped(),
+                                    resultClass,
+                                    result);
         }
     }
 
-    // ---- 组装模板数据 ----
     QVariantMap data;
-    data[QStringLiteral("companyName")] = Settings::instance()->value(QStringLiteral("company/name"), QStringLiteral("某某科技有限公司")).toString();
+    data[QStringLiteral("companyName")] =
+        Settings::instance()->value(QStringLiteral("company/name"),
+                                    QStringLiteral("某某科技有限公司"))
+            .toString();
     data[QStringLiteral("reportId")] = generateReportId();
-    data[QStringLiteral("modelName")] = Settings::instance()->value(QStringLiteral("relay/modelName"), QStringLiteral("--")).toString();
-    data[QStringLiteral("dutSn")] = session->dutSn().isEmpty() ? QStringLiteral("--") : session->dutSn();
-    data[QStringLiteral("dutLot")] = session->dutLot().isEmpty() ? QStringLiteral("--") : session->dutLot();
-    data[QStringLiteral("testTime")] = session->finishedAt().isValid()
-                                           ? session->finishedAt().toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"))
-                                           : session->startedAt().toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"));
-    data[QStringLiteral("temp")] = QString::number(session->ambientTemp(), 'f', 1);
-    data[QStringLiteral("humidity")] = QString::number(session->ambientHumidity(), 'f', 1);
-
-    QString overall = session->overallResult().isEmpty() ? QStringLiteral("PENDING") : session->overallResult();
-    data[QStringLiteral("overallResult")] = overall;
-    data[QStringLiteral("resultClass")] = (overall == QLatin1String("PASS")) ? QStringLiteral("pass") : QStringLiteral("fail");
-
-    // 线圈电阻
-    if (hasCoilR) {
-        data[QStringLiteral("coilR")] = QStringLiteral("%1 Ω").arg(QString::number(coilR, 'f', 2));
-        bool ok = verdictCoilR(coilR);
-        data[QStringLiteral("coilRVerdict")] = ok ? QStringLiteral("PASS") : QStringLiteral("FAIL");
-        data[QStringLiteral("coilRClass")] = ok ? QStringLiteral("pass") : QStringLiteral("fail");
-    } else {
-        data[QStringLiteral("coilR")] = QStringLiteral("--");
-        data[QStringLiteral("coilRVerdict")] = QStringLiteral("--");
-        data[QStringLiteral("coilRClass")] = QStringLiteral("");
-    }
-    data[QStringLiteral("coilRStd")] = QStringLiteral("70~100Ω");
-
-    // 吸合电压
-    if (hasPickupV) {
-        data[QStringLiteral("pickupV")] = QStringLiteral("%1 V").arg(QString::number(pickupV, 'f', 2));
-        bool ok = verdictPickupV(pickupV);
-        data[QStringLiteral("pickupVVerdict")] = ok ? QStringLiteral("PASS") : QStringLiteral("FAIL");
-        data[QStringLiteral("pickupVClass")] = ok ? QStringLiteral("pass") : QStringLiteral("fail");
-    } else {
-        data[QStringLiteral("pickupV")] = QStringLiteral("--");
-        data[QStringLiteral("pickupVVerdict")] = QStringLiteral("--");
-        data[QStringLiteral("pickupVClass")] = QStringLiteral("");
-    }
-    data[QStringLiteral("pickupVStd")] = QStringLiteral("≤3.75V");
-
-    // 释放电压
-    if (hasReleaseV) {
-        data[QStringLiteral("releaseV")] = QStringLiteral("%1 V").arg(QString::number(releaseV, 'f', 2));
-        bool ok = verdictReleaseV(releaseV);
-        data[QStringLiteral("releaseVVerdict")] = ok ? QStringLiteral("PASS") : QStringLiteral("FAIL");
-        data[QStringLiteral("releaseVClass")] = ok ? QStringLiteral("pass") : QStringLiteral("fail");
-    } else {
-        data[QStringLiteral("releaseV")] = QStringLiteral("--");
-        data[QStringLiteral("releaseVVerdict")] = QStringLiteral("--");
-        data[QStringLiteral("releaseVClass")] = QStringLiteral("");
-    }
-    data[QStringLiteral("releaseVStd")] = QStringLiteral("≥0.50V");
-
-    data[QStringLiteral("contactTableRows")] = contactRows;
-
-    // ---- 清理临时对象 ----
-    delete session;
-    qDeleteAll(results);
+    data[QStringLiteral("taskNo")] = row.taskNo.isEmpty()
+        ? dash() : row.taskNo;
+    data[QStringLiteral("modelName")] = row.relayModel.isEmpty()
+        ? dash() : row.relayModel;
+    data[QStringLiteral("dutSn")] = row.relaySn.isEmpty()
+        ? dash() : row.relaySn;
+    data[QStringLiteral("slot")] = row.slot >= 0
+        ? QStringLiteral("工位#%1").arg(row.slot + 1) : dash();
+    data[QStringLiteral("operator")] = row.operatorName.isEmpty()
+        ? dash() : row.operatorName;
+    data[QStringLiteral("startedAt")] = row.startedAt.isValid()
+        ? row.startedAt.toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"))
+        : dash();
+    data[QStringLiteral("finishedAt")] = row.finishedAt.isValid()
+        ? row.finishedAt.toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"))
+        : dash();
+    data[QStringLiteral("overallResult")] = row.result.isEmpty()
+        ? QStringLiteral("PENDING") : row.result;
+    data[QStringLiteral("resultClass")] =
+        row.result == QStringLiteral("PASS")
+            ? QStringLiteral("pass") : QStringLiteral("fail");
+    data[QStringLiteral("measureRows")] = measureRows;
 
     return renderTemplate(loadTemplate(), data);
 }
 
-// ------------------------------------------------------------------
-// 导出 PDF
-// ------------------------------------------------------------------
-/**
- * @brief 生成 HTML 后经 QTextDocument + QPrinter 输出 A4 PDF，自动创建目标目录。
- */
-bool ReportService::exportPdf(int sessionId, const QString &outputPath)
+bool ReportService::exportPdf(const QString &subTaskId,
+                              const QString &outputPath)
 {
-    QString html = generateHtml(sessionId);
+    const QString html = generateHtml(subTaskId);
     if (html.isEmpty())
         return false;
 
-    QFileInfo fi(outputPath);
-    QDir().mkpath(fi.absolutePath());
+    const QFileInfo info(outputPath);
+    QDir().mkpath(info.absolutePath());
 
-    QTextDocument doc;
-    doc.setHtml(html);
+    QTextDocument document;
+    document.setHtml(html);
 
     QPrinter printer(QPrinter::PrinterResolution);
     printer.setOutputFormat(QPrinter::PdfFormat);
     printer.setOutputFileName(outputPath);
     printer.setPageSize(QPageSize(QPageSize::A4));
-    printer.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout::Millimeter);
-
-    doc.print(&printer);
+    printer.setPageMargins(QMarginsF(15, 15, 15, 15),
+                           QPageLayout::Millimeter);
+    document.print(&printer);
     return QFileInfo::exists(outputPath);
 }

@@ -20,7 +20,7 @@
 namespace {
 constexpr const char *kTemplateFileName = "testcase.xml";
 
-// 占位符替换：仅做字面替换，区分大小写
+/// 占位符替换：仅做字面替换，区分大小写
 QString applyPlaceholders(QString tpl, const TestCase *tc)
 {
     return tpl
@@ -33,6 +33,10 @@ QString applyPlaceholders(QString tpl, const TestCase *tc)
 }
 } // namespace
 
+/**
+ * @brief 获取模板目录路径：优先使用用户配置，回退到 app/data/templates。
+ * @return 模板目录绝对路径（自动创建）。
+ */
 QString TestCaseXmlCodec::resolveTemplateDir()
 {
     const QString configured =
@@ -48,6 +52,10 @@ QString TestCaseXmlCodec::resolveTemplateDir()
     return dir;
 }
 
+/**
+ * @brief 加载空白 XML 模板：若文件缺失则自动写入兜底模板。
+ * @return 模板 XML 字符串。
+ */
 QString TestCaseXmlCodec::loadEmptyTemplate()
 {
     const QString path = resolveTemplateDir() + QLatin1Char('/') + kTemplateFileName;
@@ -66,23 +74,36 @@ QString TestCaseXmlCodec::loadEmptyTemplate()
     return fallback;
 }
 
+/**
+ * @brief 从 TestCase 对象渲染完整 XML：加载模板 → 替换占位符。
+ * @param tc TestCase 对象（name/version/description/scope 用于占位符）。
+ * @return 渲染后的完整 XML 字符串。
+ */
 QString TestCaseXmlCodec::renderFromTestCase(const TestCase *tc)
 {
     if (!tc) return {};
     return applyPlaceholders(loadEmptyTemplate(), tc);
 }
 
+/**
+ * @brief 解析 XML 数据，提取 Header 元数据写入 TestCase 对象。
+ * @param data   原始 XML 字节。
+ * @param out    输出 TestCase 对象。
+ * @param errMsg 出错时写入错误信息（可为 nullptr）。
+ * @return 解析成功返回 true；格式错误返回 false 并在 errMsg 写入详情。
+ */
 bool TestCaseXmlCodec::parse(const QByteArray &data, TestCase *out, QString *errMsg)
 {
     if (!out) return false;
 
     QDomDocument doc;
-    QString domErr;
-    int line = 0, col = 0;
-    if (!doc.setContent(data, &domErr, &line, &col)) {
+    const QDomDocument::ParseResult parseResult = doc.setContent(data);
+    if (!parseResult) {
         if (errMsg)
             *errMsg = QStringLiteral("XML 语法错误（第 %1 行 %2 列）：%3")
-                          .arg(line).arg(col).arg(domErr);
+                          .arg(parseResult.errorLine)
+                          .arg(parseResult.errorColumn)
+                          .arg(parseResult.errorMessage);
         return false;
     }
 
@@ -98,6 +119,10 @@ bool TestCaseXmlCodec::parse(const QByteArray &data, TestCase *out, QString *err
     return true;
 }
 
+/**
+ * @brief 返回内置兜底 XML 模板（与 data/templates/testcase.xml 保持同步）。
+ * @return 硬编码的 TCGL 格式 XML 字符串。
+ */
 QString TestCaseXmlCodec::builtinFallbackTemplate()
 {
     // 与 RelayTesterHost/data/templates/testcase.xml 保持同步

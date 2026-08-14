@@ -15,7 +15,8 @@
 #include "app_net.h"
 #include "app_task.h"                       /* 网络日志和任务级公共配置。 */
 #include "bus_protocol.h"                   /* BACP心跳帧封装、CRC和流式解析。 */
-#include "test.h"
+#include "bus_relay_test.h"                 /* 继电器测试业务命令和负载定义。 */
+#include "app_relay_test.h"                 /* 三种试验START_TEST异步投递入口。 */
 #include "usb_debug.h"
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -81,7 +82,7 @@ typedef struct
     tcp_client_state_t last_logged_state;
     uint8_t last_tcp_enable;
     uint8_t last_link_up;
-    bus_parser_t heartbeat_parser;
+    bus_parser_t bacp_parser;
     TickType_t last_heartbeat_tx_tick;
     TickType_t last_heartbeat_ack_tick;
     uint8_t heartbeat_seq;
@@ -106,6 +107,145 @@ static app_net_link_t s_rmii = {0};
  * 由于 tcp_client_raw_poll() 的回调不带 user_arg，这里用静态变量传递来源网口。
  */
 static tcp_client_port_t s_rx_port = TCP_CLIENT_PORT_LWIP;
+/** @brief 业务异步上报帧序号；由网络发送端单调递增。 */
+static uint8_t s_relay_event_sequence;
+/** @brief 试验任务到网络任务的紧凑结构化指标队列。 */
+static QueueHandle_t s_relay_result_queue;
+
+/** @brief 计算配置快照使用的CRC-32/ISO-HDLC。 */
+static uint32_t app_net_crc32_iso_hdlc(const uint8_t *data, uint16_t length)
+{
+    uint32_t crc = 0xFFFFFFFFUL;
+    uint16_t index;
+    uint8_t bit;
+
+    for(index = 0U; index < length; index++) {
+        crc ^= data[index];
+        for(bit = 0U; bit < 8U; bit++) {
+            crc = ((crc & 1U) != 0U) ?
+                  ((crc >> 1U) ^ 0xEDB88320UL) : (crc >> 1U);
+        }
+    }
+    return crc ^ 0xFFFFFFFFUL;
+}
+
+/** @brief 将试验结果编码为BACP METRIC_RESULT并投递网络发送队列。 */
+static void app_net_relay_result_handler(const app_relay_test_result_t *result,
+                                         void *user_context)
+{
+    (void)user_context;
+    if((result == NULL) || (s_relay_result_queue == NULL)) {
+        return;
+    }
+    /*
+     * 每轮每项指标都必须进入上报队列。预留20 ms仅用于吸收网络任务临时
+     * 占用；正常情况下队列有空间会立即返回，不改变继电器动作时间戳。
+     */
+    (void)xQueueSend(s_relay_result_queue, result, pdMS_TO_TICKS(20U));
+}
+
+/** @brief 从紧凑结果队列取一项并编码为BACP METRIC_RESULT。 */
+static void app_net_process_relay_result_queue(void)
+{
+    app_relay_test_result_t result;
+    bus_frame_header_t header;
+    uint8_t payload[BUS_RELAY_METRIC_RESULT_PAYLOAD_SIZE];
+    uint8_t frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_METRIC_RESULT_PAYLOAD_SIZE];
+    int32_t frame_length;
+
+    if((s_relay_result_queue == NULL) ||
+       (xQueueReceive(s_relay_result_queue, &result, 0U) != pdPASS)) {
+        return;
+    }
+    (void)memset(payload, 0, sizeof(payload));
+    bus_relay_write_le32(&payload[0], result.task_id);
+    bus_relay_write_le16(&payload[4], result.cycle_index);
+    payload[6] = 0U; /* 当前内置流程尚未携带XML步骤号。 */
+    payload[7] = result.item_bit;
+    payload[8] = result.channel;
+    payload[9] = result.unit;
+    payload[10] = result.valid;
+    /* MCU只计算物理指标；result固定为0，由Qt按数据库规则判定。 */
+    payload[11] = BUS_RELAY_METRIC_RESULT_UNKNOWN;
+    bus_relay_write_le32(&payload[12], (uint32_t)result.value);
+    bus_relay_write_le32(&payload[16],
+        (uint32_t)(xTaskGetTickCount() * (TickType_t)portTICK_PERIOD_MS * 1000U));
+    bus_relay_write_le32(&payload[20], result.fault_flags);
+
+    (void)memset(&header, 0, sizeof(header));
+    header.cmd = BUS_RELAY_CMD_METRIC_RESULT;
+    header.channel_id = BUS_PROTOCOL_GLOBAL_CHANNEL;
+    header.seq_no = ++s_relay_event_sequence;
+    header.param[BUS_RELAY_PARAM_TEST_MODE_INDEX] = result.mode;
+    header.payload_len = BUS_RELAY_METRIC_RESULT_PAYLOAD_SIZE;
+    frame_length = bus_protocol_pack(&header, payload, frame,
+                                     (uint16_t)sizeof(frame));
+    if(frame_length > 0) {
+        (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
+                                 (uint16_t)frame_length);
+    }
+}
+
+/** @brief 解析并保存SET_TEST_CONFIG配置快照。 */
+static uint8_t app_net_apply_test_config(const uint8_t *payload,
+                                         uint16_t payload_length)
+{
+    app_relay_test_config_t config;
+    uint8_t metric_count;
+    uint16_t expected_length;
+    uint32_t supplied_crc;
+    uint32_t calculated_crc;
+    uint32_t index;
+
+    if((payload == NULL) ||
+       (payload_length < (BUS_RELAY_CONFIG_HEADER_SIZE +
+                          BUS_RELAY_CONFIG_CRC_SIZE))) {
+        return 0U;
+    }
+    /* 当前固件只接受配置版本1，避免按错误字段布局解释后续阈值。 */
+    if(bus_relay_read_le16(&payload[4]) != 1U) {
+        return 0U;
+    }
+    metric_count = payload[62];
+    if(metric_count > BUS_RELAY_METRIC_RULE_MAX_COUNT) {
+        return 0U;
+    }
+    expected_length = (uint16_t)(BUS_RELAY_CONFIG_HEADER_SIZE +
+                      ((uint16_t)metric_count * BUS_RELAY_METRIC_RULE_SIZE) +
+                      BUS_RELAY_CONFIG_CRC_SIZE);
+    if(payload_length != expected_length) {
+        return 0U;
+    }
+    supplied_crc = bus_relay_read_le32(&payload[expected_length - 4U]);
+    calculated_crc = app_net_crc32_iso_hdlc(payload,
+                                             (uint16_t)(expected_length - 4U));
+    if(supplied_crc != calculated_crc) {
+        return 0U;
+    }
+
+    (void)memset(&config, 0, sizeof(config));
+    config.task_id = bus_relay_read_le32(&payload[0]);
+    config.test_mode = payload[6];
+    config.contact_groups = payload[7];
+    config.enabled_metric_mask = bus_relay_read_le16(&payload[16]);
+    config.required_metric_mask = bus_relay_read_le16(&payload[18]);
+    config.cycle_count = bus_relay_read_le16(&payload[60]);
+    config.metric_count = metric_count;
+    config.config_crc32 = supplied_crc;
+    for(index = 0U; index < metric_count; index++) {
+        const uint8_t *wire = &payload[BUS_RELAY_CONFIG_HEADER_SIZE +
+                                      index * BUS_RELAY_METRIC_RULE_SIZE];
+        app_relay_test_metric_rule_t *rule = &config.rules[index];
+        rule->item_bit = wire[0];
+        rule->channel = wire[1];
+        rule->flags = wire[2];
+        rule->unit = wire[3];
+        rule->min_value = bus_relay_read_le_i32(&wire[4]);
+        rule->max_value = bus_relay_read_le_i32(&wire[8]);
+        rule->link_id = bus_relay_read_le32(&wire[12]);
+    }
+    return app_relay_test_set_config(&config);
+}
 
 /* 将TCP状态转换为便于串口观察的中文文本。 */
 static const char *app_net_state_text(tcp_client_state_t state)
@@ -259,7 +399,7 @@ static void app_net_link_reset(app_net_link_t *link)
     link->last_logged_state = TCP_CLIENT_STATE_IDLE;
     link->last_tcp_enable = (g_app_net_tcp_client_enable != 0U) ? 1U : 0U;
     link->last_link_up = 0xFFU;
-    bus_protocol_parse_init(&link->heartbeat_parser);
+    bus_protocol_parse_init(&link->bacp_parser);
     link->last_heartbeat_tx_tick = 0U;
     link->last_heartbeat_ack_tick = 0U;
     link->heartbeat_seq = 0U;
@@ -268,11 +408,11 @@ static void app_net_link_reset(app_net_link_t *link)
 
 /*
  * 函数名称：app_net_tcp_connection_log
- * 功能说明：只输出TCP客户端连接生命周期日志，不受完整网络调试日志开关影响。
+ * 功能说明：按独立调试开关输出TCP客户端连接生命周期日志。
  * 参数 fmt：printf风格格式字符串。
  * 返回值：无。
  *
- * 说明：该日志专门用于判断客户端是否发起连接及连接失败原因，不打印DMA收发状态。
+ * 说明：正式版本默认关闭；临时排查连接问题时才启用，不打印DMA收发状态。
  */
 static void app_net_tcp_connection_log(const char *fmt, ...)
 {
@@ -354,17 +494,96 @@ static uint8_t app_net_link_init(app_net_link_t *link, tcp_client_port_t port, c
  * 返回值：无。
  *
  * 说明：
- *   app_net 本身不解析业务协议，直接转发给 test 模块。
+ *   回调只进行BACP流式组帧和命令分发，不执行继电器控制或指标计算。
  */
-static void app_net_heartbeat_frame_handler(const bus_frame_header_t *header,
-                                            const uint8_t *payload,
-                                            void *user_arg)
+static void app_net_bacp_frame_handler(const bus_frame_header_t *header,
+                                       const uint8_t *payload,
+                                       void *user_arg)
 {
     app_net_link_t *link = (app_net_link_t *)user_arg;
 
-    (void)payload;
-
     if((link == NULL) || (header == NULL)) {
+        return;
+    }
+
+    /* 配置快照先于START_TEST到达，并在网络任务内完成CRC和结构校验。 */
+    if((header->cmd == BUS_RELAY_CMD_SET_TEST_CONFIG) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL)) {
+        (void)app_net_apply_test_config(payload, header->payload_len);
+        return;
+    }
+
+    /* START_TEST只在网络任务中完成格式校验和队列投递，不执行任何延时。 */
+    if((header->cmd == BUS_RELAY_CMD_START_TEST) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL) &&
+       (header->payload_len == BUS_RELAY_START_PAYLOAD_SIZE) &&
+       (payload != NULL)) {
+        uint32_t task_id = bus_relay_read_le32(&payload[0]);
+        uint32_t config_crc32 = bus_relay_read_le32(&payload[4]);
+        uint8_t test_mode = header->param[BUS_RELAY_PARAM_TEST_MODE_INDEX];
+        app_relay_test_submit_status_t status =
+            app_relay_test_submit_start(task_id, config_crc32, test_mode);
+        bus_frame_header_t ack_header;
+        uint8_t ack_frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_START_PAYLOAD_SIZE];
+        uint8_t submit_result;
+        int32_t ack_length;
+
+        switch(status) {
+        case APP_RELAY_TEST_SUBMIT_OK:
+            submit_result = BUS_RELAY_SUBMIT_ACCEPTED;
+            break;
+        case APP_RELAY_TEST_SUBMIT_DUPLICATE:
+            submit_result = BUS_RELAY_SUBMIT_DUPLICATE;
+            break;
+        case APP_RELAY_TEST_SUBMIT_ERROR_ARGUMENT:
+            submit_result = BUS_RELAY_SUBMIT_INVALID_ARGUMENT;
+            break;
+        case APP_RELAY_TEST_SUBMIT_ERROR_NOT_READY:
+            submit_result = BUS_RELAY_SUBMIT_NOT_READY;
+            break;
+        case APP_RELAY_TEST_SUBMIT_ERROR_BUSY:
+            submit_result = BUS_RELAY_SUBMIT_BUSY;
+            break;
+        case APP_RELAY_TEST_SUBMIT_ERROR_CONFIG:
+            submit_result = BUS_RELAY_SUBMIT_CONFIG_ERROR;
+            break;
+        default:
+            submit_result = BUS_RELAY_SUBMIT_QUEUE_FULL;
+            break;
+        }
+
+        /*
+         * 即时ACK只确认命令是否成功投递到试验任务，不代表试验已经完成。
+         * 复用请求任务负载和序号，Qt可在多工位并发时准确匹配本次开始请求。
+         */
+        (void)memset(&ack_header, 0, sizeof(ack_header));
+        ack_header.cmd = bus_cmd_to_ack(BUS_RELAY_CMD_START_TEST);
+        ack_header.protocol_type = header->protocol_type;
+        ack_header.work_mode = header->work_mode;
+        ack_header.channel_id = header->channel_id;
+        ack_header.flags = BUS_FLAG_IS_ACK;
+        if(submit_result > BUS_RELAY_SUBMIT_DUPLICATE) {
+            ack_header.flags |= BUS_FLAG_IS_ERR;
+        }
+        ack_header.seq_no = header->seq_no;
+        ack_header.param[BUS_RELAY_PARAM_TEST_MODE_INDEX] = test_mode;
+        ack_header.param[BUS_RELAY_PARAM_SUBMIT_RESULT_INDEX] = submit_result;
+        ack_header.payload_len = BUS_RELAY_START_PAYLOAD_SIZE;
+        ack_length = bus_protocol_pack(&ack_header,
+                                       payload,
+                                       ack_frame,
+                                       (uint16_t)sizeof(ack_frame));
+        if(ack_length > 0) {
+            (void)app_net_send_bytes(app_net_from_tcp_port(link->port),
+                                     ack_frame,
+                                     (uint16_t)ack_length);
+        }
+
+        app_net_log("[BACP] START_TEST task=%lu mode=%u config_crc=0x%08lX 投递状态=%d\r\n",
+                    (unsigned long)task_id,
+                    (unsigned int)test_mode,
+                    (unsigned long)config_crc32,
+                    (int)status);
         return;
     }
 
@@ -380,7 +599,7 @@ static void app_net_heartbeat_frame_handler(const bus_frame_header_t *header,
 
 /*
  * 函数名称：app_net_raw_cb
- * 功能说明：接收TCP原始字节，同时交给BACP心跳解析器和现有业务解析入口。
+ * 功能说明：接收TCP原始字节并交给统一BACP流式解析器。
  * 说明：TCP可能拆包或粘包，bus_protocol_parse_feed会跨调用保存解析状态。
  */
 static void app_net_raw_cb(const uint8_t *data, uint16_t len)
@@ -393,14 +612,13 @@ static void app_net_raw_cb(const uint8_t *data, uint16_t len)
 
     link = app_net_get_link(app_net_from_tcp_port(s_rx_port));
     if(link != NULL) {
-        (void)bus_protocol_parse_feed(&link->heartbeat_parser,
+        (void)bus_protocol_parse_feed(&link->bacp_parser,
                                       data,
                                       len,
-                                      app_net_heartbeat_frame_handler,
+                                      app_net_bacp_frame_handler,
                                       link);
     }
 
-    test_net_on_bytes(app_net_from_tcp_port(s_rx_port), data, len);
 }
 
 /*
@@ -606,7 +824,7 @@ static void app_net_poll_connection(app_net_link_t *link)
                     (unsigned long)link->client.last_error);
         if(link->client.state == TCP_CLIENT_STATE_CONNECTED) {
             TickType_t connected_tick = xTaskGetTickCount();
-            bus_protocol_parse_init(&link->heartbeat_parser);
+            bus_protocol_parse_init(&link->bacp_parser);
             link->last_heartbeat_ack_tick = connected_tick;
             link->last_heartbeat_tx_tick = connected_tick -
                                            pdMS_TO_TICKS(APP_NET_HEARTBEAT_INTERVAL_MS);
@@ -705,6 +923,21 @@ uint8_t app_net_init(void)
     }
 #endif
 
+    /*
+     * 只有ENET、lwIP和TCP链路对象均初始化成功后才接管试验结果回调。
+     * 网络初始化失败时继续保留app_relay_test默认串口回调，避免故障网络
+     * 使ADC和试验结果日志同时消失。
+     */
+    s_relay_event_sequence = 0U;
+    if(s_relay_result_queue == NULL) {
+        s_relay_result_queue = xQueueCreate(APP_NET_RELAY_RESULT_QUEUE_LENGTH,
+                                            sizeof(app_relay_test_result_t));
+    }
+    if(s_relay_result_queue == NULL) {
+        return 0U;
+    }
+    app_relay_test_set_result_handler(app_net_relay_result_handler, NULL);
+
     return 1U;
 }
 
@@ -719,6 +952,8 @@ uint8_t app_net_init(void)
 void app_net_poll(void)
 {
     app_net_tick_lwip();
+    /* 每次轮询只搬运一项，限制突发指标上报对心跳和TCP接收的占用。 */
+    app_net_process_relay_result_queue();
 
 #if (APP_NET_ENABLE_RMII != 0)
     app_net_poll_link(&s_rmii);

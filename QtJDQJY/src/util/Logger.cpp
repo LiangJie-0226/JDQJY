@@ -1,12 +1,3 @@
-#include "Logger.h"
-#include <QCoreApplication>
-#include <QDebug>
-#include <QDir>
-#include <QFile>
-#include <QTextStream>
-#include <QMutex>
-#include <QMutexLocker>
-
 /**
  * @file Logger.cpp
  * @brief 轻量级日志工具实现（控制台 + 文件双路输出）。
@@ -18,12 +9,21 @@
  *
  * 日志格式：[yyyy-MM-dd hh:mm:ss.zzz][级别][标签] 消息
  */
+#include "Logger.h"
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QTextStream>
+#include <QMutex>
+#include <QMutexLocker>
 
 static QMutex   s_mutex;       // 保护 s_logFilePath 及文件写入
 static QString  s_logFilePath; // 当前日志文件完整路径（init 后有效）
 
 /**
  * @brief 初始化日志系统：确定日志目录并生成当日日志文件路径。
+ * @param logDir 日志目录路径（空则默认 <exe>/logs）。
  */
 void Logger::init(const QString &logDir)
 {
@@ -43,6 +43,9 @@ void Logger::init(const QString &logDir)
 
 /**
  * @brief 格式化并输出一条日志（控制台 + 文件双写，互斥锁保护）。
+ * @param level 日志级别（Trace/Debug/Info/Warning/Error/Fatal）。
+ * @param tag   标签（建议填类名或模块名，便于过滤）。
+ * @param msg   日志消息正文。
  */
 void Logger::log(LogLevel level, const QString &tag, const QString &msg)
 {
@@ -65,14 +68,24 @@ void Logger::log(LogLevel level, const QString &tag, const QString &msg)
     }
 }
 
-// 各级别快捷方法，tag 建议填类名或模块名，便于日志过滤
+/**
+ * @name 各级别快捷方法
+ * @brief tag 建议填类名或模块名，便于日志过滤。
+ * @{
+ */
 void Logger::trace(const QString &tag, const QString &msg)   { log(LogLevel::Trace,   tag, msg); }
 void Logger::debug(const QString &tag, const QString &msg)   { log(LogLevel::Debug,   tag, msg); }
 void Logger::info(const QString &tag, const QString &msg)    { log(LogLevel::Info,    tag, msg); }
 void Logger::warning(const QString &tag, const QString &msg) { log(LogLevel::Warning, tag, msg); }
 void Logger::error(const QString &tag, const QString &msg)   { log(LogLevel::Error,   tag, msg); }
 void Logger::fatal(const QString &tag, const QString &msg)   { log(LogLevel::Fatal,   tag, msg); }
+/** @} */
 
+/**
+ * @brief 将 LogLevel 枚举转换为单字符日志级别标识。
+ * @param level 日志级别枚举。
+ * @return "T"/"D"/"I"/"W"/"E"/"F"/"?"。
+ */
 QString Logger::levelString(LogLevel level)
 {
     switch (level) {

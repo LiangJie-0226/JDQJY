@@ -23,8 +23,9 @@ struct User;
  * @class SettingsView
  * @brief 系统设置全页视图：左侧导航 + 右侧 QStackedWidget 分页。
  *
- * 三个页面：系统设置（按 SettingMeta 动态生成表单）、用户管理（admin 可见全部，页面始终可见）、
- * 关于（system_config 表「关于」分类的静态信息）。系统设置页仅 admin 角色可见。
+ * 三个页面：系统设置（按SettingMeta动态生成表单）、用户管理和关于。
+ * 三个页面在构造时一次性创建；管理员访问权限由MainWindow入口统一控制，
+ * 避免运行期间重新登录后出现页面集合与当前角色不一致。
  */
 class SettingsView : public QWidget
 {
@@ -36,7 +37,7 @@ public:
      */
     explicit SettingsView(QWidget *parent = nullptr);
 
-    /// 从 INI 重新加载所有设置值（切换回此页时调用）
+    /** @brief 从 INI 重新加载所有设置值（切换回此页时调用）。 */
     void reload();
 
 signals:
@@ -44,21 +45,27 @@ signals:
     void themeChanged(const QString &themeName); ///< 保存后主题键变化时发出（参数为主题键）
 
 private slots:
-    void onSave();                    ///< 「保存设置」：写入 INI/DB 并发 settingsChanged
-    void onReset();                   ///< 「重置」：从 INI 重新加载当前值
-    void onBrowsePath();              ///< path 型设置项的「浏览」按钮：弹文件/目录选择框
-    void onThemePreview(int index);   ///< 主题下拉变化时即时预览（不落盘）
-    void onSectionChanged(int index); ///< 左侧导航点击：切换内容页并刷新用户列表
-    void onAddUser();                 ///< 「+ 添加用户」：弹对话框创建新账号
+    /** @brief 「保存设置」：写入 INI/DB 并发 settingsChanged。 */
+    void onSave();
+    /** @brief 「重置」：从 INI 重新加载当前值。 */
+    void onReset();
+    /** @brief path 型设置项的「浏览」按钮：弹文件/目录选择框。 */
+    void onBrowsePath();
+    /** @brief 主题下拉变化时即时预览（不落盘）。 */
+    void onThemePreview(int index);
+    /** @brief 左侧导航点击：切换内容页并刷新用户列表。 */
+    void onSectionChanged(int index);
+    /** @brief 「+ 添加用户」：弹对话框创建新账号。 */
+    void onAddUser();
 
 private:
-    /// 构建整体 UI：左侧导航面板 + 右侧页面堆叠。
+    /** @brief 构建整体 UI：左侧导航面板 + 右侧页面堆叠。 */
     void buildUi();
-    /// 构建「系统设置」页（滚动区 + 动态表单）。
+    /** @brief 构建「系统设置」页（滚动区 + 动态表单）。 */
     QWidget *buildConfigPage();
-    /// 构建「用户管理」页（工具栏 + 用户行列表）。
+    /** @brief 构建「用户管理」页（工具栏 + 用户行列表）。 */
     QWidget *buildUserPage();
-    /// 构建「关于」页（系统信息卡片网格）。
+    /** @brief 构建「关于」页（系统信息卡片网格）。 */
     QWidget *buildAboutPage();
 
     /**
@@ -77,7 +84,7 @@ private:
      */
     void buildSettingForm(QVBoxLayout *parentLayout, QWidget *parent);
 
-    /// 重建用户列表（含内置 admin 与末位管理员保护逻辑）。
+    /** @brief 重建用户列表（含内置 admin 与末位管理员保护逻辑）。 */
     void refreshUsers();
 
     /**
@@ -86,14 +93,14 @@ private:
      */
     void editUser(const User &user);
 
-    /// 从 Settings 读取各设置项当前值填入编辑器。
+    /** @brief 从 Settings 读取各设置项当前值填入编辑器。 */
     void loadValues();
-    /// 把各编辑器当前值写回 Settings，并同步 system_config 到数据库。
+    /** @brief 把各编辑器当前值写回 Settings，并同步 system_config 到数据库。 */
     void saveValues();
 
-    /// 弹出信息提示框（标题「系统设置」）。
+    /** @brief 弹出信息提示框（标题「系统设置」）。 */
     void notifyInfo(const QString &text);
-    /// 弹出警告提示框（标题「系统设置」）。
+    /** @brief 弹出警告提示框（标题「系统设置」）。 */
     void notifyWarn(const QString &text);
 
     QHash<QString, QWidget *> m_editors;  ///< 设置键 → 编辑器控件映射

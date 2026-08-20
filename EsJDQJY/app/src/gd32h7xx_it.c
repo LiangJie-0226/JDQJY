@@ -180,7 +180,7 @@ void DMA1_Channel1_IRQHandler(void)
     bsp_amc131m02_dma_rx_irq_handler();
 }
 
-/* TIMER1仅在继电器动态测试窗口运行，以1MHz同步读取16路比较器GPIO。 */
+/* TIMER1仅在继电器动态测试窗口运行，以100kHz同步读取16路比较器GPIO。 */
 void TIMER1_IRQHandler(void)
 {
     bsp_edge_capture_timer_irq_handler();

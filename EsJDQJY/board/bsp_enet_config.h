@@ -10,6 +10,10 @@
 #include "bsp_core_board.h"
 #include "bsp_clock.h"
 
+/*
+ * 当前核心板只连接ENET0 RMII。这里保留编译期互锁而不提供ENET1运行路径，
+ * 防止后续工程宏误配置后再次占用PH9等与ADS1278共用的板级资源。
+ */
 #ifdef USE_ENET1
 #error "Current hardware is wired to ENET0 RMII; USE_ENET1 is forbidden"
 #endif
@@ -38,7 +42,7 @@
  */
 #define BSP_ENET_SKIP_SOFTWARE_RESET            0U
 
-/* 应用和板级代码统一通过该宏访问当前MAC，禁止再次散落硬编码ENET0/1。 */
+/* 应用和板级代码统一通过该宏访问固定的ENET0 MAC。 */
 #define BSP_ENET_INSTANCE                       ENET0
 
 /* 本地管理MAC。批量产品应由唯一序列号派生或从生产数据区读取。 */

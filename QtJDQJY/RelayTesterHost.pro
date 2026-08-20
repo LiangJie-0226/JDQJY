@@ -45,6 +45,7 @@ SOURCES += \
     src/protocol/BacpHeartbeatCodec.cpp \
     src/protocol/BacpProtocolFormatter.cpp \
     src/protocol/BacpRelayTestCodec.cpp \
+    src/protocol/BacpRelayTestPlanCodec.cpp \
     src/service/AuthService.cpp \
     src/service/HistoryService.cpp \
     src/service/PowerSupplyService.cpp \
@@ -109,9 +110,11 @@ HEADERS += \
     src/protocol/BacpHeartbeatCodec.h \
     src/protocol/BacpProtocolFormatter.h \
     src/protocol/BacpRelayTestCodec.h \
+    src/protocol/BacpRelayTestPlanCodec.h \
     src/service/AuthService.h \
     src/service/HistoryService.h \
     src/service/PowerSupplyService.h \
+    src/service/RelayTestDebugConfig.h \
     src/service/RelayTestProfileService.h \
     src/service/RelayTestCommandService.h \
     src/service/RelayTestWorkflowService.h \

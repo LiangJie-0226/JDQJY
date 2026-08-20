@@ -9,6 +9,10 @@ static int32_t s_current_window[APP_COIL_MEASURE_WINDOW_SIZE];
 static uint32_t s_window_count;
 static uint32_t s_window_index;
 static app_coil_measurement_t s_latest;
+/** @brief 试验任务请求的新窗口代次，仅在短临界区内修改。 */
+static volatile uint32_t s_requested_generation;
+/** @brief AMC采样任务最近已经应用的窗口代次。 */
+static uint32_t s_applied_generation;
 
 /** @brief 将32位有符号数安全转换为绝对值，兼容INT32_MIN。 */
 static uint32_t app_coil_measure_abs_i32(int32_t value)
@@ -44,6 +48,20 @@ void app_coil_measure_init(void)
     memset(&s_latest, 0, sizeof(s_latest));
     s_window_count = 0U;
     s_window_index = 0U;
+    s_requested_generation = 0U;
+    s_applied_generation = 0U;
+}
+
+void app_coil_measure_restart_window(void)
+{
+    /*
+     * Note 1: 本接口不直接清理滤波数组，数组始终只由AMC采样任务写入。
+     * 代次变化会让下一帧先清空旧窗口，再建立当前NMOS阶段的新快照。
+     */
+    taskENTER_CRITICAL();
+    s_requested_generation++;
+    s_latest.valid = 0U;
+    taskEXIT_CRITICAL();
 }
 
 void app_coil_measure_update(const bsp_amc131m02_sample_t *sample)
@@ -56,10 +74,25 @@ void app_coil_measure_update(const bsp_amc131m02_sample_t *sample)
     int32_t maximum_voltage;
     uint32_t current_abs;
     uint32_t index;
+    uint32_t sample_generation;
     app_coil_measurement_t next;
 
     if(NULL == sample) {
         return;
+    }
+
+    /*
+     * Note 2: 仅AMC采样任务清空和写入滤波数组。试验任务只递增请求代次，
+     * 因此NMOS切换不会与本函数的数组排序、累加过程发生并发写冲突。
+     */
+    taskENTER_CRITICAL();
+    sample_generation = s_requested_generation;
+    taskEXIT_CRITICAL();
+    if(sample_generation != s_applied_generation) {
+        memset(s_voltage_window, 0, sizeof(s_voltage_window));
+        memset(s_current_window, 0, sizeof(s_current_window));
+        s_window_count = 0U;
+        s_window_index = 0U;
     }
 
     /* I(uA)=Ushunt(uV)*1000/Rshunt(mOhm)。 */
@@ -130,7 +163,14 @@ void app_coil_measure_update(const bsp_amc131m02_sample_t *sample)
 
     /* AMC任务一次性提交完整快照，避免试验任务读到一半新、一半旧的字段。 */
     taskENTER_CRITICAL();
-    s_latest = next;
+    /*
+     * Note 3: 若计算期间又发生一次阶段切换，本帧属于旧阶段，禁止提交；
+     * 下一帧会看到新代次并重新清空窗口。
+     */
+    if(s_requested_generation == sample_generation) {
+        s_latest = next;
+        s_applied_generation = sample_generation;
+    }
     taskEXIT_CRITICAL();
 }
 

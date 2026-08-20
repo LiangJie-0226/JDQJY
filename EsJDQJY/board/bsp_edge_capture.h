@@ -5,9 +5,10 @@
  * 16路触点比较器同步边沿捕获驱动。
  *
  * 由于多路GPIO复用相同EXTI线号，无法为16路信号分别配置独立EXTI。本驱动
- * 使用TIMER1产生1MHz采样节拍，仅在模式2/模式3的动态动作窗口内同步读取
+ * 使用TIMER1产生100kHz采样节拍，仅在模式2/模式3的动态动作窗口内同步读取
  * 所有比较器GPIO。检测到变化时，将时间戳和变化位图写入单生产者/单消费者
- * 环形缓冲；未变化的采样点不占用缓冲空间。
+ * 环形缓冲；未变化的采样点不占用缓冲空间。10us时间分辨率能够覆盖继电器
+ * 毫秒级动作和回跳测量，并避免原1MHz GPIO轮询中断饿死FreeRTOS系统tick。
  */
 
 #include "gd32h7xx.h"
@@ -29,7 +30,9 @@ extern "C" {
 #define BSP_EDGE_CAPTURE_CONFIG_TIMER_IRQn             TIMER1_IRQn
 #define BSP_EDGE_CAPTURE_CONFIG_TIMER_INPUT_HZ         300000000U
 #define BSP_EDGE_CAPTURE_CONFIG_COUNTER_HZ             10000000U
-#define BSP_EDGE_CAPTURE_CONFIG_SAMPLE_HZ              1000000U
+#define BSP_EDGE_CAPTURE_CONFIG_SAMPLE_HZ              100000U
+#define BSP_EDGE_CAPTURE_CONFIG_SAMPLE_PERIOD_US       \
+    (1000000U / BSP_EDGE_CAPTURE_CONFIG_SAMPLE_HZ)
 #define BSP_EDGE_CAPTURE_CONFIG_IRQ_PRIORITY           5U
 
 /* 环形缓冲长度必须为2的整数次幂；实际可保存255条边沿事件。 */

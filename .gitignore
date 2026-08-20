@@ -8,8 +8,11 @@ build/
 *.so
 *.qm
 
-# 运行时数据（便携目录，exe 同级）
-QtJDQJY/data/
+# 运行时数据（便携目录，exe 同级）。测试流程XML属于受控产品配置，需要纳入版本管理。
+QtJDQJY/data/*
+!QtJDQJY/data/testcases/
+QtJDQJY/data/testcases/*
+!QtJDQJY/data/testcases/*.xml
 QtJDQJY/logs/
 QtJDQJY/config/
 

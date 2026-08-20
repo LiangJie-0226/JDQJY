@@ -65,6 +65,21 @@ public:
         bool accepted() const { return result <= 1U; }
     };
 
+    /** @brief MCU对配置、计划和硬件能力综合校验的应答。 */
+    struct ValidationAck
+    {
+        quint32 taskId = 0U;
+        quint32 configCrc32 = 0U;
+        quint8 result = 0xFFU;   ///< 0通过，非0表示errorCode对应的失败。
+        quint8 state = 0U;
+        quint16 errorCode = 0U;
+        quint32 detail = 0U;
+        quint8 sequence = 0U;
+
+        /** @brief 返回综合校验是否通过。 */
+        bool accepted() const { return result == 0U; }
+    };
+
     /** @brief MCU异步上报的一项测量、有效性及判定结果。 */
     struct MetricResult
     {
@@ -133,6 +148,7 @@ public:
     struct DecodedFrames
     {
         QList<StartTestAck> acknowledgements;
+        QList<ValidationAck> validationAcks;
         QList<MetricResult> metricResults;
         QList<StateChanged> stateChanges;
         QList<TestFinished> testFinished;

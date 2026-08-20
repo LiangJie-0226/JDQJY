@@ -958,6 +958,15 @@ void MainWindow::setupConnections()
     /* 任一启动阶段失败时，工作台统一恢复卡片选择和操作状态。 */
     connect(m_testWorkflow, &RelayTestWorkflowService::testStartFailed,
             this, [this](int slot, const QString &reason) {
+        appendConnectionLog(
+            QStringLiteral("卡槽%1任务失败").arg(slot + 1),
+            QStringLiteral("启动链已终止：%1").arg(reason));
+        Logger::error(
+            "RelayTestWorkflow",
+            QStringLiteral("卡槽%1启动失败：%2").arg(slot + 1).arg(reason));
+        statusBar()->showMessage(
+            QStringLiteral("卡槽%1启动失败：%2").arg(slot + 1).arg(reason),
+            10000);
         m_taskExec->onTestStartFailed(slot, reason);
     });
     connect(m_testWorkflow, &RelayTestWorkflowService::stateChanged,

@@ -64,7 +64,7 @@ struct RelayCaseRule
     qint32 maxVoltageMv = 24000;      ///< 步进最高电压（mV）
     qint32 stepVoltageMv = 100;       ///< 步进电压增量（mV）
     qint32 ratedVoltageMv = 24000;    ///< 额定电压（mV）
-    qint32 currentLimitUa = 1200000;  ///< 保护电流上限（uA）
+    qint32 currentLimitUa = 0;        ///< 保护电流上限（uA）；0表示本轮不由软件配置限流
     quint32 stableTimeMs = 500;       ///< 每步稳定等待时间（ms）
     quint32 holdTimeMs = 1000;        ///< 保持时间（ms）
     quint32 energizeTimeMs = 1000;    ///< 线圈通电时间（ms）

@@ -31,7 +31,7 @@ struct TestPlan {
     double  startVoltage  = 0.00;               ///< 扫描起始电压（V）
     double  endVoltage    = 6.00;               ///< 扫描终止电压（V）
     double  stepVoltage   = 0.10;               ///< 每步电压增量（V）
-    double  protectAmp    = 1.20;               ///< 过流保护阈值（A）
+    double  protectAmp    = 0.0;                ///< 过流保护阈值（A）；0表示不由软件配置
     QString sweepStrategy = "线性升压 + 临界点细扫"; ///< 电压扫描策略
     bool    autoIdentify  = true;               ///< 是否自动识别继电器型号
 

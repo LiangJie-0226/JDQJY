@@ -98,6 +98,14 @@
  */
 #define APP_NET_RELAY_RESULT_QUEUE_LENGTH       192U
 
+/*
+ * 指标网络上传联调开关：
+ *   0：不注册METRIC_RESULT网络回调，指标仅通过USB虚拟串口打印；
+ *   1：把每轮指标编码为BACP METRIC_RESULT并上传Qt。
+ * 当前为定位任务执行及心跳断线问题临时关闭，状态、故障和完成事件仍会上送。
+ */
+#define APP_NET_RELAY_METRIC_UPLOAD_ENABLE      0U
+
 /* 应用层发送目标网口。 */
 typedef enum
 {

@@ -36,6 +36,13 @@ void bsp_led_run_toggle(void)
     gpio_bit_toggle(BSP_CORE_BOARD_RUN_LED_PORT, BSP_CORE_BOARD_RUN_LED_PIN);
 }
 
+uint8_t bsp_led_run_level(void)
+{
+    /* 读取PD6输入数据寄存器，确认任务执行后的真实管脚电平是否发生变化。 */
+    return (gpio_input_bit_get(BSP_CORE_BOARD_RUN_LED_PORT,
+                               BSP_CORE_BOARD_RUN_LED_PIN) != RESET) ? 1U : 0U;
+}
+
 void bsp_led_error_on(void)
 {
     bsp_led_write(BSP_CORE_BOARD_ERROR_LED_PORT, BSP_CORE_BOARD_ERROR_LED_PIN, BSP_CORE_BOARD_LED_ACTIVE_LEVEL);

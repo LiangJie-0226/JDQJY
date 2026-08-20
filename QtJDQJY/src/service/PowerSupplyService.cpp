@@ -15,7 +15,6 @@
 namespace {
 const QString kRemoteCommand = QStringLiteral("SYSTem:REMote");
 const QString kClearStatusCommand = QStringLiteral("*CLS");
-const QString kCurrentRangeTemplate = QStringLiteral("NORMal:CURRent:RANGe %1");
 const QString kOutputOnCommand = QStringLiteral("OUTP 1");
 const QString kOutputOffCommand = QStringLiteral("OUTP 0");
 const QString kSetVoltageTemplate = QStringLiteral("NORMal:VOLTage:DC %1");
@@ -77,7 +76,6 @@ void PowerSupplyService::reloadSettings()
         close();
     m_portName = newPortName;
     m_baudRate = newBaudRate;
-    m_currentRangeA = settings->powerSupplyCurrentRangeA();
     m_voltageToleranceV = settings->powerSupplyVoltageToleranceV();
     m_readyTimeoutMs = settings->powerSupplyReadyTimeoutMs();
     m_pollIntervalMs = settings->powerSupplyPollIntervalMs();
@@ -141,11 +139,9 @@ bool PowerSupplyService::prepareVoltage(double targetVoltageV)
         return false;
     }
 
-    const QString currentCommand = kCurrentRangeTemplate.arg(m_currentRangeA, 0, 'f', 3);
     const QString voltageCommand = kSetVoltageTemplate.arg(targetVoltageV, 0, 'f', 3);
     if (!writeCommand(kRemoteCommand)
         || !writeCommand(kClearStatusCommand)
-        || !writeCommand(currentCommand)
         || !writeCommand(kOutputOnCommand)
         || !writeCommand(voltageCommand)) {
         emit preparationFailed(tr("程控电源初始化命令发送失败"));

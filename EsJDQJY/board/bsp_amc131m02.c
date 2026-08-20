@@ -64,6 +64,8 @@ static uint16_t s_amc131m02_device_id;
 static uint16_t s_amc131m02_last_status;
 static bsp_amc131m02_diagnostics_t s_amc131m02_diagnostics;
 static bsp_amc131m02_health_t s_amc131m02_health;
+/** @brief 保存最近一次SPI接收帧，供ID读取失败时输出原始总线证据。 */
+static uint8_t s_amc131m02_last_rx[BSP_AMC131M02_FRAME_BYTES];
 static uint32_t s_amc131m02_last_cycle;
 static uint64_t s_amc131m02_accumulated_cycles;
 
@@ -312,6 +314,8 @@ static bsp_amc131m02_status_t bsp_amc131m02_transfer(const uint8_t tx[BSP_AMC131
             return BSP_AMC131M02_ERROR_SPI_TIMEOUT;
         }
         rx[index] = (uint8_t)spi_i2s_data_receive(BSP_AMC131M02_CONFIG_SPI);
+        /* 保存每个实际接收字节，避免上层只能看到解析后的0xFFFF。 */
+        s_amc131m02_last_rx[index] = rx[index];
     }
 
     spi_master_transfer_start(BSP_AMC131M02_CONFIG_SPI, SPI_TRANS_IDLE);
@@ -1050,4 +1054,33 @@ void bsp_amc131m02_reset_health(void)
     memset(&s_amc131m02_health, 0, sizeof(s_amc131m02_health));
     s_amc131m02_accumulated_cycles = 0ULL;
     s_amc131m02_last_cycle = DWT->CYCCNT;
+}
+
+void bsp_amc131m02_get_bus_diagnostics(
+    bsp_amc131m02_bus_diagnostics_t *diagnostics)
+{
+    uint32_t index;
+
+    if(NULL == diagnostics) {
+        return;
+    }
+
+    /* 事务结束后CS和SYNC应为高，Mode 1空闲时SCLK应为低。 */
+    diagnostics->cs_level = (uint8_t)gpio_input_bit_get(
+        BSP_AMC131M02_CONFIG_CS_PORT, BSP_AMC131M02_CONFIG_CS_PIN);
+    diagnostics->sclk_level = (uint8_t)gpio_input_bit_get(
+        BSP_AMC131M02_CONFIG_SCLK_PORT, BSP_AMC131M02_CONFIG_SCLK_PIN);
+    diagnostics->miso_level = (uint8_t)gpio_input_bit_get(
+        BSP_AMC131M02_CONFIG_MISO_PORT, BSP_AMC131M02_CONFIG_MISO_PIN);
+    diagnostics->mosi_level = (uint8_t)gpio_input_bit_get(
+        BSP_AMC131M02_CONFIG_MOSI_PORT, BSP_AMC131M02_CONFIG_MOSI_PIN);
+    diagnostics->drdy_level = (uint8_t)gpio_input_bit_get(
+        BSP_AMC131M02_CONFIG_DRDY_PORT, BSP_AMC131M02_CONFIG_DRDY_PIN);
+    diagnostics->sync_level = (uint8_t)gpio_input_bit_get(
+        BSP_AMC131M02_CONFIG_SYNC_PORT, BSP_AMC131M02_CONFIG_SYNC_PIN);
+    diagnostics->spi_status = SPI_STAT(BSP_AMC131M02_CONFIG_SPI);
+
+    for(index = 0U; index < BSP_AMC131M02_FRAME_BYTES; index++) {
+        diagnostics->last_rx[index] = s_amc131m02_last_rx[index];
+    }
 }

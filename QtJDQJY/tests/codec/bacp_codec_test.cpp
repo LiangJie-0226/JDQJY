@@ -3,6 +3,7 @@
  * @brief BACP 继电器测试编解码单元测试。
  */
 #include "protocol/BacpRelayTestCodec.h"
+#include "protocol/BacpRelayTestPlanCodec.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -41,6 +42,18 @@ void writeLe32(QByteArray &bytes, qsizetype offset, quint32 value)
     bytes[offset + 1] = char((value >> 8U) & 0xFFU);
     bytes[offset + 2] = char((value >> 16U) & 0xFFU);
     bytes[offset + 3] = char((value >> 24U) & 0xFFU);
+}
+
+quint32 crc32(const QByteArray &data)
+{
+    quint32 crc = 0xFFFFFFFFU;
+    for (const char value : data) {
+        crc ^= quint8(value);
+        for (quint8 bit = 0U; bit < 8U; ++bit)
+            crc = (crc & 1U) != 0U ? (crc >> 1U) ^ 0xEDB88320U
+                                    : crc >> 1U;
+    }
+    return crc ^ 0xFFFFFFFFU;
 }
 
 QByteArray makeFrame(quint8 command,
@@ -83,6 +96,167 @@ bool testStartTestAck()
                   QStringLiteral("START_TEST_ACK result"))
         && expect(decoded.acknowledgements.first().sequence == 0x07U,
                   QStringLiteral("START_TEST_ACK sequence"));
+}
+
+bool testValidationAck()
+{
+    QByteArray payload(16, char(0));
+    writeLe32(payload, 0, 0x77889900U);
+    writeLe32(payload, 4, 0x12345678U);
+    payload[8] = 0U;
+    payload[9] = 2U;
+    writeLe16(payload, 10, 0U);
+    const QByteArray frame = makeFrame(0xA1U, payload, 0x02U, 0x55U, 2U);
+    BacpRelayTestCodec codec;
+    const auto decoded = codec.process(frame);
+    return expect(decoded.validationAcks.size() == 1,
+                  QStringLiteral("VALIDATE_CONFIG_ACK 数量"))
+        && expect(decoded.validationAcks.first().accepted(),
+                  QStringLiteral("VALIDATE_CONFIG_ACK 结果"))
+        && expect(decoded.validationAcks.first().sequence == 0x55U,
+                  QStringLiteral("VALIDATE_CONFIG_ACK 序号"));
+}
+
+bool testPlanEncoding()
+{
+    RelayTestProfile profile;
+    profile.caseRule.mode = RelayCaseRule::Mode::Aging;
+    profile.caseRule.ratedVoltageMv = 24000;
+    profile.caseRule.cycleCount = 5;
+    profile.workflow.hasCycle = true;
+    profile.workflow.cycleFirstOrder = 3;
+    profile.workflow.cycleLastOrder = 5;
+    const auto appendStep = [&profile](int order, const QString &code,
+                                       const QString &owner, int state,
+                                       bool inCycle) {
+        RelayWorkflowStep step;
+        step.order = order;
+        step.code = code;
+        step.owner = owner;
+        step.state = state;
+        step.inCycle = inCycle;
+        profile.workflow.steps.append(step);
+    };
+    RelayWorkflowStep power;
+    power.order = 1;
+    power.code = QStringLiteral("SET_POWER");
+    power.owner = QStringLiteral("Qt");
+    power.parameters.insert(QStringLiteral("targetSource"),
+                            QStringLiteral("ratedVoltageMv"));
+    profile.workflow.steps.append(power);
+    appendStep(2, QStringLiteral("SET_K0"), QStringLiteral("MCU"), 1, false);
+    appendStep(3, QStringLiteral("SET_NMOS"), QStringLiteral("MCU"), 1, true);
+    appendStep(4, QStringLiteral("MEASURE_METRICS"), QStringLiteral("MCU"), -1, true);
+    appendStep(5, QStringLiteral("SET_NMOS"), QStringLiteral("MCU"), 0, true);
+
+    quint32 planCrc = 0U;
+    QString error;
+    const QByteArray frame = BacpRelayTestPlanCodec::buildSetTestPlan(
+        0x10203040U, profile, 7U, &planCrc, &error);
+    if (!expect(!frame.isEmpty(), QStringLiteral("AGING计划编码：%1").arg(error)))
+        return false;
+    const quint16 payloadLength = quint16(quint8(frame.at(16)))
+        | (quint16(quint8(frame.at(17))) << 8U);
+    const QByteArray payload = frame.mid(18, payloadLength);
+    const quint32 encodedCrc = quint32(quint8(payload.at(payload.size() - 4)))
+        | (quint32(quint8(payload.at(payload.size() - 3))) << 8U)
+        | (quint32(quint8(payload.at(payload.size() - 2))) << 16U)
+        | (quint32(quint8(payload.at(payload.size() - 1))) << 24U);
+    bool passed = expect(quint8(payload.at(6)) == 6U,
+                         QStringLiteral("AGING自动补充安全收尾步骤"))
+        && expect(encodedCrc == planCrc
+                      && planCrc == crc32(payload.first(payload.size() - 4)),
+                  QStringLiteral("计划CRC-32/ISO-HDLC覆盖范围"));
+
+    /* 额定模式：验证显式安全收尾的九步计划能够独立编码。 */
+    RelayTestProfile rated;
+    rated.caseRule.mode = RelayCaseRule::Mode::Rated;
+    rated.caseRule.ratedVoltageMv = 24000;
+    rated.caseRule.cycleCount = 1;
+    const QStringList ratedCodes = {
+        QStringLiteral("SAFE_CHECK"), QStringLiteral("SET_POWER"),
+        QStringLiteral("ARM_ACQUISITION"), QStringLiteral("SET_K0"),
+        QStringLiteral("SET_NMOS"), QStringLiteral("MEASURE_PICKUP"),
+        QStringLiteral("SET_NMOS"), QStringLiteral("MEASURE_RELEASE"),
+        QStringLiteral("SAFE_FINISH")};
+    for (int index = 0; index < ratedCodes.size(); ++index) {
+        RelayWorkflowStep step;
+        step.order = index + 1;
+        step.code = ratedCodes.at(index);
+        step.owner = step.code == QStringLiteral("SET_POWER")
+            ? QStringLiteral("Qt") : QStringLiteral("MCU");
+        if (step.code == QStringLiteral("SAFE_FINISH"))
+            step.owner = QStringLiteral("Qt+MCU");
+        if (step.code == QStringLiteral("SET_POWER"))
+            step.parameters.insert(QStringLiteral("voltageSource"),
+                                   QStringLiteral("ratedVoltageMv"));
+        if (step.code == QStringLiteral("SET_K0"))
+            step.state = 1;
+        if (step.code == QStringLiteral("SET_NMOS"))
+            step.state = index == 4 ? 1 : 0;
+        rated.workflow.steps.append(step);
+    }
+    const QByteArray ratedFrame = BacpRelayTestPlanCodec::buildSetTestPlan(
+        0x10203041U, rated, 8U, nullptr, &error);
+    passed = expect(!ratedFrame.isEmpty(),
+                    QStringLiteral("RATED计划编码：%1").arg(error)) && passed;
+
+    /* 步进模式：验证起始/步长参数和MCU保持电压动作可以编码。 */
+    RelayTestProfile stepUp;
+    stepUp.caseRule.mode = RelayCaseRule::Mode::StepUp;
+    stepUp.caseRule.startVoltageMv = 0;
+    stepUp.caseRule.maxVoltageMv = 24000;
+    stepUp.caseRule.stepVoltageMv = 100;
+    stepUp.caseRule.cycleCount = 1;
+    const QStringList stepCodes = {
+        QStringLiteral("SAFE_CHECK"), QStringLiteral("SET_POWER"),
+        QStringLiteral("ARM_ACQUISITION"), QStringLiteral("SET_K0"),
+        QStringLiteral("SET_NMOS"), QStringLiteral("LOOP_STEP_VOLTAGE"),
+        QStringLiteral("CAPTURE_PICKUP_VOLTAGE"), QStringLiteral("SET_NMOS"),
+        QStringLiteral("CAPTURE_RELEASE_VOLTAGE"),
+        QStringLiteral("CALCULATE_HOLD_VOLTAGE"),
+        QStringLiteral("SAFE_FINISH")};
+    for (int index = 0; index < stepCodes.size(); ++index) {
+        RelayWorkflowStep step;
+        step.order = index + 1;
+        step.code = stepCodes.at(index);
+        step.owner = step.code == QStringLiteral("SET_POWER")
+            || step.code == QStringLiteral("LOOP_STEP_VOLTAGE")
+            ? QStringLiteral("Qt") : QStringLiteral("MCU");
+        if (step.code == QStringLiteral("SAFE_FINISH"))
+            step.owner = QStringLiteral("Qt+MCU");
+        if (step.code == QStringLiteral("SET_POWER"))
+            step.parameters.insert(QStringLiteral("voltageSource"),
+                                   QStringLiteral("startVoltageMv"));
+        if (step.code == QStringLiteral("LOOP_STEP_VOLTAGE")) {
+            step.parameters.insert(QStringLiteral("startSource"),
+                                   QStringLiteral("startVoltageMv"));
+            step.parameters.insert(QStringLiteral("stepSource"),
+                                   QStringLiteral("stepVoltageMv"));
+        }
+        if (step.code == QStringLiteral("CALCULATE_HOLD_VOLTAGE"))
+            step.parameters.insert(QStringLiteral("formula"),
+                QStringLiteral("(pickupVoltageMv+releaseVoltageMv)/2"));
+        if (step.code == QStringLiteral("SET_K0"))
+            step.state = 1;
+        if (step.code == QStringLiteral("SET_NMOS"))
+            step.state = index == 4 ? 1 : 0;
+        stepUp.workflow.steps.append(step);
+    }
+    const QByteArray stepFrame = BacpRelayTestPlanCodec::buildSetTestPlan(
+        0x10203042U, stepUp, 9U, nullptr, &error);
+    passed = expect(!stepFrame.isEmpty(),
+                    QStringLiteral("STEP_UP计划编码：%1").arg(error)) && passed;
+    return passed;
+}
+
+bool testBadFrameCrcRejected()
+{
+    QByteArray frame = makeFrame(0x30U, QByteArray(16, char(0)));
+    frame[frame.size() - 1] = char(quint8(frame.back()) ^ 0x80U);
+    BacpRelayTestCodec codec;
+    return expect(codec.process(frame).stateChanges.isEmpty(),
+                  QStringLiteral("错误CRC帧必须被丢弃"));
 }
 
 bool testMetricResult()
@@ -253,6 +427,9 @@ int main(int argc, char *argv[])
 {
     QCoreApplication application(argc, argv);
     if (!testStartTestAck()
+        || !testValidationAck()
+        || !testPlanEncoding()
+        || !testBadFrameCrcRejected()
         || !testMetricResult()
         || !testStateChanged()
         || !testTestFinished()

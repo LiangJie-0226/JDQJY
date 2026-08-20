@@ -7,6 +7,8 @@
  */
 #include "RelayTestProfileService.h"
 
+#include "service/RelayTestDebugConfig.h"
+
 #include "model/RelayTemplate.h"
 #include "model/TemplateItemConfig.h"
 #include "model/TestCase.h"
@@ -117,7 +119,7 @@ bool parseWorkflowStep(const QDomElement &element,
         {QStringLiteral("LOOP_STEP_VOLTAGE"), QStringLiteral("Qt")},
         {QStringLiteral("CAPTURE_PICKUP_VOLTAGE"), QStringLiteral("MCU")},
         {QStringLiteral("CAPTURE_RELEASE_VOLTAGE"), QStringLiteral("MCU")},
-        {QStringLiteral("CALCULATE_HOLD_VOLTAGE"), QStringLiteral("Qt")},
+        {QStringLiteral("CALCULATE_HOLD_VOLTAGE"), QStringLiteral("MCU")},
         {QStringLiteral("MEASURE_PICKUP"), QStringLiteral("MCU")},
         {QStringLiteral("MEASURE_RELEASE"), QStringLiteral("MCU")},
         {QStringLiteral("SAFE_FINISH"), QStringLiteral("Qt+MCU")}
@@ -340,6 +342,14 @@ bool RelayTestProfileService::resolve(int templateId,
         delete relay;
         return false;
     }
+
+    /* 联调开关启用时，仅覆盖步进升压模式；额定和老化模式仍严格使用XML参数。 */
+    if (caseRule.mode == RelayCaseRule::Mode::StepUp
+        && RelayTestDebugConfig::kStepVoltageOverrideEnabled) {
+        caseRule.startVoltageMv = RelayTestDebugConfig::kStepStartVoltageMv;
+        caseRule.maxVoltageMv = RelayTestDebugConfig::kStepEndVoltageMv;
+        caseRule.stepVoltageMv = RelayTestDebugConfig::kStepIncrementVoltageMv;
+    }
     if (caseScope != relay->code()) {
         delete testCase;
         delete relay;
@@ -479,16 +489,21 @@ bool RelayTestProfileService::resolve(int templateId,
             *error = QStringLiteral("必测指标必须同时处于启用状态");
         return false;
     }
-    if (resolved.caseRule.currentLimitUa <= 0) {
+    if (resolved.caseRule.currentLimitUa < 0) {
         if (error)
-            *error = QStringLiteral("系统内置电流保护值不合法");
+            *error = QStringLiteral("系统电流保护值不能为负数");
         return false;
     }
     if (resolved.caseRule.mode == RelayCaseRule::Mode::StepUp
-        && (resolved.caseRule.stepVoltageMv <= 0
-            || resolved.caseRule.startVoltageMv >= resolved.caseRule.maxVoltageMv)) {
+        && (resolved.caseRule.startVoltageMv < 0
+            || resolved.caseRule.maxVoltageMv > 300000
+            || resolved.caseRule.stepVoltageMv <= 0
+            || resolved.caseRule.startVoltageMv >= resolved.caseRule.maxVoltageMv
+            || resolved.caseRule.stepVoltageMv
+                   > resolved.caseRule.maxVoltageMv - resolved.caseRule.startVoltageMv)) {
         if (error)
-            *error = QStringLiteral("步进升压案例的起始电压、最大电压或步长不合法");
+            *error = QStringLiteral(
+                "步进升压参数不合法：要求0<=起始电压<结束电压<=300V，且步长不超过电压范围");
         return false;
     }
 

@@ -19,7 +19,7 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 
 /* ======================== 硬件实装状态 ========================
  * - 两片ADS1278共用27MHz CLK、SCLK、SYNC#和DRDY#；
- * - FORMAT[2:0]=000，SPI/TDM Dynamic；
+ * - 两片器件的FORMAT[2:0]均为001，SPI/TDM Fixed；
  * - MODE[1:0]=01，High-Resolution，CLKDIV=1；
  * - PWDN1#~PWDN8#全部拉高，16路通道全部启用；
  * - ADS1278-2 DOUT1接ADS1278-1 DIN，MCU从ADS1278-1 DOUT1读取；
@@ -35,17 +35,32 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_SPI_GPIO_AF          GPIO_AF_5
 #define BSP_ADS1278_CONFIG_SPI_DATA_SIZE         SPI_DATASIZE_24BIT
 
+/* 两片ADS1278的FORMAT由板上电阻固定为001；该宏用于声明硬件约束，MCU不能运行时改写。 */
+#define BSP_ADS1278_CONFIG_FORMAT_BITS           0x01U
+
 /*
- * GD32H7主机接收采样时钟延迟：MRXD=23表示24个延迟单元。
- * 用户手册给出的常温典型值约为0.5ns/单元，因此总延迟约12ns。
- * 该延迟将Mode 0的采样点从SCLK上升沿向后移动，补偿ADS1278在
- * 27MHz下最长约26ns的DOUT传播时间，避免采到上一位而使码值右移。
+ * GD32H7主机接收采样时钟延迟：MRXD=N表示N+1个延迟单元。
+ * 用户手册给出的常温典型值约为0.5ns/单元。
+ * 补偿目标：27MHz下ADS1278的DOUT最长传播约26ns，而半个SCLK周期
+ * 只有约18.5ns，采样点至少需要后移7.5ns才能采到正确的位。
+ * 23对应约12ns（采样点约在下降沿后30.5ns，留约4.5ns裕量）。
+ * A/B实验结论（2026-08-19）：23→16后跨帧速率无变化（约700次/秒），
+ * 证明该延迟只移动采样点、不拉长SPI帧；跨帧根因在“DRDY边沿→首个
+ * SCLK”的启动延迟（TX DMA供数/SPI会话启动），保持23的采样裕量，
+ * 另查启动时序。
  */
 #define BSP_ADS1278_CONFIG_RX_DELAY_UNITS        23U
 
 /* DRDY#有效后至首个SCLK上升沿的保护延时，满足ADS1278数据建立时间。 */
 #define BSP_ADS1278_CONFIG_DRDY_SETUP_LOOPS      64U
 
+/*
+ * armed等待真实DRDY下降沿时的电平轮询兜底迭代次数上限。按600MHz主频、
+ * 每次迭代约10个周期估算，3000次约50us，覆盖高分辨率模式18.96us转换
+ * 周期的两倍以上。正常时DRDY ISR会在数个周期内启动读取，轮询立即退出；
+ * 仅当下降沿丢失（armed=1且电平已变低）时才会轮询到电平变低并直接启动。
+ */
+#define BSP_ADS1278_CONFIG_DRDY_LEVEL_POLL_LOOPS  3000U
 /* 菊花链时钟和末端数据输出：PB10/SPI1_SCK、PC2/SPI1_MISO。 */
 #define BSP_ADS1278_CONFIG_SCLK_PORT            GPIOB
 #define BSP_ADS1278_CONFIG_SCLK_PIN             GPIO_PIN_10
@@ -63,8 +78,9 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_DRDY_CLOCK           RCU_GPIOE
 
 /*
- * SPI1 DMA资源固定分配：DMA0_CH2发送虚拟24bit帧，DMA0_CH3接收ADC码。
- * 两个通道是核心板公共DMA资源中的明确占用项，其他模块不得重复使用。
+ * SPI1 DMA资源固定分配：DMA0_CH3接收ADC码。DMA0_CH2自CPU供数方案起
+ * 不再使能（仅保留计数配置供诊断读取），但仍是核心板公共DMA资源中的
+ * 明确占用项，其他模块不得重复使用。
  */
 #define BSP_ADS1278_CONFIG_DMA                   DMA0
 #define BSP_ADS1278_CONFIG_DMA_CLOCK             RCU_DMA0
@@ -83,10 +99,11 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 
 /*
  * 中断内不调用FreeRTOS接口，可使用高于RTOS系统调用阈值的优先级。
- * DRDY优先于DMA完成，保证下降沿到MSTART的延迟尽可能固定。
+ * DMA完成中断必须高于DRDY：当384位已经搬完且下一次DRDY紧接着到达时，
+ * 应先发布并关闭上一帧，避免把“DMA完成中断尚未调度”误判成真实跨帧。
  */
+#define BSP_ADS1278_CONFIG_DMA_IRQ_PRIORITY      2U
 #define BSP_ADS1278_CONFIG_DRDY_IRQ_PRIORITY     3U
-#define BSP_ADS1278_CONFIG_DMA_IRQ_PRIORITY      4U
 
 /*
  * PLL2：25MHz HXTAL / 5 × 54 / 5 = 54MHz PLL2P。
@@ -153,9 +170,16 @@ typedef struct
     uint8_t armed;                             /* DMA已预装，正在等待下一次DRDY。 */
     uint8_t has_frame;                         /* 至少成功完成过一帧。 */
     uint8_t error_flags;                       /* bit0=FEE bit1=SDE bit2=TAE。 */
+    uint8_t discard_frame;                     /* 当前DMA为清除旧DRDY的丢弃帧。 */
+    uint8_t frame_invalid;                     /* 当前DMA已经检测到跨帧。 */
     uint32_t rx_remaining;                     /* RX DMA尚未搬运的24bit字数。 */
     uint32_t tx_remaining;                     /* TX DMA尚未写入FIFO的字数。 */
     uint32_t spi_status;                       /* SPI_STAT寄存器原始值。 */
+    uint32_t spi_curcnum;                      /* SPI_CTL1[15:0]当前会话剩余计数。 */
+    uint32_t start_count;                      /* SPI DMA统一启动函数累计执行次数。 */
+    uint32_t overrun_rx_remaining;             /* 最近一次跨帧瞬间的RX剩余数。 */
+    uint32_t overrun_tx_remaining;             /* 最近一次跨帧瞬间的TX剩余数。 */
+    uint32_t overrun_spi_status;               /* 最近一次跨帧瞬间的SPI状态。 */
 } bsp_ads1278_dma_diag_t;
 
 /*
@@ -208,7 +232,7 @@ void bsp_ads1278_sync(void);
 
 /*!
     \brief      查询 DRDY# 是否为低电平
-    \details    FORMAT=000时DRDY#/FSYNC为低表示一帧新数据已准备好。
+    \details    FORMAT=001时DRDY#为低表示一帧新数据已准备好。
     \retval     1U：数据就绪；0U：数据未就绪
 */
 uint8_t bsp_ads1278_data_ready(void);
@@ -276,6 +300,14 @@ void bsp_ads1278_get_diag(bsp_ads1278_diag_t *diag);
 
 /*! \brief 读取当前EXTI/DMA/SPI状态，不修改采集过程。 */
 void bsp_ads1278_get_dma_diag(bsp_ads1278_dma_diag_t *diag);
+
+/*!
+    \brief      强制恢复卡死的SPI/DMA采集事务
+    \details    由应用任务在检测到busy长时间未结束时调用；停止当前DMA并
+                完整重置SPI外设后重新预装采集，被中断的半帧不发布。正常
+                采集期间无需调用，也不会被调用方触发。
+*/
+void bsp_ads1278_recover_stalled(void);
 
 /*!
     \brief      获取每通道采样率，返回值按 SPS x 1000 表示

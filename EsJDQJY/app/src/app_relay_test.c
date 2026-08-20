@@ -20,7 +20,7 @@
  * Note 12: 1. K0闭合后启动比较器边沿捕获。
  * Note 13: 2. 闭合线圈NMOS，后续整个升压阶段NMOS始终保持导通。
  * Note 14: 3. 低电压时继电器处于释放态，NC闭合、NO断开。
- * Note 15: 4. Qt应按start/step/max逐级设置程控电源；当前固件只打印模拟目标值。
+ * Note 15: 4. 起始电压由Qt预置；后续电压点由MCU通过POWER_REQUEST逐级请求Qt设置。
  * Note 16: 5. 每步等待稳定时间，并持续读取比较器边沿与AMC131M02线圈电压。
  * Note 17: 6. 首次检测到NC向NO切换时，记录实际线圈电压为吸合电压。
  * Note 18: 7. 捕获吸合后停止继续升压，不执行步进降压。
@@ -86,10 +86,8 @@
 /* Note 52: 时间宏统一使用毫秒，进入FreeRTOS接口前通过pdMS_TO_TICKS转换。 */
 /* Note 53: 电压宏统一使用毫伏，和Qt案例XML中的电压单位保持一致。 */
 /* 当前联调参数；完整版本由SET_TEST_CONFIG不可变快照替换。 */
-#define APP_RELAY_TEST_POWER_DELAY_MS             1000U  /* Qt电源到位协议接入前的临时等待。 */
-#define APP_RELAY_TEST_ACTION_ON_MS               500U   /* NMOS闭合后等待机械触点稳定。 */
+#define APP_RELAY_TEST_ACTION_ON_MS               300U   /* NMOS闭合300ms后读取本阶段模拟量并计算指标。 */
 #define APP_RELAY_TEST_ACTION_OFF_MS              300U   /* NMOS断开后等待触点完成释放。 */
-#define APP_RELAY_TEST_AGING_CYCLES                5U     /* 当前串口联调仅执行5轮老化。 */
 #define APP_RELAY_TEST_STEP_START_MV               0U     /* 步进测试起始目标电压。 */
 #define APP_RELAY_TEST_STEP_MAX_MV                 24000U /* 步进测试最高目标电压。 */
 #define APP_RELAY_TEST_STEP_MV                     1000U  /* 相邻两个目标点间隔1V。 */
@@ -214,6 +212,26 @@ static app_relay_test_finished_handler_t s_finished_handler; /* 完成事件回�
 static void *s_finished_context;
 static app_relay_test_config_t s_test_config; /* Qt最近一次完整下发的不可变配置快照。 */
 static uint8_t s_test_config_valid; /* 1表示s_test_config已经完成结构校验。 */
+static app_relay_test_plan_t s_test_plan; /* Qt下发并完成CRC校验的执行计划。 */
+static uint8_t s_test_plan_valid; /* 1表示计划结构与安全收尾均有效。 */
+static uint8_t s_test_plan_invalid; /* 1表示最近计划因格式或CRC错误被拒绝。 */
+static app_relay_test_status_t s_status; /* GET_TEST_STATUS读取的原子状态快照。 */
+static TaskHandle_t s_test_task_handle; /* 运行试验任务句柄，用于控制通知。 */
+static volatile uint8_t s_stop_requested; /* 非0表示需要尽快进入安全收尾。 */
+static volatile uint8_t s_stop_reason; /* bus_relay_stop_reason_t停止原因。 */
+static app_relay_test_power_request_handler_t s_power_request_handler;
+static void *s_power_request_context;
+static app_relay_test_fault_handler_t s_fault_handler;
+static void *s_fault_context;
+static volatile uint32_t s_power_request_id;
+static volatile uint32_t s_pending_power_request_id;
+static volatile int32_t s_pending_power_target_mv;
+static volatile uint8_t s_power_response_ready;
+static volatile uint8_t s_power_response_applied;
+static volatile int32_t s_power_actual_mv;
+
+#define APP_RELAY_NOTIFY_STOP                       (1UL << 0)
+#define APP_RELAY_NOTIFY_POWER                      (1UL << 1)
 
 /** @brief 多任务安全地把一条流程日志追加到USB虚拟串口。 */
 static void app_relay_test_log(const char *format, ...)
@@ -221,6 +239,22 @@ static void app_relay_test_log(const char *format, ...)
     char line[256];      /* Note 70: 栈上定长缓冲限制单条日志最大长度。 */
     va_list arguments;   /* Note 71: 保存可变参数遍历状态。 */
     int length;          /* Note 72: 保存格式化所需或实际写入字符数。 */
+
+#if (APP_RELAY_TEST_VERBOSE_DIAGNOSTIC_ENABLE == 0U)
+    /*
+     * 正常模式隐藏阶段定位和计划解释明细，只保留流程摘要、指标及失败日志。
+     * 包含“失败”或“中止”的详细行继续输出，避免精简日志掩盖异常位置。
+     */
+    if((format != NULL) &&
+       ((strncmp(format, "[执行步骤]", sizeof("[执行步骤]") - 1U) == 0) ||
+        (strncmp(format, "[计划步骤]", sizeof("[计划步骤]") - 1U) == 0) ||
+        (strncmp(format, "[计划执行]", sizeof("[计划执行]") - 1U) == 0) ||
+        (strncmp(format, "[任务执行]", sizeof("[任务执行]") - 1U) == 0)) &&
+       (strstr(format, "失败") == NULL) &&
+       (strstr(format, "中止") == NULL)) {
+        return;
+    }
+#endif
 
     /* Note 73: va_start必须与最后一个具名参数format配对。 */
     va_start(arguments, format);
@@ -236,6 +270,13 @@ static void app_relay_test_log(const char *format, ...)
         /* Note 78: 日志发送失败不改变继电器硬件流程，避免调试口成为控制依赖。 */
         (void)usb_debug_write((const uint8_t *)line, count);
     }
+}
+
+/** @brief 判断当前结果是否属于六项比较器时间指标。 */
+static uint8_t app_relay_test_is_timing_metric(uint8_t item_bit)
+{
+    return (uint8_t)((item_bit >= APP_RELAY_METRIC_PICKUP_TIME) &&
+                     (item_bit <= APP_RELAY_METRIC_RELEASE_BOUNCE));
 }
 
 /** @brief 返回指标中文名称，供当前串口接收器显示。 */
@@ -254,53 +295,44 @@ static const char *app_relay_test_metric_name(uint8_t item_bit)
 }
 
 /**
- * @brief 判断当前结果是否属于比较器边沿产生的时间指标。
- * @param item_bit app_relay_test_metric_t定义的指标位号。
- * @return 属于六项时间指标返回1，否则返回0。
- *
- * 时间指标会在app_relay_test_emit_timing()中按“每组一行”的格式统一打印。
- * 默认结果接收器不再重复打印单项时间结果，但注册给BACP的结果回调仍可收到
- * 每一组及四组最大值的完整结构化结果。
+ * @brief 返回指标定点值对应的物理单位文本。
+ * @param unit app_relay_test_unit_t定义的单位编号。
+ * @return 固定生命周期的只读单位字符串；非法编号返回"未知单位"。
  */
-static uint8_t app_relay_test_is_timing_metric(uint8_t item_bit)
+static const char *app_relay_test_unit_name(uint8_t unit)
 {
-    /* bit6~bit11连续对应吸合/释放时间、回跳和断开时间。 */
-    return (uint8_t)((item_bit >= APP_RELAY_METRIC_PICKUP_TIME) &&
-                     (item_bit <= APP_RELAY_METRIC_RELEASE_BOUNCE));
+    /* Note 83: 单位编号与BACP METRIC_RESULT.unit保持一致，串口不得另设换算规则。 */
+    static const char *names[5] = {"uV", "uA", "mOhm", "mW", "us"};
+
+    /* 协议单位从1开始，先检查范围再转换为数组下标，防止越界。 */
+    return ((unit >= APP_RELAY_UNIT_UV) && (unit <= APP_RELAY_UNIT_US)) ?
+           names[unit - APP_RELAY_UNIT_UV] : "未知单位";
 }
 
 /**
- * @brief 把时间捕获故障位图转换为便于上板定位的中文摘要。
- * @param fault_flags 当前触点组累积的故障位图。
- * @return 固定生命周期的只读中文字符串。
- *
- * 一个触点组可能同时具有多个故障位。串口摘要显示优先级最高的原因，完整
- * 位图仍随日志和结构化结果输出，后续BACP上位机可逐位解析全部原因。
+ * @brief 返回计划动作码对应的中文名称。
+ * @param action bus_relay_plan_action_t定义的动作码。
+ * @return 固定生命周期的只读名称；未知动作返回"未知动作"。
  */
-static const char *app_relay_test_timing_fault_name(uint32_t fault_flags)
+static const char *app_relay_test_action_name(uint8_t action)
 {
-    /* 捕获模块不可用时，本轮没有可参与计算的边沿数据。 */
-    if((fault_flags & APP_RELAY_TEST_FAULT_CAPTURE_UNAVAILABLE) != 0U) {
-        return "捕获不可用";
+    /* Note 84: 名称只用于串口诊断，实际执行仍严格依据冻结的数值动作码。 */
+    switch(action) {
+    case BUS_RELAY_ACTION_SAFE_CHECK: return "安全检查";
+    case BUS_RELAY_ACTION_SET_POWER: return "确认程控电源";
+    case BUS_RELAY_ACTION_ARM_ACQUISITION: return "准备采集";
+    case BUS_RELAY_ACTION_SET_K0: return "设置K0";
+    case BUS_RELAY_ACTION_SET_NMOS: return "设置NMOS";
+    case BUS_RELAY_ACTION_MEASURE_METRICS: return "循环测量指标";
+    case BUS_RELAY_ACTION_LOOP_STEP_VOLTAGE: return "步进升压";
+    case BUS_RELAY_ACTION_CAPTURE_PICKUP_VOLTAGE: return "捕获吸合电压";
+    case BUS_RELAY_ACTION_CAPTURE_RELEASE_VOLTAGE: return "捕获释放电压";
+    case BUS_RELAY_ACTION_CALCULATE_HOLD_VOLTAGE: return "计算保持电压";
+    case BUS_RELAY_ACTION_MEASURE_PICKUP: return "额定电压综合测量";
+    case BUS_RELAY_ACTION_MEASURE_RELEASE: return "释放阶段测量";
+    case BUS_RELAY_ACTION_SAFE_FINISH: return "安全收尾";
+    default: return "未知动作";
     }
-    /* 环形缓冲溢出意味着边沿序列不完整，所有时间均不可信。 */
-    if((fault_flags & APP_RELAY_TEST_FAULT_EDGE_OVERFLOW) != 0U) {
-        return "边沿缓冲溢出";
-    }
-    /* 动作前NC/NO状态与吸合或释放阶段预期不一致。 */
-    if((fault_flags & APP_RELAY_TEST_FAULT_CONTACT_INITIAL_STATE) != 0U) {
-        return "初始触点异常";
-    }
-    /* 捕获窗口结束时目标触点未持续稳定闭合。 */
-    if((fault_flags & APP_RELAY_TEST_FAULT_CONTACT_NOT_STABLE) != 0U) {
-        return "目标触点未稳定";
-    }
-    /* 目标触点先闭合、原触点后断开，不符合转换触点正常动作顺序。 */
-    if((fault_flags & APP_RELAY_TEST_FAULT_CONTACT_SEQUENCE) != 0U) {
-        return "触点时序异常";
-    }
-    /* 没有时间捕获故障。 */
-    return "正常";
 }
 
 /** @brief 默认结果接收器：仅负责串口格式化，不参与任何指标计算。 */
@@ -308,26 +340,22 @@ static void app_relay_test_serial_result_handler(
     const app_relay_test_result_t *result,
     void *user_context)
 {
-    /* Note 83: 当前默认接收器不使用调用方上下文，显式转换用于消除告警。 */
+    /* Note 84: 当前默认接收器不使用调用方上下文，显式转换用于消除告警。 */
     (void)user_context;
-    /* 六项时间已按触点组组合打印，避免同一结果重复输出三次。 */
+    /* 六项时间指标已经按4组明细和整机最大值组合输出，禁止再次逐项刷屏。 */
     if(app_relay_test_is_timing_metric(result->item_bit) != 0U) {
         return;
     }
-    /* Note 84: 所有结果统一从此处格式化，后续切换BACP不会侵入计算函数。 */
+    /* 串口仅输出指标数值和通道；有效性与故障位保留在结构化结果中。 */
     app_relay_test_log(
-        "[试验指标] task=%lu mode=%u cycle=%u itemBit=%u(%s) channel=%u "
-        "value=%ld unit=%u valid=%u fault=0x%08lX\r\n",
-        (unsigned long)result->task_id,       /* Note 85: 输出任务流水号。 */
-        (unsigned int)result->mode,
+        "[指标][任务%lu][第%u轮] bit%u %s=%ld%s 通道=%u\r\n",
+        (unsigned long)result->task_id,
         (unsigned int)result->cycle_index,
         (unsigned int)result->item_bit,
         app_relay_test_metric_name(result->item_bit),
-        (unsigned int)result->channel,
         (long)result->value,
-        (unsigned int)result->unit,
-        (unsigned int)result->valid,
-        (unsigned long)result->fault_flags);  /* Note 86: 输出本指标故障位图。 */
+        app_relay_test_unit_name(result->unit),
+        (unsigned int)result->channel);
 }
 
 /** @brief 统一发布单项指标；试验算法不直接依赖串口或BACP。 */
@@ -340,7 +368,7 @@ static void app_relay_test_publish_result(const app_relay_test_request_t *reques
                                           int32_t value,
                                           uint32_t fault_flags)
 {
-    /* Note 87: 结果对象放在当前任务栈中，回调必须在返回前完成读取或复制。 */
+    /* Note 88: 结果对象放在当前任务栈中，回调必须在返回前完成读取或复制。 */
     app_relay_test_result_t result;
 
     /* Note 88: task_id把异步结果关联回Qt发起的同一任务。 */
@@ -363,8 +391,17 @@ static void app_relay_test_publish_result(const app_relay_test_request_t *reques
     result.value = value;
     /* Note 96: fault_flags说明无效或异常的具体原因。 */
     result.fault_flags = fault_flags;
-    /* Note 97: 通过注册回调发布，算法层不感知串口和BACP传输细节。 */
-    s_result_handler(&result, s_result_context);
+    /*
+     * Note 98: 串口是固定的本机诊断出口，始终打印本次实际计算结果。
+     * 网络层注册BACP回调后只增加远端上报，不能再覆盖串口输出；这样一次计算
+     * 同时服务实板串口观察和Qt逐轮入库，且不会在网络回调中重复计算指标。
+     */
+    app_relay_test_serial_result_handler(&result, NULL);
+    /* 注册回调若正好是默认串口处理器则不再调用，避免初始化阶段重复打印。 */
+    if((s_result_handler != NULL) &&
+       (s_result_handler != app_relay_test_serial_result_handler)) {
+        s_result_handler(&result, s_result_context);
+    }
 }
 
 /** @brief 统一发布试验状态事件；未注册回调时静默。 */
@@ -374,10 +411,95 @@ static void app_relay_test_emit_state(const app_relay_test_request_t *request,
                                       uint16_t cycle_index,
                                       uint16_t progress_permille)
 {
+    taskENTER_CRITICAL();
+    s_status.task_id = request->task_id;
+    s_status.mode = request->mode;
+    s_status.state = state;
+    s_status.step_order = step_order;
+    s_status.cycle_index = cycle_index;
+    s_status.progress_permille = progress_permille;
+    taskEXIT_CRITICAL();
     if(s_state_handler != NULL) {
         s_state_handler(request->task_id, request->mode, state, step_order,
                         cycle_index, progress_permille, s_state_context);
     }
+}
+
+/** @brief 上报故障事件；回调为空时仍保留安全停机行为。 */
+static void app_relay_test_emit_fault(const app_relay_test_request_t *request,
+                                      uint16_t fault_code,
+                                      uint32_t detail,
+                                      uint16_t cycle_index,
+                                      uint8_t severity)
+{
+    if(s_fault_handler != NULL) {
+        s_fault_handler(request->task_id, fault_code, s_status.state,
+                        s_status.step_order, detail, cycle_index, severity,
+                        s_fault_context);
+    }
+}
+
+/** @brief 可被STOP_TEST或断线通知提前打断的任务等待。 */
+static uint8_t app_relay_test_wait_interruptible(uint32_t delay_ms)
+{
+    uint32_t notified = 0U;
+    if(s_stop_requested != 0U) {
+        return 0U;
+    }
+    if(xTaskNotifyWait(0U, APP_RELAY_NOTIFY_STOP, &notified,
+                       pdMS_TO_TICKS(delay_ms)) == pdTRUE) {
+        if((notified & APP_RELAY_NOTIFY_STOP) != 0U) {
+            return 0U;
+        }
+    }
+    return (s_stop_requested == 0U) ? 1U : 0U;
+}
+
+/** @brief 请求Qt设置步进目标并等待严格匹配的POWER_APPLIED。 */
+static uint8_t app_relay_test_request_power(
+    const app_relay_test_request_t *request,
+    int32_t target_voltage_mv,
+    uint32_t timeout_ms)
+{
+    uint32_t notified = 0U;
+    uint32_t request_id;
+    if((s_power_request_handler == NULL) || (timeout_ms == 0U)) {
+        return 0U;
+    }
+
+    taskENTER_CRITICAL();
+    request_id = ++s_power_request_id;
+    if(request_id == 0U) {
+        request_id = ++s_power_request_id;
+    }
+    s_pending_power_request_id = request_id;
+    s_pending_power_target_mv = target_voltage_mv;
+    s_power_response_ready = 0U;
+    s_power_response_applied = 0U;
+    taskEXIT_CRITICAL();
+
+    s_power_request_handler(request->task_id, request_id, target_voltage_mv,
+                            timeout_ms, s_power_request_context);
+    if(xTaskNotifyWait(0U, APP_RELAY_NOTIFY_STOP | APP_RELAY_NOTIFY_POWER,
+                       &notified, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        /* 电源应答超时必须进入可中断的统一安全出口。 */
+        s_stop_requested = 1U;
+        s_stop_reason = BUS_RELAY_STOP_ACTION_TIMEOUT;
+        return 0U;
+    }
+    if(((notified & APP_RELAY_NOTIFY_STOP) != 0U)
+        || (s_stop_requested != 0U)) {
+        return 0U;
+    }
+    if(((notified & APP_RELAY_NOTIFY_POWER) == 0U)
+       || (s_power_response_ready == 0U)
+       || (s_power_response_applied == 0U)) {
+        /* Qt明确返回applied=0时按电源失败终止，不与超时混用故障码。 */
+        s_stop_requested = 1U;
+        s_stop_reason = BUS_RELAY_STOP_POWER_FAILED;
+        return 0U;
+    }
+    return 1U;
 }
 
 /** @brief 统一发布试验完成事件；未注册回调时静默。 */
@@ -409,8 +531,10 @@ static uint8_t app_relay_test_wait_coil_measurement(
             /* Note 101: 获得有效数据后立即结束等待。 */
             return 1U;
         }
-        /* Note 102: 主动让出CPU，避免等待ADC时阻塞USB和网络任务。 */
-        vTaskDelay(pdMS_TO_TICKS(100U));
+        /* Note 102: 等待可被停止或断线通知打断，避免安全出口被固定延时阻塞。 */
+        if(app_relay_test_wait_interruptible(100U) == 0U) {
+            return 0U;
+        }
     }
     /* Note 103: 超过等待上限后由上层执行安全关断。 */
     return 0U;
@@ -601,13 +725,12 @@ static void app_relay_test_emit_timing(
          * 2. 动作时间 = 目标触点首次确认闭合时刻 - NMOS命令时刻；
          * 3. 回跳时间 = 目标触点最终稳定闭合时刻 - 首次闭合时刻。
          *
-         * 日志同时保留us原始精度和xxx.xxx ms可读值。valid按“断开/动作/回跳”
-         * 顺序显示，任一项为0时不得把对应时间零值用于合格判定。
+         * 日志同时保留us原始精度和xxx.xxx ms可读值。有效性和故障原因继续
+         * 保存在结构化结果中供Qt判定，不在精简串口日志中重复显示。
          */
         app_relay_test_log(
             "[时间指标][%s][第%lu组] 断开=%luus(%lu.%03lums) "
-            "动作=%luus(%lu.%03lums) 回跳=%luus(%lu.%03lums) "
-            "有效=%u/%u/%u 故障=0x%08lX(%s)\r\n",
+            "动作=%luus(%lu.%03lums) 回跳=%luus(%lu.%03lums)\r\n",
             (is_pickup != 0U) ? "吸合" : "释放",
             (unsigned long)(group + 1U),
             (unsigned long)group_timing->break_us,
@@ -618,12 +741,7 @@ static void app_relay_test_emit_timing(
             (unsigned long)(group_timing->action_us % 1000U),
             (unsigned long)group_timing->bounce_us,
             (unsigned long)(group_timing->bounce_us / 1000U),
-            (unsigned long)(group_timing->bounce_us % 1000U),
-            (unsigned int)group_timing->break_valid,
-            (unsigned int)group_timing->action_valid,
-            (unsigned int)group_timing->bounce_valid,
-            (unsigned long)faults,
-            app_relay_test_timing_fault_name(faults));
+            (unsigned long)(group_timing->bounce_us % 1000U));
 
         /* 结构化发布断开时间，供当前串口接收器或后续BACP接收器使用。 */
         app_relay_test_publish_result(request, cycle, break_bit, channel,
@@ -673,8 +791,7 @@ static void app_relay_test_emit_timing(
      */
     app_relay_test_log(
         "[时间汇总][%s][四组最大值] 断开=%luus(%lu.%03lums) "
-        "动作=%luus(%lu.%03lums) 回跳=%luus(%lu.%03lums) "
-        "有效=%u/%u/%u 故障=0x%08lX(%s)\r\n",
+        "动作=%luus(%lu.%03lums) 回跳=%luus(%lu.%03lums)\r\n",
         (is_pickup != 0U) ? "吸合" : "释放",
         (unsigned long)break_max_us,
         (unsigned long)(break_max_us / 1000U),
@@ -684,12 +801,7 @@ static void app_relay_test_emit_timing(
         (unsigned long)(action_max_us % 1000U),
         (unsigned long)bounce_max_us,
         (unsigned long)(bounce_max_us / 1000U),
-        (unsigned long)(bounce_max_us % 1000U),
-        (unsigned int)all_break_valid,
-        (unsigned int)all_action_valid,
-        (unsigned int)all_bounce_valid,
-        (unsigned long)aggregate_faults,
-        app_relay_test_timing_fault_name(aggregate_faults));
+        (unsigned long)(bounce_max_us % 1000U));
 }
 
 /** @brief 把一轮线圈值加入老化趋势统计。 */
@@ -808,9 +920,9 @@ static void app_relay_test_measure_contact_set(
         uint32_t current_ua =
             app_relay_test_current_from_monitor_uv(monitor_adc_uv);
         /* Note 152: contact接收应用层统一计算出的压降、电流、电阻和标志。 */
-        app_contact_measurement_t contact;
+        app_contact_measurement_t contact = {0};
         /* Note 153: status保存接触电阻计算函数的返回状态。 */
-        app_contact_status_t status;
+        app_contact_status_t status = APP_CONTACT_ERROR_CURRENT_ZERO;
         /* Note 154: fault_flags累积本组触点测量的故障原因。 */
         uint32_t fault_flags = 0U;
         /* Note 155: 默认结果无效，完整通过检查后才置1。 */
@@ -819,15 +931,18 @@ static void app_relay_test_measure_contact_set(
         int32_t resistance_milliohm = 0;
 
         /* Note 157: 电流过小通常表示恒流源未接通，此时禁止计算接触电阻。 */
+        /* 非零电流时先完成模拟前端反算，使无效结果也能打印实际触点压降。 */
+        if(current_ua != 0U) {
+            status = app_contact_calculate((uint32_t)contact_channel,
+                                           contact_adc_uv,
+                                           current_ua,
+                                           &contact);
+        }
         if(current_ua < APP_RELAY_TEST_MIN_CONTACT_CURRENT_UA) {
             /* Note 158: 记录实际测试电流不足故障。 */
             fault_flags |= APP_RELAY_TEST_FAULT_CONTACT_CURRENT;
         } else {
             /* Note 159: 使用R=U/I计算接触电阻，内部精度为uΩ。 */
-            status = app_contact_calculate((uint32_t)contact_channel,
-                                           contact_adc_uv,
-                                           current_ua,
-                                           &contact);
             /* Note 160: 仅接受计算成功、无内部告警且电阻非负的结果。 */
             if((status == APP_CONTACT_OK) &&
                (contact.flags == APP_CONTACT_FLAG_NONE) &&
@@ -842,6 +957,24 @@ static void app_relay_test_measure_contact_set(
                 fault_flags |= APP_RELAY_TEST_FAULT_CONTACT_CONVERSION;
             }
         }
+
+        /*
+         * 输出接触电阻计算使用的模拟量。CH编号按原理图从1开始显示；
+         * 原始24位码值不输出，避免联调日志过长。
+         */
+        app_relay_test_log(
+            "[模拟量][%s][第%u轮][第%lu组] "
+            "触点CH%u=%lduV 实际压降=%lduV "
+            "恒流CH%u=%lduV 测试电流=%luuA\r\n",
+            (measure_no != 0U) ? "NO" : "NC",
+            (unsigned int)cycle,
+            (unsigned long)(group + 1U),
+            (unsigned int)((uint32_t)contact_channel + 1U),
+            (long)contact_adc_uv,
+            (long)contact.contact_voltage_uv,
+            (unsigned int)((uint32_t)monitor_channel + 1U),
+            (long)monitor_adc_uv,
+            (unsigned long)current_ua);
 
         /* Note 164: 每组触点独立发布，channel明确指出NC/NO实际ADS通道。 */
         app_relay_test_publish_result(
@@ -890,13 +1023,46 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
     app_relay_test_timing_window_t release = {0};
     uint8_t pickup_capture_active = 0U;
     uint8_t release_capture_active = 0U;
+    uint8_t coil_metric_valid;
+    uint32_t coil_fault_flags;
+    uint32_t coil_current_magnitude;
+    bsp_relay_control_status_t nmos_status;
 
-    /* 线圈未上电时继电器处于释放态，只测4组闭合的NC触点。 */
-    if(bsp_relay_control_set_nmos(BSP_RELAY_OUTPUT_OPEN) != BSP_RELAY_CONTROL_OK) {
+    /* 每轮从确定的释放态开始，日志序号表示真实硬件动作和计算先后关系。 */
+    app_relay_test_log(
+                       "[执行步骤][任务%lu][第%u轮][01] 开始本轮测试，K0=%u NMOS=%u\r\n",
+                       (unsigned long)request->task_id,
+                       (unsigned int)cycle,
+                       (unsigned int)bsp_relay_control_get_k0(),
+                       (unsigned int)bsp_relay_control_get_nmos());
+    app_relay_test_log(
+        "\r\n========== [任务%lu][第%u轮] 开始 ==========\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle);
+
+    /* 每轮开始先确认NMOS断开，此状态下继电器的NC触点应处于闭合状态。 */
+    nmos_status = bsp_relay_control_set_nmos(BSP_RELAY_OUTPUT_OPEN);
+    if(nmos_status != BSP_RELAY_CONTROL_OK) {
+        app_relay_test_log(
+                           "[执行步骤][任务%lu][第%u轮][02] NMOS断开命令失败，返回=%d\r\n",
+                           (unsigned long)request->task_id,
+                           (unsigned int)cycle,
+                           (int)nmos_status);
         /* Note 168: 无法确认线圈断电状态时终止本轮，避免误测NC。 */
         return 0U;
     }
-    /* Note 169: 释放态的4组NC应闭合，此时读取NC接触电阻。 */
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][02] NMOS已断开，PG9锁存=%u\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle,
+        (unsigned int)bsp_relay_control_get_nmos());
+    /* Note 169: 在NMOS闭合之前采集一次4组NC接触电阻。 */
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][03] NMOS闭合前测量4组NC接触电阻\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle);
+    app_relay_test_log("[流程][第%u轮][1/6] NMOS闭合前测量4组NC接触电阻\r\n",
+                       (unsigned int)cycle);
     app_relay_test_measure_contact_set(request, cycle, 0U);
 
     /* Note 170: 比较器可用时，在NMOS闭合之前开启吸合时间窗口。 */
@@ -906,42 +1072,124 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
             pickup_capture_active = 1U;
         }
     }
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][04] 吸合边沿捕获=%s，初态=0x%04X，准备闭合NMOS\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle,
+        (pickup_capture_active != 0U) ? "已启动" : "未启动",
+        (unsigned int)pickup.initial_state_mask);
     /* Note 171: 闭合NMOS给线圈上电，继电器应从NC切换到NO。 */
-    if(app_relay_test_set_nmos_timed(BSP_RELAY_OUTPUT_CLOSED,
-                                     &pickup,
-                                     pickup_capture_active) !=
-       BSP_RELAY_CONTROL_OK) {
+    nmos_status = app_relay_test_set_nmos_timed(BSP_RELAY_OUTPUT_CLOSED,
+                                                &pickup,
+                                                pickup_capture_active);
+    if(nmos_status != BSP_RELAY_CONTROL_OK) {
         /* Note 172: NMOS操作失败时停止已经打开的捕获窗口。 */
         if(bsp_edge_capture_is_active() != 0U) {
             bsp_edge_capture_stop();
         }
         /* Note 173: 返回失败，让老化循环停止并执行统一安全关断。 */
+        app_relay_test_log(
+            "[执行步骤][任务%lu][第%u轮][05] NMOS闭合命令失败，返回=%d，K0=%u NMOS=%u\r\n",
+            (unsigned long)request->task_id,
+            (unsigned int)cycle,
+            (int)nmos_status,
+            (unsigned int)bsp_relay_control_get_k0(),
+            (unsigned int)bsp_relay_control_get_nmos());
         return 0U;
     }
-    /* Note 174: 等待继电器完成吸合和触点回跳。 */
-    vTaskDelay(pdMS_TO_TICKS(APP_RELAY_TEST_ACTION_ON_MS));
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][05] NMOS已闭合，PG9锁存=%u，等待%ums\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle,
+        (unsigned int)bsp_relay_control_get_nmos(),
+        (unsigned int)APP_RELAY_TEST_ACTION_ON_MS);
+    app_relay_test_log("[流程][第%u轮][2/6] NMOS闭合，开始吸合捕获\r\n",
+                       (unsigned int)cycle);
+    /*
+     * Note 174: 丢弃NMOS闭合前的断电滤波窗口。下一帧AMC样本将建立本次
+     * 上电阶段的新窗口，避免9点中值仍被旧0V样本主导而产生0功率、0阻抗。
+     */
+    app_coil_measure_restart_window();
+    /* NMOS闭合后固定等待300ms，再读取模拟量并计算本轮指标。 */
+    if(app_relay_test_wait_interruptible(APP_RELAY_TEST_ACTION_ON_MS) == 0U) {
+        return 0U;
+    }
     /* Note 175: 停止并汇总吸合阶段比较器事件。 */
     if(pickup_capture_active != 0U) {
         app_relay_test_collect_capture(&pickup, 1U);
     }
 
+    /* 读取NMOS闭合稳定后的AMC快照，用于区分GPIO命令与线圈实际得电。 */
+    if(app_coil_measure_get_latest(&measurement) != 0U) {
+        app_relay_test_log(
+            "[执行步骤][任务%lu][第%u轮][05.1] NMOS闭合确认：PG9=%u 线圈=%lduV 电流=%lduA 稳定=%u\r\n",
+            (unsigned long)request->task_id,
+            (unsigned int)cycle,
+            (unsigned int)bsp_relay_control_get_nmos(),
+            (long)measurement.coil_voltage_uv,
+            (long)measurement.current_ua,
+            (unsigned int)measurement.stable);
+    } else {
+        app_relay_test_log(
+            "[执行步骤][任务%lu][第%u轮][05.1] NMOS闭合后无AMC有效快照\r\n",
+            (unsigned long)request->task_id,
+            (unsigned int)cycle);
+    }
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][05.2] 吸合捕获结束：初态=0x%04X 终态=0x%04X 溢出=%u\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle,
+        (unsigned int)pickup.initial_state_mask,
+        (unsigned int)bsp_edge_capture_read_state(),
+        (unsigned int)pickup.overflow_count);
+
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][06] 计算线圈及吸合时间指标\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle);
+    app_relay_test_log("[流程][第%u轮][3/6] 计算线圈与吸合时间指标\r\n",
+                       (unsigned int)cycle);
+
     /* Note 176: 使用AMC131M02最新有效值计算并发布线圈指标。 */
     if(app_coil_measure_get_latest(&measurement) != 0U) {
+        coil_current_magnitude = (measurement.current_ua < 0) ?
+            (uint32_t)(-(int64_t)measurement.current_ua) :
+            (uint32_t)measurement.current_ua;
+        coil_metric_valid = (coil_current_magnitude >=
+                             APP_COIL_MEASURE_MIN_CALC_CURRENT_UA) ? 1U : 0U;
+        coil_fault_flags = measurement.fault_flags;
+        if(coil_metric_valid == 0U) {
+            coil_fault_flags |= APP_RELAY_TEST_FAULT_COIL_SAMPLE;
+        }
+        /* 输出功率、阻抗计算实际采用的线圈电压、电流及滤波状态。 */
+        app_relay_test_log(
+            "[模拟量][线圈][第%u轮] 电压=%lduV 电流=%lduA "
+            "平均=%lduV/%lduA 电压范围=%ld~%lduV "
+            "样本序号=%lu 稳定=%u\r\n",
+            (unsigned int)cycle,
+            (long)measurement.coil_voltage_uv,
+            (long)measurement.current_ua,
+            (long)measurement.average_voltage_uv,
+            (long)measurement.average_current_ua,
+            (long)measurement.minimum_voltage_uv,
+            (long)measurement.maximum_voltage_uv,
+            (unsigned long)measurement.sequence,
+            (unsigned int)measurement.stable);
         /* Note 177: 发布线圈功率，单位mW。 */
         app_relay_test_publish_result(request, cycle, APP_RELAY_METRIC_COIL_POWER,
                                       APP_RELAY_RESULT_CHANNEL_GLOBAL,
-                                      APP_RELAY_UNIT_MW, 1U,
+                                      APP_RELAY_UNIT_MW, coil_metric_valid,
                                       (int32_t)measurement.power_mw,
-                                      measurement.fault_flags);
+                                      coil_fault_flags);
         /* Note 178: 发布线圈阻抗，单位mΩ。 */
         app_relay_test_publish_result(request, cycle,
                                       APP_RELAY_METRIC_COIL_RESISTANCE,
                                       APP_RELAY_RESULT_CHANNEL_GLOBAL,
-                                      APP_RELAY_UNIT_MILLIOHM, 1U,
+                                      APP_RELAY_UNIT_MILLIOHM, coil_metric_valid,
                                       (int32_t)measurement.resistance_milliohm,
-                                      measurement.fault_flags);
+                                      coil_fault_flags);
         /* Note 179: 老化模式传入统计对象，额定模式传入NULL。 */
-        if(statistics != NULL) {
+        if((statistics != NULL) && (coil_metric_valid != 0U)) {
             app_relay_test_update_statistics(statistics, &measurement);
         }
     } else {
@@ -966,6 +1214,12 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
                                pickup_capture_active);
 
     /* 线圈稳定吸合后只测4组闭合的NO触点；NC此时为开路，不计算电阻。 */
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][07] 测量4组NO接触电阻\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle);
+    app_relay_test_log("[流程][第%u轮][4/6] 测量4组NO接触电阻\r\n",
+                       (unsigned int)cycle);
     app_relay_test_measure_contact_set(request, cycle, 1U);
 
     /* Note 181: 在NMOS断开前打开释放时间捕获窗口。 */
@@ -975,20 +1229,72 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
             release_capture_active = 1U;
         }
     }
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][08] 释放边沿捕获=%s，准备断开NMOS\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle,
+        (release_capture_active != 0U) ? "已启动" : "未启动");
     /* Note 182: 断开NMOS使线圈掉电，触点应从NO恢复到NC。 */
-    (void)app_relay_test_set_nmos_timed(BSP_RELAY_OUTPUT_OPEN,
-                                        &release,
-                                        release_capture_active);
+    nmos_status = app_relay_test_set_nmos_timed(BSP_RELAY_OUTPUT_OPEN,
+                                                &release,
+                                                release_capture_active);
+    if(nmos_status != BSP_RELAY_CONTROL_OK) {
+        app_relay_test_log(
+            "[执行步骤][任务%lu][第%u轮][09] NMOS断开命令失败，返回=%d\r\n",
+            (unsigned long)request->task_id,
+            (unsigned int)cycle,
+            (int)nmos_status);
+        return 0U;
+    }
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][09] NMOS已断开，PG9锁存=%u，等待%ums\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle,
+        (unsigned int)bsp_relay_control_get_nmos(),
+        (unsigned int)APP_RELAY_TEST_ACTION_OFF_MS);
+    app_relay_test_log("[流程][第%u轮][5/6] NMOS断开，开始释放捕获\r\n",
+                       (unsigned int)cycle);
     /* Note 183: 等待释放动作和触点回跳结束。 */
-    vTaskDelay(pdMS_TO_TICKS(APP_RELAY_TEST_ACTION_OFF_MS));
+    if(app_relay_test_wait_interruptible(APP_RELAY_TEST_ACTION_OFF_MS) == 0U) {
+        return 0U;
+    }
     /* Note 184: 停止并汇总释放阶段比较器事件。 */
     if(release_capture_active != 0U) {
         app_relay_test_collect_capture(&release, 0U);
     }
+    if(app_coil_measure_get_latest(&measurement) != 0U) {
+        app_relay_test_log(
+            "[执行步骤][任务%lu][第%u轮][09.1] NMOS断开确认：PG9=%u 线圈=%lduV 电流=%lduA\r\n",
+            (unsigned long)request->task_id,
+            (unsigned int)cycle,
+            (unsigned int)bsp_relay_control_get_nmos(),
+            (long)measurement.coil_voltage_uv,
+            (long)measurement.current_ua);
+    }
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][09.2] 释放捕获结束：初态=0x%04X 终态=0x%04X 溢出=%u\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle,
+        (unsigned int)release.initial_state_mask,
+        (unsigned int)bsp_edge_capture_read_state(),
+        (unsigned int)release.overflow_count);
     /* Note 185: 发布释放断开、释放时间和释放回跳三项时间。 */
+    app_relay_test_log(
+        "[执行步骤][任务%lu][第%u轮][10] 计算释放时间指标\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle);
+    app_relay_test_log("[流程][第%u轮][6/6] 计算释放时间指标\r\n",
+                       (unsigned int)cycle);
     app_relay_test_emit_timing(request, cycle, &release, 0U,
                                release_capture_active);
     /* Note 186: 本轮闭合和断开动作均完成。 */
+    app_relay_test_log("[执行步骤][任务%lu][第%u轮][11] 本轮完成\r\n",
+                       (unsigned long)request->task_id,
+                       (unsigned int)cycle);
+    app_relay_test_log(
+        "========== [任务%lu][第%u轮] 完成 ==========\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)cycle);
     return 1U;
 }
 
@@ -999,7 +1305,7 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
  * 捕获吸合后不执行步进降压，而是直接断开NMOS，在线圈自然衰减过程中
  * 记录触点恢复到NC时的实际线圈电压作为释放电压。
  */
-static void app_relay_test_run_step_voltage(
+static uint8_t app_relay_test_run_step_voltage(
     const app_relay_test_request_t *request,
     uint8_t capture_ready)
 {
@@ -1017,6 +1323,10 @@ static void app_relay_test_run_step_voltage(
     uint8_t release_valid = 0U;
     /* Note 193: target_mv在升压阶段表示Qt程控电源目标，在释放阶段复用为毫秒计数。 */
     uint32_t target_mv;
+    uint32_t start_mv = (uint32_t)s_test_config.start_voltage_mv;
+    uint32_t maximum_mv = (uint32_t)s_test_config.max_voltage_mv;
+    uint32_t step_mv = (uint32_t)s_test_config.step_voltage_mv;
+    uint32_t timeout_ms = s_test_config.action_timeout_ms;
 
     /* Note 194: 在闭合NMOS之前打开吸合边沿捕获窗口。 */
     if(capture_ready != 0U) {
@@ -1025,14 +1335,18 @@ static void app_relay_test_run_step_voltage(
     /* Note 195: 步进升压全过程NMOS保持闭合，电压升高后继电器自动吸合。 */
     (void)bsp_relay_control_set_nmos(BSP_RELAY_OUTPUT_CLOSED);
     /* Note 196: 从起始电压到最大电压按固定步长单向升压。 */
-    for(target_mv = APP_RELAY_TEST_STEP_START_MV;
-        target_mv <= APP_RELAY_TEST_STEP_MAX_MV;
-        target_mv += APP_RELAY_TEST_STEP_MV) {
-        /* Note 197: 当前版本先打印目标值，后续由BACP通知Qt设置真实程控电源。 */
-        app_relay_test_log("[步进试验] 模拟程控电源目标=%lumV\r\n",
-                           (unsigned long)target_mv);
-        /* Note 198: 每次调压后等待电源和线圈电压稳定。 */
-        vTaskDelay(pdMS_TO_TICKS(APP_RELAY_TEST_STEP_STABLE_MS));
+    for(target_mv = start_mv; target_mv <= maximum_mv;) {
+        /* 起始电压已由Qt在START_TEST前预置，后续点使用运行时电源握手。 */
+        if((target_mv != start_mv)
+           && (app_relay_test_request_power(request, (int32_t)target_mv,
+                                             timeout_ms) == 0U)) {
+            app_relay_test_log("[步进试验] 程控电源%lumV请求失败或超时\r\n",
+                               (unsigned long)target_mv);
+            return 0U;
+        }
+        if(app_relay_test_wait_interruptible(s_test_config.stable_time_ms) == 0U) {
+            return 0U;
+        }
         /* Note 199: 首次捕获触点切换且ADC有效时确定吸合电压。 */
         if((capture_ready != 0U) && (pickup_valid == 0U) &&
            (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK) &&
@@ -1044,6 +1358,11 @@ static void app_relay_test_run_step_voltage(
             /* Note 202: 已完成吸合判定，退出单向升压循环。 */
             break;
         }
+        /* 到达末点后立即结束，避免无符号加法越界导致循环回绕。 */
+        if((maximum_mv - target_mv) < step_mv) {
+            break;
+        }
+        target_mv += step_mv;
     }
     /* Note 203: 无论是否捕获吸合边沿，都关闭本阶段捕获窗口。 */
     if(bsp_edge_capture_is_active() != 0U) {
@@ -1071,7 +1390,9 @@ static void app_relay_test_run_step_voltage(
             break;
         }
         /* Note 211: 1ms轮询间隔兼顾时间响应和FreeRTOS任务调度。 */
-        vTaskDelay(pdMS_TO_TICKS(1U));
+        if(app_relay_test_wait_interruptible(1U) == 0U) {
+            return 0U;
+        }
     }
     /* Note 212: 释放等待完成后关闭捕获窗口。 */
     if(bsp_edge_capture_is_active() != 0U) {
@@ -1097,6 +1418,168 @@ static void app_relay_test_run_step_voltage(
                                   APP_RELAY_UNIT_UV,
                                   (uint8_t)(pickup_valid && release_valid),
                                   (pickup_uv + release_uv) / 2, 0U);
+    return 1U;
+}
+
+/**
+ * @brief 解释已冻结计划并调用三种模式现有的原子测量算法。
+ *
+ * 计划决定动作顺序和模式入口；NMOS边沿及指标采集仍封装在原子算法内，避免
+ * 将“闭合—捕获—计算”拆散后引入不可控调度延迟。
+ */
+static uint8_t app_relay_test_execute_plan(
+    const app_relay_test_request_t *request,
+    uint8_t capture_ready,
+    app_relay_test_statistics_t *statistics,
+    uint16_t *completed_cycles,
+    uint16_t *fault_code)
+{
+    uint32_t index;
+    uint16_t cycle;
+    uint8_t mode_executed = 0U;
+    bsp_relay_control_status_t control_status;
+
+    for(index = 0U; index < s_test_plan.step_count; index++) {
+        const app_relay_test_plan_step_t *step = &s_test_plan.steps[index];
+        /* 先打印冻结计划中的外层步骤，再执行对应硬件动作或原子测量流程。 */
+        app_relay_test_log(
+            "[计划步骤][任务%lu][%lu/%u] order=%u action=%u(%s) state=%d arg0=%ld arg1=%ld\r\n",
+            (unsigned long)request->task_id,
+            (unsigned long)(index + 1U),
+            (unsigned int)s_test_plan.step_count,
+            (unsigned int)step->order,
+            (unsigned int)step->action,
+            app_relay_test_action_name(step->action),
+            (int)step->state,
+            (long)step->argument0,
+            (long)step->argument1);
+        app_relay_test_emit_state(request, BUS_RELAY_STATE_RUN_TEST,
+                                  step->order, *completed_cycles,
+                                  (uint16_t)(200U +
+                                  ((700U * (index + 1U)) /
+                                   s_test_plan.step_count)));
+        if(app_relay_test_wait_interruptible(1U) == 0U) {
+            return 0U;
+        }
+
+        switch(step->action) {
+        case BUS_RELAY_ACTION_SET_POWER:
+            /* 初始电压由Qt在启动前预置；运行期步进请求由步进原子算法发起。 */
+            app_relay_test_log(
+                "[计划执行][任务%lu] 程控电源由Qt确认，MCU不重复设置\r\n",
+                (unsigned long)request->task_id);
+            break;
+        case BUS_RELAY_ACTION_SET_K0:
+            app_relay_test_log(
+                "[计划执行][任务%lu] 下发K0%s命令，动作前K0=%u NMOS=%u\r\n",
+                (unsigned long)request->task_id,
+                (step->state != 0) ? "闭合" : "断开",
+                (unsigned int)bsp_relay_control_get_k0(),
+                (unsigned int)bsp_relay_control_get_nmos());
+            control_status = bsp_relay_control_set_k0(
+                (step->state != 0) ? BSP_RELAY_OUTPUT_CLOSED
+                                   : BSP_RELAY_OUTPUT_OPEN);
+            if(control_status != BSP_RELAY_CONTROL_OK) {
+                app_relay_test_log(
+                    "[计划执行][任务%lu] K0命令失败，返回=%d，K0=%u NMOS=%u\r\n",
+                    (unsigned long)request->task_id,
+                    (int)control_status,
+                    (unsigned int)bsp_relay_control_get_k0(),
+                    (unsigned int)bsp_relay_control_get_nmos());
+                *fault_code = BUS_RELAY_FAULT_K0;
+                return 0U;
+            }
+            app_relay_test_log(
+                "[计划执行][任务%lu] K0=%s，PG10锁存=%u\r\n",
+                (unsigned long)request->task_id,
+                (step->state != 0) ? "闭合" : "断开",
+                (unsigned int)bsp_relay_control_get_k0());
+            app_relay_test_log("[流程][任务%lu] K0%s，PG10=%u\r\n",
+                               (unsigned long)request->task_id,
+                               (step->state != 0) ? "闭合" : "断开",
+                               (unsigned int)bsp_relay_control_get_k0());
+            break;
+        case BUS_RELAY_ACTION_SET_NMOS:
+            /* NMOS计划声明由后续原子测量流程执行，避免动作与统一时间戳分离。 */
+            app_relay_test_log(
+                "[计划执行][任务%lu] NMOS动作由本轮测量原子流程按顺序执行\r\n",
+                (unsigned long)request->task_id);
+            break;
+        case BUS_RELAY_ACTION_LOOP_STEP_VOLTAGE:
+            if((request->mode != APP_RELAY_TEST_MODE_STEP_VOLTAGE)
+               || (mode_executed != 0U)
+               || (app_relay_test_run_step_voltage(request, capture_ready) == 0U)) {
+                if((s_stop_requested == 0U) && (*fault_code == BUS_RELAY_FAULT_NONE)) {
+                    *fault_code = BUS_RELAY_FAULT_POWER_FAILED;
+                }
+                return 0U;
+            }
+            *completed_cycles = 1U;
+            mode_executed = 1U;
+            break;
+        case BUS_RELAY_ACTION_MEASURE_PICKUP:
+            if((request->mode != APP_RELAY_TEST_MODE_RATED)
+               || (mode_executed != 0U)
+               || (app_relay_test_run_cycle(request, 1U, capture_ready, NULL) == 0U)) {
+                if((s_stop_requested == 0U) && (*fault_code == BUS_RELAY_FAULT_NONE)) {
+                    *fault_code = BUS_RELAY_FAULT_INTERNAL;
+                }
+                return 0U;
+            }
+            *completed_cycles = 1U;
+            mode_executed = 1U;
+            break;
+        case BUS_RELAY_ACTION_MEASURE_METRICS:
+            if((request->mode != APP_RELAY_TEST_MODE_AGING)
+               || (mode_executed != 0U)) {
+                *fault_code = BUS_RELAY_FAULT_PLAN;
+                return 0U;
+            }
+            for(cycle = 1U; cycle <= s_test_plan.cycle_count; cycle++) {
+                if(app_relay_test_run_cycle(request, cycle, capture_ready,
+                                             statistics) == 0U) {
+                    if((s_stop_requested == 0U)
+                       && (*fault_code == BUS_RELAY_FAULT_NONE)) {
+                        *fault_code = BUS_RELAY_FAULT_INTERNAL;
+                    }
+                    return 0U;
+                }
+                *completed_cycles = cycle;
+                /*
+                 * Note 216: 每轮NMOS闭合、指标计算和NMOS断开全部结束后，
+                 * 相邻轮次等待5秒。最后一轮直接进入安全收尾，不增加无意义等待。
+                 */
+                if(cycle < s_test_plan.cycle_count) {
+                    app_relay_test_log(
+                        "[执行步骤][任务%lu][第%u轮] 本轮结束，等待%ums后开始第%u轮\r\n",
+                        (unsigned long)request->task_id,
+                        (unsigned int)cycle,
+                        (unsigned int)APP_RELAY_TEST_AGING_CYCLE_DELAY_MS,
+                        (unsigned int)(cycle + 1U));
+                    app_relay_test_log(
+                        "[流程][第%u轮] 等待%ums → 第%u轮\r\n",
+                        (unsigned int)cycle,
+                        (unsigned int)APP_RELAY_TEST_AGING_CYCLE_DELAY_MS,
+                        (unsigned int)(cycle + 1U));
+                    if(app_relay_test_wait_interruptible(
+                           APP_RELAY_TEST_AGING_CYCLE_DELAY_MS) == 0U) {
+                        return 0U;
+                    }
+                }
+            }
+            mode_executed = 1U;
+            break;
+        case BUS_RELAY_ACTION_SAFE_FINISH:
+            app_relay_test_log(
+                "[计划执行][任务%lu] 进入安全收尾，随后断开NMOS和K0\r\n",
+                (unsigned long)request->task_id);
+            return mode_executed;
+        default:
+            /* SAFE_CHECK、ARM、SET_NMOS和结果动作由校验或原子算法实现。 */
+            break;
+        }
+    }
+    return mode_executed;
 }
 
 /** @brief 调度三种模式并保证所有退出路径执行NMOS、K0安全关断。 */
@@ -1108,91 +1591,97 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
     app_relay_test_statistics_t statistics = {0};
     /* Note 218: capture_status决定时间类指标是否具备硬件捕获条件。 */
     bsp_edge_capture_status_t capture_status;
-    /* Note 219: cycle保存老化试验当前轮次。 */
-    uint16_t cycle;
     uint16_t completed_cycles = 0U;
-    /* 正式配置使用Qt案例轮次；单板联调仍使用固件默认5轮。 */
-    uint16_t aging_cycles = APP_RELAY_TEST_AGING_CYCLES;
+    uint16_t fault_code = BUS_RELAY_FAULT_NONE;
+    uint8_t finish_result = BUS_RELAY_METRIC_RESULT_PASS;
 
-    if((s_test_config_valid != 0U) &&
-       (s_test_config.task_id == request->task_id) &&
-       (s_test_config.cycle_count != 0U)) {
-        aging_cycles = s_test_config.cycle_count;
-    }
+    /*
+     * Note 219: 本日志是START_TEST请求出队后的第一个执行证据。如果Qt已经收到
+     * START_TEST_ACK但串口没有出现本行，说明请求仍未被试验任务消费，问题位于
+     * 任务创建、调度或请求队列，而不是K0、NMOS、ADC和计划步骤。
+     */
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段01] 已进入试验执行函数\r\n",
+        (unsigned long)request->task_id);
 
     /* Note 220: 每项试验入口先强制断开K0和NMOS，建立确定的安全初态。 */
     bsp_relay_control_safe_off();
-    /* Note 221: 输出任务起点，便于把后续串口指标关联到同一task_id。 */
-    app_relay_test_log("[继电器试验] task=%lu mode=%u开始，程控电源临时等待%ums\r\n",
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段02] 安全初态完成，K0=%u NMOS=%u\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)bsp_relay_control_get_k0(),
+        (unsigned int)bsp_relay_control_get_nmos());
+    taskENTER_CRITICAL();
+    s_stop_requested = 0U;
+    s_stop_reason = 0U;
+    s_test_task_handle = xTaskGetCurrentTaskHandle();
+    taskEXIT_CRITICAL();
+    /* Note 221: 初始电压已由Qt在START_TEST前确认到位，固件不再使用固定等待模拟。 */
+    app_relay_test_log("[继电器试验] task=%lu mode=%u开始，配置与计划已综合校验\r\n",
                        (unsigned long)request->task_id,
-                       (unsigned int)request->mode,
-                       (unsigned int)APP_RELAY_TEST_POWER_DELAY_MS);
+                       (unsigned int)request->mode);
     app_relay_test_emit_state(request, BUS_RELAY_STATE_LOAD_CONFIG, 1U, 0U, 0U);
-    /* Note 222: 当前用固定延时模拟Qt将程控电源设置到目标电压并稳定。 */
-    vTaskDelay(pdMS_TO_TICKS(APP_RELAY_TEST_POWER_DELAY_MS));
     app_relay_test_emit_state(request, BUS_RELAY_STATE_SAFETY_CHECK, 3U, 0U, 100U);
     /* Note 223: 线圈ADC没有有效数据时禁止闭合K0。 */
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段03] 开始读取AMC131M02业务快照\r\n",
+        (unsigned long)request->task_id);
     if(app_relay_test_wait_coil_measurement(&measurement) == 0U) {
         /* Note 224: 记录终止原因后跳转统一清理出口。 */
         app_relay_test_log("[继电器试验] AMC131M02无有效采样，任务中止\r\n");
+        fault_code = BUS_RELAY_FAULT_ADC;
         goto cleanup;
     }
-    /* Note 225: 闭合K0，把程控电源接入被测继电器线圈回路。 */
-    if(bsp_relay_control_set_k0(BSP_RELAY_OUTPUT_CLOSED) != BSP_RELAY_CONTROL_OK) {
-        /* Note 226: K0控制失败时不能继续操作NMOS。 */
-        app_relay_test_log("[继电器试验] K0闭合失败，任务中止\r\n");
-        goto cleanup;
-    }
-
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段04] AMC快照有效，线圈=%lduV 电流=%lduA\r\n",
+        (unsigned long)request->task_id,
+        (long)measurement.coil_voltage_uv,
+        (long)measurement.current_ua);
     /* Note 227: 初始化16路比较器统一时间基准和边沿队列。 */
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段05] 开始初始化16路比较器边沿捕获\r\n",
+        (unsigned long)request->task_id);
     capture_status = bsp_edge_capture_init();
     /* Note 228: 捕获不可用时仍允许非时间指标测试，但时间结果会标为无效。 */
     if(capture_status != BSP_EDGE_CAPTURE_OK) {
         app_relay_test_log("[继电器试验] 比较器捕获未启用，状态=%d，时间类指标无效\r\n",
                            (int)capture_status);
     }
-    app_relay_test_emit_state(request, BUS_RELAY_STATE_RUN_TEST, 6U, 1U, 300U);
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段06] 比较器初始化完成，状态=%d，进入%u步计划\r\n",
+        (unsigned long)request->task_id,
+        (int)capture_status,
+        (unsigned int)s_test_plan.step_count);
+    if(app_relay_test_execute_plan(
+           request, (uint8_t)(capture_status == BSP_EDGE_CAPTURE_OK),
+           &statistics, &completed_cycles, &fault_code) == 0U) {
+        if((s_stop_requested == 0U) && (fault_code == BUS_RELAY_FAULT_NONE)) {
+            fault_code = BUS_RELAY_FAULT_PLAN;
+        }
+        goto cleanup;
+    }
 
-    /* Note 229: 模式1执行NMOS持续闭合的单向步进升压流程。 */
-    if(request->mode == APP_RELAY_TEST_MODE_STEP_VOLTAGE) {
-        app_relay_test_run_step_voltage(request,
-            (uint8_t)(capture_status == BSP_EDGE_CAPTURE_OK));
-        completed_cycles = 1U;
-    /* Note 230: 模式2在额定电压下仅执行一轮闭合与断开。 */
-    } else if(request->mode == APP_RELAY_TEST_MODE_RATED) {
-        (void)app_relay_test_run_cycle(request, 1U,
-            (uint8_t)(capture_status == BSP_EDGE_CAPTURE_OK), NULL);
-        completed_cycles = 1U;
-    /* Note 231: 其余合法模式为老化试验，重复执行额定动作循环。 */
-    } else {
-        /* Note 232: 老化轮次从1开始，便于Qt直接显示当前进度。 */
-        for(cycle = 1U; cycle <= aging_cycles; cycle++) {
-            /* Note 233: 任一轮硬件操作失败时立即停止后续老化循环。 */
-            if(app_relay_test_run_cycle(request, cycle,
-                (uint8_t)(capture_status == BSP_EDGE_CAPTURE_OK), &statistics) == 0U) {
-                break;
-            }
-            completed_cycles = cycle;
-        }
-        /* Note 234: 至少有一轮有效线圈数据时才计算平均值，避免除零。 */
-        if(statistics.valid_count != 0U) {
-            /* Note 235: 汇总输出最小值、整数平均值、最大值及故障轮次。 */
-            app_relay_test_log(
-                "[老化汇总] task=%lu 有效=%lu 故障=%lu "
-                "P[min/avg/max]=%lu/%lu/%lumW R[min/avg/max]=%lu/%lu/%lumOhm\r\n",
-                (unsigned long)request->task_id,
-                (unsigned long)statistics.valid_count,
-                (unsigned long)statistics.fault_count,
-                (unsigned long)statistics.power_min_mw,
-                (unsigned long)(statistics.power_sum_mw / statistics.valid_count),
-                (unsigned long)statistics.power_max_mw,
-                (unsigned long)statistics.resistance_min_milliohm,
-                (unsigned long)(statistics.resistance_sum_milliohm / statistics.valid_count),
-                (unsigned long)statistics.resistance_max_milliohm);
-        }
+    /* 老化完成后输出统计摘要；逐轮原始指标已经分别上报Qt。 */
+    if((request->mode == APP_RELAY_TEST_MODE_AGING)
+       && (statistics.valid_count != 0U)) {
+        app_relay_test_log(
+            "[老化汇总] task=%lu "
+            "P[min/avg/max]=%lu/%lu/%lumW R[min/avg/max]=%lu/%lu/%lumOhm\r\n",
+            (unsigned long)request->task_id,
+            (unsigned long)statistics.power_min_mw,
+            (unsigned long)(statistics.power_sum_mw / statistics.valid_count),
+            (unsigned long)statistics.power_max_mw,
+            (unsigned long)statistics.resistance_min_milliohm,
+            (unsigned long)(statistics.resistance_sum_milliohm / statistics.valid_count),
+            (unsigned long)statistics.resistance_max_milliohm);
     }
 
 cleanup:
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段07] 进入统一安全收尾，故障码=0x%04X 完成轮次=%u\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)fault_code,
+        (unsigned int)completed_cycles);
     app_relay_test_emit_state(request, BUS_RELAY_STATE_FINALIZE, 8U,
                               completed_cycles, 800U);
     /* Note 236: 无论正常结束还是goto异常退出，都先停止比较器捕获。 */
@@ -1201,15 +1690,56 @@ cleanup:
     }
     /* Note 237: 最终强制断开NMOS和K0，防止任务退出后线圈持续带电。 */
     bsp_relay_control_safe_off();
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段08] 安全关断完成，K0=%u NMOS=%u\r\n",
+        (unsigned long)request->task_id,
+        (unsigned int)bsp_relay_control_get_k0(),
+        (unsigned int)bsp_relay_control_get_nmos());
+    if(s_stop_requested != 0U) {
+        finish_result = BUS_RELAY_METRIC_RESULT_ABORTED;
+        switch(s_stop_reason) {
+        case BUS_RELAY_STOP_DISCONNECT:
+            fault_code = BUS_RELAY_FAULT_DISCONNECTED;
+            break;
+        case BUS_RELAY_STOP_POWER_FAILED:
+            fault_code = BUS_RELAY_FAULT_POWER_FAILED;
+            break;
+        case BUS_RELAY_STOP_ACTION_TIMEOUT:
+            fault_code = BUS_RELAY_FAULT_POWER_TIMEOUT;
+            break;
+        case BUS_RELAY_STOP_USER:
+            fault_code = BUS_RELAY_FAULT_USER_STOP;
+            break;
+        default:
+            fault_code = BUS_RELAY_FAULT_INTERNAL;
+            break;
+        }
+    } else if(fault_code != BUS_RELAY_FAULT_NONE) {
+        finish_result = BUS_RELAY_METRIC_RESULT_FAULT;
+    }
     /* Note 238: 输出任务终点和安全状态确认。 */
     app_relay_test_log("[继电器试验] task=%lu mode=%u结束，NMOS和K0已断开\r\n",
                        (unsigned long)request->task_id,
                        (unsigned int)request->mode);
-    app_relay_test_emit_state(request, BUS_RELAY_STATE_COMPLETED, 9U,
-                              completed_cycles, 1000U);
-    app_relay_test_emit_finished(request, BUS_RELAY_METRIC_RESULT_UNKNOWN,
-                                 BUS_RELAY_STATE_COMPLETED, completed_cycles,
-                                 0U, 0U, 0U);
+    if(finish_result == BUS_RELAY_METRIC_RESULT_PASS) {
+        app_relay_test_emit_state(request, BUS_RELAY_STATE_COMPLETED, 9U,
+                                  completed_cycles, 1000U);
+        /* 正常完成只表示执行闭环结束，指标通过/失败位图必须固定为0并由Qt判定。 */
+        app_relay_test_emit_finished(request, BUS_RELAY_METRIC_RESULT_PASS,
+                                     BUS_RELAY_STATE_COMPLETED, completed_cycles,
+                                     0U, 0U, BUS_RELAY_FAULT_NONE);
+    } else {
+        app_relay_test_emit_state(request, BUS_RELAY_STATE_FAULT, 9U,
+                                  completed_cycles, 1000U);
+        app_relay_test_emit_fault(request, fault_code, fault_code,
+                                  completed_cycles, BUS_RELAY_SEVERITY_ABORT);
+        app_relay_test_emit_finished(request, finish_result,
+                                     BUS_RELAY_STATE_FAULT, completed_cycles,
+                                     0U, 0U, fault_code);
+    }
+    taskENTER_CRITICAL();
+    s_test_task_handle = NULL;
+    taskEXIT_CRITICAL();
 }
 
 uint8_t app_relay_test_init(void)
@@ -1232,9 +1762,21 @@ uint8_t app_relay_test_init(void)
     s_state_context = NULL;
     s_finished_handler = NULL;
     s_finished_context = NULL;
-    /* 启动时没有Qt配置快照；CRC=0仍可用于单板串口联调。 */
+    s_power_request_handler = NULL;
+    s_power_request_context = NULL;
+    s_fault_handler = NULL;
+    s_fault_context = NULL;
+    s_test_task_handle = NULL;
+    s_stop_requested = 0U;
+    s_stop_reason = 0U;
+    s_power_request_id = 0U;
+    (void)memset(&s_status, 0, sizeof(s_status));
+    /* 启动时没有Qt配置和计划快照，正式任务必须先完整下发。 */
     (void)memset(&s_test_config, 0, sizeof(s_test_config));
     s_test_config_valid = 0U;
+    (void)memset(&s_test_plan, 0, sizeof(s_test_plan));
+    s_test_plan_valid = 0U;
+    s_test_plan_invalid = 0U;
     /* Note 245: 只有队列创建成功，业务任务才具备接收开始指令的条件。 */
     return (s_request_queue != NULL) ? 1U : 0U;
 }
@@ -1249,7 +1791,12 @@ uint8_t app_relay_test_set_config(const app_relay_test_config_t *config)
        (config->test_mode < APP_RELAY_TEST_MODE_STEP_VOLTAGE) ||
        (config->test_mode > APP_RELAY_TEST_MODE_AGING) ||
        (config->contact_groups != APP_RELAY_TEST_CONTACT_GROUP_COUNT) ||
-       (config->metric_count > 16U)) {
+       (config->metric_count > 16U) || (config->config_crc32 == 0U) ||
+       (config->cycle_count == 0U) || (config->action_timeout_ms == 0U) ||
+       ((config->test_mode == APP_RELAY_TEST_MODE_STEP_VOLTAGE) &&
+        ((config->start_voltage_mv < 0) ||
+         (config->max_voltage_mv < config->start_voltage_mv) ||
+         (config->step_voltage_mv <= 0)))) {
         return 0U;
     }
     /* 每条规则必须使用已登记指标和定点单位，且上下限次序合法。 */
@@ -1271,8 +1818,209 @@ uint8_t app_relay_test_set_config(const app_relay_test_config_t *config)
     taskENTER_CRITICAL();
     s_test_config = *config;
     s_test_config_valid = 1U;
+    /* 新配置到达后旧计划立即失效，禁止不同任务快照交叉配对。 */
+    s_test_plan_valid = 0U;
+    s_test_plan_invalid = 0U;
     taskEXIT_CRITICAL();
     return 1U;
+}
+
+uint8_t app_relay_test_set_plan(const app_relay_test_plan_t *plan)
+{
+    uint32_t index;
+    uint16_t action_mask = 0U;
+    if((plan == NULL) || (s_active_task_id != 0U)
+       || (plan->task_id == 0U) || (plan->plan_crc32 == 0U)
+       || (plan->plan_version != 1U)
+       || (plan->safety_finalize_version != 1U)
+       || (plan->step_count == 0U)
+       || (plan->step_count > BUS_RELAY_PLAN_MAX_STEP_COUNT)
+       || (plan->cycle_count == 0U)
+       || (plan->test_mode < APP_RELAY_TEST_MODE_STEP_VOLTAGE)
+       || (plan->test_mode > APP_RELAY_TEST_MODE_AGING)) {
+        return 0U;
+    }
+    for(index = 0U; index < plan->step_count; index++) {
+        const app_relay_test_plan_step_t *step = &plan->steps[index];
+        if((step->order != (uint8_t)(index + 1U))
+           || (step->action < BUS_RELAY_ACTION_SAFE_CHECK)
+           || (step->action > BUS_RELAY_ACTION_SAFE_FINISH)
+           || (step->owner < 1U) || (step->owner > 3U)
+           || ((step->flags & ~0x03U) != 0U)
+           || (((step->flags & 0x02U) != 0U)
+               && (step->state != 0) && (step->state != 1))) {
+            return 0U;
+        }
+        action_mask |= (uint16_t)(1UL << (step->action - 1U));
+    }
+    if(plan->steps[plan->step_count - 1U].action
+       != BUS_RELAY_ACTION_SAFE_FINISH) {
+        return 0U;
+    }
+    if(((plan->cycle_first_order == 0U) != (plan->cycle_last_order == 0U))
+       || ((plan->cycle_first_order != 0U)
+           && ((plan->cycle_first_order > plan->cycle_last_order)
+               || (plan->cycle_last_order > plan->step_count)))) {
+        return 0U;
+    }
+    if(((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_SET_K0 - 1U))) == 0U)
+       || ((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_SAFE_FINISH - 1U))) == 0U)) {
+        return 0U;
+    }
+    if((plan->test_mode == APP_RELAY_TEST_MODE_STEP_VOLTAGE)
+       && (((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_LOOP_STEP_VOLTAGE - 1U))) == 0U)
+           || ((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_CAPTURE_PICKUP_VOLTAGE - 1U))) == 0U)
+           || ((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_CAPTURE_RELEASE_VOLTAGE - 1U))) == 0U)
+           || ((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_CALCULATE_HOLD_VOLTAGE - 1U))) == 0U))) {
+        return 0U;
+    }
+    if((plan->test_mode == APP_RELAY_TEST_MODE_RATED)
+       && (((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_MEASURE_PICKUP - 1U))) == 0U)
+           || ((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_MEASURE_RELEASE - 1U))) == 0U))) {
+        return 0U;
+    }
+    if((plan->test_mode == APP_RELAY_TEST_MODE_AGING)
+       && (((action_mask & (uint16_t)(1UL << (BUS_RELAY_ACTION_MEASURE_METRICS - 1U))) == 0U)
+           || (plan->cycle_first_order == 0U)
+           || ((uint8_t)(plan->cycle_last_order - plan->cycle_first_order + 1U) != 3U))) {
+        return 0U;
+    }
+    taskENTER_CRITICAL();
+    s_test_plan = *plan;
+    s_test_plan_valid = 1U;
+    s_test_plan_invalid = 0U;
+    taskEXIT_CRITICAL();
+    return 1U;
+}
+
+void app_relay_test_mark_plan_invalid(void)
+{
+    taskENTER_CRITICAL();
+    s_test_plan_valid = 0U;
+    s_test_plan_invalid = 1U;
+    taskEXIT_CRITICAL();
+}
+
+uint8_t app_relay_test_validate(uint32_t task_id,
+                                uint32_t config_crc32,
+                                uint16_t *error_code,
+                                uint32_t *detail)
+{
+    app_coil_measurement_t measurement;
+    bsp_edge_capture_status_t capture_status;
+    uint16_t error = BUS_RELAY_VALIDATE_OK;
+    uint32_t error_detail = 0U;
+
+    if(s_active_task_id != 0U) {
+        error = BUS_RELAY_VALIDATE_BUSY;
+        error_detail = s_active_task_id;
+    } else if(s_test_config_valid == 0U) {
+        error = BUS_RELAY_VALIDATE_CONFIG_MISSING;
+    } else if(s_test_config.config_crc32 != config_crc32) {
+        error = BUS_RELAY_VALIDATE_CONFIG_CRC;
+        error_detail = s_test_config.config_crc32;
+    } else if(s_test_plan_invalid != 0U) {
+        error = BUS_RELAY_VALIDATE_PLAN_FORMAT;
+    } else if(s_test_plan_valid == 0U) {
+        error = BUS_RELAY_VALIDATE_PLAN_MISSING;
+    } else if((s_test_config.task_id != task_id)
+              || (s_test_plan.task_id != task_id)
+              || (s_test_plan.test_mode != s_test_config.test_mode)
+              || (s_test_plan.cycle_count != s_test_config.cycle_count)) {
+        error = BUS_RELAY_VALIDATE_TASK_MODE;
+    } else if(s_request_queue == NULL) {
+        error = BUS_RELAY_VALIDATE_HARDWARE;
+        error_detail = BUS_RELAY_HARDWARE_DETAIL_REQUEST_QUEUE;
+    } else if(app_coil_measure_get_latest(&measurement) == 0U) {
+        error = BUS_RELAY_VALIDATE_HARDWARE;
+        error_detail = BUS_RELAY_HARDWARE_DETAIL_COIL_MEASUREMENT;
+    } else if((capture_status = bsp_edge_capture_init())
+              != BSP_EDGE_CAPTURE_OK) {
+        error = BUS_RELAY_VALIDATE_HARDWARE;
+        error_detail = BUS_RELAY_HARDWARE_DETAIL_EDGE_CAPTURE_BASE
+                     | (uint32_t)(uint16_t)(int16_t)capture_status;
+    } else if((bsp_relay_control_get_k0() != BSP_RELAY_OUTPUT_OPEN)
+              || (bsp_relay_control_get_nmos() != BSP_RELAY_OUTPUT_OPEN)) {
+        bsp_edge_capture_stop();
+        error = BUS_RELAY_VALIDATE_UNSAFE_OUTPUT;
+        error_detail = ((uint32_t)bsp_relay_control_get_k0() << 8U)
+                     | (uint32_t)bsp_relay_control_get_nmos();
+    }
+    /* 综合校验只确认比较器和时间基准可初始化，不开启捕获窗口。 */
+    if(error == BUS_RELAY_VALIDATE_OK) {
+        bsp_edge_capture_stop();
+    }
+    if(error_code != NULL) {
+        *error_code = error;
+    }
+    if(detail != NULL) {
+        *detail = error_detail;
+    }
+    return (error == BUS_RELAY_VALIDATE_OK) ? 1U : 0U;
+}
+
+uint8_t app_relay_test_request_stop(uint32_t task_id, uint8_t reason)
+{
+    TaskHandle_t task_handle;
+    if((reason < BUS_RELAY_STOP_USER) || (reason > BUS_RELAY_STOP_HARDWARE_FAULT)) {
+        return 0U;
+    }
+    taskENTER_CRITICAL();
+    if((s_active_task_id == 0U)
+       || ((task_id != 0U) && (task_id != s_active_task_id))) {
+        taskEXIT_CRITICAL();
+        return (task_id == s_last_task_id) ? 1U : 0U;
+    }
+    s_stop_requested = 1U;
+    s_stop_reason = reason;
+    task_handle = s_test_task_handle;
+    taskEXIT_CRITICAL();
+    if(task_handle != NULL) {
+        (void)xTaskNotify(task_handle, APP_RELAY_NOTIFY_STOP, eSetBits);
+    }
+    return 1U;
+}
+
+uint8_t app_relay_test_apply_power(uint32_t task_id,
+                                   uint32_t request_id,
+                                   int32_t target_voltage_mv,
+                                   int32_t actual_voltage_mv,
+                                   uint8_t applied)
+{
+    TaskHandle_t task_handle;
+    taskENTER_CRITICAL();
+    if((task_id != s_active_task_id)
+       || (request_id == 0U)
+       || (request_id != s_pending_power_request_id)
+       || (target_voltage_mv != s_pending_power_target_mv)
+       || (s_power_response_ready != 0U)) {
+        taskEXIT_CRITICAL();
+        return 0U;
+    }
+    s_power_actual_mv = actual_voltage_mv;
+    s_power_response_applied = (applied != 0U) ? 1U : 0U;
+    s_power_response_ready = 1U;
+    task_handle = s_test_task_handle;
+    taskEXIT_CRITICAL();
+    if(task_handle != NULL) {
+        (void)xTaskNotify(task_handle, APP_RELAY_NOTIFY_POWER, eSetBits);
+    }
+    return 1U;
+}
+
+void app_relay_test_get_status(app_relay_test_status_t *status)
+{
+    if(status == NULL) {
+        return;
+    }
+    taskENTER_CRITICAL();
+    *status = s_status;
+    if(s_active_task_id == 0U) {
+        /* 查询时没有运行任务必须返回明确空闲快照，不遗留上一个任务号。 */
+        (void)memset(status, 0, sizeof(*status));
+        status->state = BUS_RELAY_STATE_IDLE;
+    }
+    taskEXIT_CRITICAL();
 }
 
 void app_relay_test_set_result_handler(app_relay_test_result_handler_t handler,
@@ -1307,6 +2055,25 @@ void app_relay_test_set_finished_handler(
     taskEXIT_CRITICAL();
 }
 
+void app_relay_test_set_power_request_handler(
+    app_relay_test_power_request_handler_t handler,
+    void *user_context)
+{
+    taskENTER_CRITICAL();
+    s_power_request_handler = handler;
+    s_power_request_context = user_context;
+    taskEXIT_CRITICAL();
+}
+
+void app_relay_test_set_fault_handler(app_relay_test_fault_handler_t handler,
+                                      void *user_context)
+{
+    taskENTER_CRITICAL();
+    s_fault_handler = handler;
+    s_fault_context = user_context;
+    taskEXIT_CRITICAL();
+}
+
 app_relay_test_submit_status_t app_relay_test_submit_start(uint32_t task_id,
                                                            uint32_t config_crc32,
                                                            uint8_t mode)
@@ -1319,14 +2086,15 @@ app_relay_test_submit_status_t app_relay_test_submit_start(uint32_t task_id,
        (mode > APP_RELAY_TEST_MODE_AGING)) {
         return APP_RELAY_TEST_SUBMIT_ERROR_ARGUMENT;
     }
-    /* CRC非0表示正式Qt任务，必须匹配最近一次完整配置快照。 */
-    if(config_crc32 != 0U) {
-        if((s_test_config_valid == 0U) ||
-           (s_test_config.task_id != task_id) ||
-           (s_test_config.test_mode != mode) ||
-           (s_test_config.config_crc32 != config_crc32)) {
-            return APP_RELAY_TEST_SUBMIT_ERROR_CONFIG;
-        }
+    /* START_TEST只能使用已综合校验过的非零配置CRC和同任务计划，不保留联调旁路。 */
+    if((config_crc32 == 0U) || (s_test_config_valid == 0U) ||
+       (s_test_plan_valid == 0U) ||
+       (s_test_config.task_id != task_id) ||
+       (s_test_plan.task_id != task_id) ||
+       (s_test_config.test_mode != mode) ||
+       (s_test_plan.test_mode != mode) ||
+       (s_test_config.config_crc32 != config_crc32)) {
+        return APP_RELAY_TEST_SUBMIT_ERROR_CONFIG;
     }
     /* Note 253: 初始化未创建队列时拒绝开始任务。 */
     if(s_request_queue == NULL) {
@@ -1376,6 +2144,14 @@ void app_relay_test_task(void *argument)
     while(1) {
         /* Note 267: portMAX_DELAY让无请求时任务阻塞，不占用CPU。 */
         if(xQueueReceive(s_request_queue, &request, portMAX_DELAY) == pdPASS) {
+            /*
+             * Note 267.1: 该日志证明START_TEST请求已经越过网络任务和队列边界，
+             * 后续若停止输出，可依据app_relay_test_execute中的阶段号定位硬件入口。
+             */
+            app_relay_test_log(
+                "[任务调度][任务%lu] START_TEST请求已出队，模式=%u\r\n",
+                (unsigned long)request.task_id,
+                (unsigned int)request.mode);
             /* Note 268: 在独立业务任务上下文中执行完整继电器试验。 */
             app_relay_test_execute(&request);
             /* Note 269: 完成状态的两个任务号必须原子更新。 */

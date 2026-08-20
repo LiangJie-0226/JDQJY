@@ -57,6 +57,15 @@ typedef struct
 void app_coil_measure_init(void);
 
 /**
+ * @brief 请求从下一帧AMC样本开始重新建立线圈测量窗口。
+ *
+ * 该接口用于NMOS状态切换后的阶段测量。调用后立即使旧快照失效，实际的
+ * 窗口清理由唯一写入者AMC采样任务在下一帧到达时完成，避免试验任务与
+ * 采样任务并发修改滤波数组。
+ */
+void app_coil_measure_restart_window(void);
+
+/**
  * @brief 根据一帧AMC131M02样本更新线圈测量快照。
  * @param sample 驱动层已换算为微伏的双通道样本，不允许为NULL。
  */

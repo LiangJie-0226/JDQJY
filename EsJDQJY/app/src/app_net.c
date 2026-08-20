@@ -109,8 +109,10 @@ static app_net_link_t s_rmii = {0};
 static tcp_client_port_t s_rx_port = TCP_CLIENT_PORT_LWIP;
 /** @brief 业务异步上报帧序号；由网络发送端单调递增。 */
 static uint8_t s_relay_event_sequence;
+#if (APP_NET_RELAY_METRIC_UPLOAD_ENABLE != 0U)
 /** @brief 试验任务到网络任务的紧凑结构化指标队列。 */
 static QueueHandle_t s_relay_result_queue;
+#endif
 /** @brief 指标结果因队列满而丢弃的累计计数。 */
 static uint32_t s_relay_result_drop_count;
 
@@ -131,6 +133,7 @@ static uint32_t app_net_crc32_iso_hdlc(const uint8_t *data, uint16_t length)
     return crc ^ 0xFFFFFFFFUL;
 }
 
+#if (APP_NET_RELAY_METRIC_UPLOAD_ENABLE != 0U)
 /** @brief 将试验结果编码为BACP METRIC_RESULT并投递网络发送队列。 */
 static void app_net_relay_result_handler(const app_relay_test_result_t *result,
                                          void *user_context)
@@ -189,6 +192,7 @@ static void app_net_process_relay_result_queue(void)
                                  (uint16_t)frame_length);
     }
 }
+#endif /* APP_NET_RELAY_METRIC_UPLOAD_ENABLE */
 
 /** @brief 试验状态回调：编码 STATE_CHANGED(0x30) 上送。 */
 static void app_net_relay_state_handler(uint32_t task_id,
@@ -267,6 +271,74 @@ static void app_net_relay_finished_handler(uint32_t task_id,
     }
 }
 
+/** @brief 将试验任务的运行时调压请求编码为POWER_REQUEST并交给网络发送队列。 */
+static void app_net_relay_power_request_handler(uint32_t task_id,
+                                                uint32_t request_id,
+                                                int32_t target_voltage_mv,
+                                                uint32_t timeout_ms,
+                                                void *user_context)
+{
+    bus_frame_header_t header;
+    uint8_t payload[BUS_RELAY_POWER_REQUEST_PAYLOAD_SIZE];
+    uint8_t frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_POWER_REQUEST_PAYLOAD_SIZE];
+    int32_t frame_length;
+
+    (void)user_context;
+    (void)memset(payload, 0, sizeof(payload));
+    bus_relay_write_le32(&payload[0], task_id);
+    bus_relay_write_le32(&payload[4], request_id);
+    bus_relay_write_le32(&payload[8], (uint32_t)target_voltage_mv);
+    bus_relay_write_le32(&payload[12], timeout_ms);
+    (void)memset(&header, 0, sizeof(header));
+    header.cmd = BUS_RELAY_CMD_POWER_REQUEST;
+    header.channel_id = BUS_PROTOCOL_GLOBAL_CHANNEL;
+    header.seq_no = ++s_relay_event_sequence;
+    header.payload_len = BUS_RELAY_POWER_REQUEST_PAYLOAD_SIZE;
+    frame_length = bus_protocol_pack(&header, payload, frame,
+                                     (uint16_t)sizeof(frame));
+    if(frame_length > 0) {
+        (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
+                                 (uint16_t)frame_length);
+    }
+}
+
+/** @brief 将统一故障事件编码为FAULT_EVENT；该回调不执行任何硬件动作。 */
+static void app_net_relay_fault_handler(uint32_t task_id,
+                                        uint16_t fault_code,
+                                        uint8_t state,
+                                        uint8_t step_order,
+                                        uint32_t detail,
+                                        uint16_t cycle_index,
+                                        uint8_t severity,
+                                        void *user_context)
+{
+    bus_frame_header_t header;
+    uint8_t payload[BUS_RELAY_FAULT_EVENT_PAYLOAD_SIZE];
+    uint8_t frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_FAULT_EVENT_PAYLOAD_SIZE];
+    int32_t frame_length;
+
+    (void)user_context;
+    (void)memset(payload, 0, sizeof(payload));
+    bus_relay_write_le32(&payload[0], task_id);
+    bus_relay_write_le16(&payload[4], fault_code);
+    payload[6] = state;
+    payload[7] = step_order;
+    bus_relay_write_le32(&payload[8], detail);
+    bus_relay_write_le16(&payload[12], cycle_index);
+    payload[14] = severity;
+    (void)memset(&header, 0, sizeof(header));
+    header.cmd = BUS_RELAY_CMD_FAULT_EVENT;
+    header.channel_id = BUS_PROTOCOL_GLOBAL_CHANNEL;
+    header.seq_no = ++s_relay_event_sequence;
+    header.payload_len = BUS_RELAY_FAULT_EVENT_PAYLOAD_SIZE;
+    frame_length = bus_protocol_pack(&header, payload, frame,
+                                     (uint16_t)sizeof(frame));
+    if(frame_length > 0) {
+        (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
+                                 (uint16_t)frame_length);
+    }
+}
+
 /** @brief 解析并保存SET_TEST_CONFIG配置快照。 */
 static uint8_t app_net_apply_test_config(const uint8_t *payload,
                                          uint16_t payload_length)
@@ -310,6 +382,14 @@ static uint8_t app_net_apply_test_config(const uint8_t *payload,
     config.contact_groups = payload[7];
     config.enabled_metric_mask = bus_relay_read_le16(&payload[16]);
     config.required_metric_mask = bus_relay_read_le16(&payload[18]);
+    config.start_voltage_mv = bus_relay_read_le_i32(&payload[20]);
+    config.max_voltage_mv = bus_relay_read_le_i32(&payload[24]);
+    config.step_voltage_mv = bus_relay_read_le_i32(&payload[28]);
+    config.rated_voltage_mv = bus_relay_read_le_i32(&payload[32]);
+    config.stable_time_ms = bus_relay_read_le32(&payload[40]);
+    config.energize_time_ms = bus_relay_read_le32(&payload[48]);
+    config.deenergize_time_ms = bus_relay_read_le32(&payload[52]);
+    config.action_timeout_ms = bus_relay_read_le32(&payload[56]);
     config.cycle_count = bus_relay_read_le16(&payload[60]);
     config.metric_count = metric_count;
     config.config_crc32 = supplied_crc;
@@ -326,6 +406,63 @@ static uint8_t app_net_apply_test_config(const uint8_t *payload,
         rule->link_id = bus_relay_read_le32(&wire[12]);
     }
     return app_relay_test_set_config(&config);
+}
+
+/** @brief 校验SET_TEST_PLAN线路格式、CRC32并保存最多32步的不可变计划快照。 */
+static uint8_t app_net_apply_test_plan(const uint8_t *payload,
+                                       uint16_t payload_length,
+                                       uint8_t test_mode)
+{
+    app_relay_test_plan_t plan;
+    uint8_t step_count;
+    uint16_t expected_length;
+    uint32_t supplied_crc;
+    uint32_t index;
+
+    if((payload == NULL) ||
+       (payload_length < (BUS_RELAY_PLAN_HEADER_SIZE + BUS_RELAY_PLAN_CRC_SIZE))) {
+        return 0U;
+    }
+    step_count = payload[6];
+    if((step_count == 0U) || (step_count > BUS_RELAY_PLAN_MAX_STEP_COUNT)) {
+        return 0U;
+    }
+    expected_length = (uint16_t)(BUS_RELAY_PLAN_HEADER_SIZE +
+                      ((uint16_t)step_count * BUS_RELAY_PLAN_STEP_SIZE) +
+                      BUS_RELAY_PLAN_CRC_SIZE);
+    if(payload_length != expected_length) {
+        return 0U;
+    }
+    supplied_crc = bus_relay_read_le32(&payload[expected_length - 4U]);
+    if((supplied_crc == 0U) ||
+       (supplied_crc != app_net_crc32_iso_hdlc(payload,
+                            (uint16_t)(expected_length - 4U)))) {
+        return 0U;
+    }
+
+    (void)memset(&plan, 0, sizeof(plan));
+    plan.task_id = bus_relay_read_le32(&payload[0]);
+    plan.plan_version = bus_relay_read_le16(&payload[4]);
+    plan.step_count = step_count;
+    plan.safety_finalize_version = payload[7];
+    plan.cycle_first_order = payload[8];
+    plan.cycle_last_order = payload[9];
+    plan.cycle_count = bus_relay_read_le16(&payload[10]);
+    plan.plan_crc32 = supplied_crc;
+    plan.test_mode = test_mode;
+    for(index = 0U; index < step_count; index++) {
+        const uint8_t *wire = &payload[BUS_RELAY_PLAN_HEADER_SIZE +
+                                      index * BUS_RELAY_PLAN_STEP_SIZE];
+        app_relay_test_plan_step_t *step = &plan.steps[index];
+        step->order = wire[0];
+        step->action = wire[1];
+        step->owner = wire[2];
+        step->flags = wire[3];
+        step->state = (int8_t)wire[4];
+        step->argument0 = bus_relay_read_le_i32(&wire[8]);
+        step->argument1 = bus_relay_read_le_i32(&wire[12]);
+    }
+    return app_relay_test_set_plan(&plan);
 }
 
 /* 将TCP状态转换为便于串口观察的中文文本。 */
@@ -590,7 +727,135 @@ static void app_net_bacp_frame_handler(const bus_frame_header_t *header,
     /* 配置快照先于START_TEST到达，并在网络任务内完成CRC和结构校验。 */
     if((header->cmd == BUS_RELAY_CMD_SET_TEST_CONFIG) &&
        (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL)) {
-        (void)app_net_apply_test_config(payload, header->payload_len);
+        uint8_t accepted = app_net_apply_test_config(payload, header->payload_len);
+        app_net_log("[BACP][启动02] SET_TEST_CONFIG %s，负载=%uB，模式=%u\r\n",
+                    (accepted != 0U) ? "已保存" : "被拒绝",
+                    (unsigned int)header->payload_len,
+                    (unsigned int)header->param[BUS_RELAY_PARAM_TEST_MODE_INDEX]);
+        return;
+    }
+
+    /* 计划只接收白名单定长步骤；XML文本绝不进入固件。 */
+    if((header->cmd == BUS_RELAY_CMD_SET_TEST_PLAN) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL)) {
+        uint8_t accepted = app_net_apply_test_plan(
+            payload, header->payload_len,
+            header->param[BUS_RELAY_PARAM_TEST_MODE_INDEX]);
+        if(accepted == 0U) {
+            app_relay_test_mark_plan_invalid();
+        }
+        app_net_log("[BACP][启动03] SET_TEST_PLAN %s，负载=%uB，模式=%u\r\n",
+                    (accepted != 0U) ? "已保存" : "被拒绝",
+                    (unsigned int)header->payload_len,
+                    (unsigned int)header->param[BUS_RELAY_PARAM_TEST_MODE_INDEX]);
+        return;
+    }
+
+    /* 综合校验只读取快照和硬件状态，返回后仍由Qt决定是否发送START_TEST。 */
+    if((header->cmd == BUS_RELAY_CMD_VALIDATE_CONFIG) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL) &&
+       (header->payload_len == BUS_RELAY_VALIDATE_PAYLOAD_SIZE) &&
+       (payload != NULL)) {
+        uint32_t task_id = bus_relay_read_le32(&payload[0]);
+        uint32_t config_crc32 = bus_relay_read_le32(&payload[4]);
+        uint16_t error_code = BUS_RELAY_VALIDATE_OK;
+        uint32_t detail = 0U;
+        uint8_t validation_passed = app_relay_test_validate(
+            task_id, config_crc32, &error_code, &detail);
+        app_relay_test_status_t status;
+        bus_frame_header_t ack_header;
+        uint8_t ack_payload[BUS_RELAY_VALIDATE_ACK_PAYLOAD_SIZE];
+        uint8_t ack_frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_VALIDATE_ACK_PAYLOAD_SIZE];
+        int32_t ack_length;
+
+        app_relay_test_get_status(&status);
+        (void)memset(ack_payload, 0, sizeof(ack_payload));
+        bus_relay_write_le32(&ack_payload[0], task_id);
+        bus_relay_write_le32(&ack_payload[4], config_crc32);
+        /* 协议约定result=0表示通过，失败原因由error_code给出。 */
+        ack_payload[8] = (validation_passed != 0U) ? 0U : 1U;
+        ack_payload[9] = (validation_passed != 0U)
+            ? BUS_RELAY_STATE_VALIDATE_CONFIG : BUS_RELAY_STATE_FAULT;
+        bus_relay_write_le16(&ack_payload[10], error_code);
+        bus_relay_write_le32(&ack_payload[12], detail);
+        (void)memset(&ack_header, 0, sizeof(ack_header));
+        ack_header.cmd = bus_cmd_to_ack(BUS_RELAY_CMD_VALIDATE_CONFIG);
+        ack_header.protocol_type = header->protocol_type;
+        ack_header.work_mode = header->work_mode;
+        ack_header.channel_id = header->channel_id;
+        ack_header.flags = BUS_FLAG_IS_ACK;
+        if(validation_passed == 0U) {
+            ack_header.flags |= BUS_FLAG_IS_ERR;
+        }
+        ack_header.seq_no = header->seq_no;
+        ack_header.param[BUS_RELAY_PARAM_TEST_MODE_INDEX] =
+            header->param[BUS_RELAY_PARAM_TEST_MODE_INDEX];
+        ack_header.payload_len = BUS_RELAY_VALIDATE_ACK_PAYLOAD_SIZE;
+        ack_length = bus_protocol_pack(&ack_header, ack_payload, ack_frame,
+                                       (uint16_t)sizeof(ack_frame));
+        if(ack_length > 0) {
+            (void)app_net_send_bytes(app_net_from_tcp_port(link->port),
+                                     ack_frame, (uint16_t)ack_length);
+        }
+        app_net_log("[BACP][启动05] VALIDATE_CONFIG %s，任务=%lu，CRC=0x%08lX，错误=%u，详情=0x%08lX\r\n",
+                    (validation_passed != 0U) ? "通过" : "失败",
+                    (unsigned long)task_id,
+                    (unsigned long)config_crc32,
+                    (unsigned int)error_code,
+                    (unsigned long)detail);
+        (void)status;
+        return;
+    }
+
+    /* 电源应答必须由业务任务再次匹配task/request/target，网络层不推进流程。 */
+    if((header->cmd == BUS_RELAY_CMD_POWER_APPLIED) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL) &&
+       (header->payload_len == BUS_RELAY_POWER_APPLIED_PAYLOAD_SIZE) &&
+       (payload != NULL)) {
+        (void)app_relay_test_apply_power(bus_relay_read_le32(&payload[0]),
+                                         bus_relay_read_le32(&payload[4]),
+                                         bus_relay_read_le_i32(&payload[8]),
+                                         bus_relay_read_le_i32(&payload[12]),
+                                         payload[16]);
+        return;
+    }
+
+    /* STOP_TEST仅投递停止通知；重复停止由业务模块按任务号幂等处理。 */
+    if((header->cmd == BUS_RELAY_CMD_STOP_TEST) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL) &&
+       (header->payload_len == BUS_RELAY_STOP_PAYLOAD_SIZE) &&
+       (payload != NULL)) {
+        uint8_t accepted = app_relay_test_request_stop(
+            bus_relay_read_le32(&payload[0]), payload[4]);
+        bus_frame_header_t ack_header = *header;
+        uint8_t ack_frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_STOP_PAYLOAD_SIZE];
+        int32_t ack_length;
+        ack_header.cmd = bus_cmd_to_ack(BUS_RELAY_CMD_STOP_TEST);
+        ack_header.flags = BUS_FLAG_IS_ACK | ((accepted == 0U) ? BUS_FLAG_IS_ERR : 0U);
+        ack_length = bus_protocol_pack(&ack_header, payload, ack_frame,
+                                       (uint16_t)sizeof(ack_frame));
+        if(ack_length > 0) {
+            (void)app_net_send_bytes(app_net_from_tcp_port(link->port),
+                                     ack_frame, (uint16_t)ack_length);
+        }
+        return;
+    }
+
+    /* 状态查询不创建任务，直接返回当前原子快照。 */
+    if((header->cmd == BUS_RELAY_CMD_GET_TEST_STATUS) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL) &&
+       (header->payload_len == BUS_RELAY_STATUS_PAYLOAD_SIZE) &&
+       (payload != NULL)) {
+        app_relay_test_status_t status;
+        uint32_t requested_task = bus_relay_read_le32(&payload[0]);
+        app_relay_test_get_status(&status);
+        if((requested_task == 0U) || (status.task_id == 0U)
+           || (requested_task == status.task_id)) {
+            app_net_relay_state_handler(status.task_id, status.mode,
+                                        status.state, status.step_order,
+                                        status.cycle_index,
+                                        status.progress_permille, NULL);
+        }
         return;
     }
 
@@ -727,6 +992,8 @@ static void app_net_poll_heartbeat(app_net_link_t *link)
         pdMS_TO_TICKS(APP_NET_HEARTBEAT_TIMEOUT_MS))) {
         app_net_tcp_connection_log("[TCP客户端] 心跳应答超时，主动断开并自动重连\r\n");
         tcp_client_disconnect(&link->client);
+        /* 网络任务仅投递通信停止事件，GPIO安全关断由试验任务统一执行。 */
+        (void)app_relay_test_request_stop(0U, BUS_RELAY_STOP_DISCONNECT);
         link->heartbeat_waiting_ack = 0U;
         link->last_logged_state = TCP_CLIENT_STATE_IDLE;
         link->last_reconnect_tick = now_tick - pdMS_TO_TICKS(APP_NET_TCP_RECONNECT_MS);
@@ -862,6 +1129,7 @@ static void app_net_poll_connection(app_net_link_t *link)
             if(link->tx_queue != NULL) {
                 (void)xQueueReset(link->tx_queue);
             }
+            (void)app_relay_test_request_stop(0U, BUS_RELAY_STOP_DISCONNECT);
         }
     }
 
@@ -910,6 +1178,9 @@ static void app_net_poll_connection(app_net_link_t *link)
             link->last_heartbeat_tx_tick = connected_tick -
                                            pdMS_TO_TICKS(APP_NET_HEARTBEAT_INTERVAL_MS);
             link->heartbeat_waiting_ack = 0U;
+        } else if(link->last_logged_state == TCP_CLIENT_STATE_CONNECTED) {
+            /* 连接状态机检测到断线时只通知业务任务，不在网络上下文控制输出。 */
+            (void)app_relay_test_request_stop(0U, BUS_RELAY_STOP_DISCONNECT);
         }
         link->last_logged_state = link->client.state;
     }
@@ -1008,8 +1279,9 @@ uint8_t app_net_init(void)
      * 只有ENET、lwIP和TCP链路对象均初始化成功后才接管试验结果回调。
      * 网络初始化失败时继续保留app_relay_test默认串口回调，避免故障网络
      * 使ADC和试验结果日志同时消失。
-     */
+    */
     s_relay_event_sequence = 0U;
+#if (APP_NET_RELAY_METRIC_UPLOAD_ENABLE != 0U)
     if(s_relay_result_queue == NULL) {
         s_relay_result_queue = xQueueCreate(APP_NET_RELAY_RESULT_QUEUE_LENGTH,
                                             sizeof(app_relay_test_result_t));
@@ -1018,8 +1290,17 @@ uint8_t app_net_init(void)
         return 0U;
     }
     app_relay_test_set_result_handler(app_net_relay_result_handler, NULL);
+#else
+    /*
+     * Note: 当前联调只通过USB串口查看指标和执行步骤，不向TCP发送
+     * METRIC_RESULT。传NULL保持app_relay_test内部固定串口结果接收器。
+     */
+    app_relay_test_set_result_handler(NULL, NULL);
+#endif
     app_relay_test_set_state_handler(app_net_relay_state_handler, NULL);
     app_relay_test_set_finished_handler(app_net_relay_finished_handler, NULL);
+    app_relay_test_set_power_request_handler(app_net_relay_power_request_handler, NULL);
+    app_relay_test_set_fault_handler(app_net_relay_fault_handler, NULL);
 
     return 1U;
 }
@@ -1035,8 +1316,10 @@ uint8_t app_net_init(void)
 void app_net_poll(void)
 {
     app_net_tick_lwip();
+#if (APP_NET_RELAY_METRIC_UPLOAD_ENABLE != 0U)
     /* 每次轮询只搬运一项，限制突发指标上报对心跳和TCP接收的占用。 */
     app_net_process_relay_result_queue();
+#endif
 
 #if (APP_NET_ENABLE_RMII != 0)
     app_net_poll_link(&s_rmii);

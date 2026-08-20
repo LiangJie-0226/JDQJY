@@ -77,8 +77,6 @@ public:
     }
     /** @brief 获取程控电源波特率，默认9600。 */
     int powerSupplyBaudRate() const { return value("power_supply/baudRate", 9600).toInt(); }
-    /** @brief 获取程控电源电流范围，单位A。 */
-    double powerSupplyCurrentRangeA() const { return value("power_supply/currentRangeA", 1.5).toDouble(); }
     /** @brief 获取目标电压稳定判定容差，单位V。 */
     double powerSupplyVoltageToleranceV() const { return value("power_supply/voltageToleranceV", 0.05).toDouble(); }
     /** @brief 获取等待目标电压的超时时间，单位ms。 */

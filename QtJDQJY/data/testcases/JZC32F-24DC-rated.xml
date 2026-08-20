@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TCGL schemaVersion="1.0">
+    <!-- Header仅用于Qt界面显示、案例检索和版本管理，不直接下发MCU。 -->
+    <Header basic="继电器智能校验装置测试案例"
+            name="JZC32F-24DC额定电压综合测试"
+            desc="在24V额定电压下完成线圈、触点、吸合和释放动态测试"
+            scope="JZC32F-24DC"
+            tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/>
+    <Preparation>
+        <step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/>
+        <step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/>
+        <step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/>
+        <step id="4" content="确认4组NC闭合且NO断开"/>
+    </Preparation>
+    <!--
+      RATED是单次固定电压测试，只配置ratedVoltageMv，单位mV。
+      测试指标由型号与案例的数据库关联配置，XML只定义执行流程。
+      指标上下限由Qt从数据库读取，不在本XML中重复保存。
+    -->
+    <RelayTestRule mode="RATED"
+                   ratedVoltageMv="24000"/>
+    <!--
+      Workflow用于描述跨Qt和MCU的标准执行顺序；action只供界面显示，不作为可执行协议内容。
+      owner=Qt表示程控电源等上位机动作，owner=MCU表示板端实时动作，Qt+MCU表示双方协同。
+      初始24V由Qt在任务启动前设置并确认回读稳定；随后按配置、计划、综合校验、启动顺序推进。
+      POWER_APPLIED(0x25)只响应任务运行期间MCU发出的POWER_REQUEST，不用于初始电压预置。
+    -->
+    <Workflow mode="RATED">
+        <Step order="1" code="SAFE_CHECK" owner="MCU" action="确认K0和NMOS断开并检查初始触点"/>
+        <Step order="2" code="SET_POWER" owner="Qt" voltageSource="ratedVoltageMv" action="程控电源直接设置24V并使用系统保护限值"/>
+        <Step order="3" code="ARM_ACQUISITION" owner="MCU" action="确认外部100mA触点恒流源已就绪，并启动统一计时、ADC DMA和比较器捕获；MCU不控制恒流源启停"/>
+        <Step order="4" code="SET_K0" owner="MCU" state="1" action="闭合K0"/>
+        <Step order="5" code="SET_NMOS" owner="MCU" state="1" timestamp="t0" action="闭合NMOS并记录线圈上电时刻"/>
+        <Step order="6" code="MEASURE_PICKUP" owner="MCU" action="计算线圈、4组触点、吸合断开、吸合和吸合回跳指标"/>
+        <Step order="7" code="SET_NMOS" owner="MCU" state="0" timestamp="t2" action="断开NMOS并记录线圈断电时刻"/>
+        <Step order="8" code="MEASURE_RELEASE" owner="MCU" action="计算释放断开、释放和释放回跳指标"/>
+        <Step order="9" code="SAFE_FINISH" owner="Qt+MCU" action="关闭100mA电流源、电源归零、断开K0并汇总结果"/>
+    </Workflow>
+    <!--
+      channel="NC,NO"会被Qt展开为channel=1和channel=2两条接触电阻配置。
+      MCU通过METRIC_RESULT(0x34)上报结果；物理量在协议内使用整数基础单位，避免浮点和字符串。
+    -->
+    <!-- 正常完成、停止、超时或故障均执行：MCU断开NMOS/K0，Qt将电源归零；外部触点恒流源由现场安全措施关闭。 -->
+    <SafetyFinalize order="NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF"/>
+</TCGL>

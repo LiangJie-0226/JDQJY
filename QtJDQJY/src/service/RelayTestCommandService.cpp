@@ -15,7 +15,15 @@
 
 #include "comm/DeviceConnectionService.h"
 #include "protocol/BacpRelayTestCodec.h"
+#include "protocol/BacpRelayTestPlanCodec.h"
 #include <QTimer>
+
+namespace {
+constexpr int kValidationTimeoutMs = 3000;   ///< 一条启动链允许等待综合校验的总时间。
+constexpr int kHardwareRetryDelayMs = 500;  ///< AMC首帧未就绪后的重试间隔。
+constexpr quint8 kHardwareRetryLimit = 5U;  ///< 3秒总窗口内最多重试5次。
+constexpr quint32 kCoilSnapshotNotReady = 0x00000002U; ///< AMC快照未就绪详情码。
+}
 
 RelayTestCommandService::RelayTestCommandService(DeviceConnectionService *connection,
                                                  QObject *parent)
@@ -43,13 +51,17 @@ bool RelayTestCommandService::startTest(int slot,
                                         const RelayTestProfile &profile,
                                         QString *errorText)
 {
+    emit commandLogGenerated(
+        slot, taskId,
+        QStringLiteral("[启动01] 开始协议启动链：模式=%1").arg(testMode));
+
     /* [任务步骤07] 校验目标客户端在线，并禁止同一工位并发等待两条开始应答。 */
     if (m_connection == nullptr || !m_connection->isConnected(slot)) {
         if (errorText != nullptr)
             *errorText = QStringLiteral("当前工位的嵌入式客户端未连接");
         return false;
     }
-    if (m_pendingStarts.contains(slot)) {
+    if (m_pendingStarts.contains(slot) || m_pendingValidations.contains(slot)) {
         if (errorText != nullptr)
             *errorText = QStringLiteral("当前工位正在等待下位机确认上一条开始命令");
         return false;
@@ -81,38 +93,169 @@ bool RelayTestCommandService::startTest(int slot,
     quint32 configCrc32 = 0U;
     const QByteArray configFrame = BacpRelayTestCodec::buildTestConfig(
         config, ++m_sequence, &configCrc32);
-    if (configFrame.isEmpty() || !m_connection->sendRawData(slot, configFrame)) {
+    if (configFrame.isEmpty()) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("测试配置编码失败");
+        emit commandLogGenerated(slot, taskId,
+                                 QStringLiteral("[启动02] 配置编码失败"));
+        return false;
+    }
+    if (!m_connection->sendRawData(slot, configFrame)) {
         if (errorText != nullptr)
             *errorText = QStringLiteral("测试配置未能下发到嵌入式客户端");
+        emit commandLogGenerated(slot, taskId,
+                                 QStringLiteral("[启动02] 配置发送失败"));
+        return false;
+    }
+    emit commandLogGenerated(
+        slot, taskId,
+        QStringLiteral("[启动02] 配置已发送：%1字节，CRC32=0x%2")
+            .arg(configFrame.size())
+            .arg(configCrc32, 8, 16, QLatin1Char('0')));
+
+    /* [任务步骤09] 将XML白名单流程编译为定长步骤计划，不发送XML原文。 */
+    quint32 planCrc32 = 0U;
+    const QByteArray planFrame = BacpRelayTestPlanCodec::buildSetTestPlan(
+        taskId, profile, ++m_sequence, &planCrc32, errorText);
+    if (planFrame.isEmpty()) {
+        emit commandLogGenerated(
+            slot, taskId,
+            QStringLiteral("[启动03] 计划编译失败：%1")
+                .arg(errorText != nullptr ? *errorText
+                                          : QStringLiteral("未知原因")));
+        return false;
+    }
+    if (!m_connection->sendRawData(slot, planFrame)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("测试计划未能下发到嵌入式客户端");
+        emit commandLogGenerated(slot, taskId,
+                                 QStringLiteral("[启动03] 计划发送失败"));
+        return false;
+    }
+    emit commandLogGenerated(
+        slot, taskId,
+        QStringLiteral("[启动03] 计划已发送：%1步，%2字节，CRC32=0x%3")
+            .arg(profile.workflow.steps.size())
+            .arg(planFrame.size())
+            .arg(planCrc32, 8, 16, QLatin1Char('0')));
+
+    /* [任务步骤10] 请求MCU一次性校验配置、计划、硬件能力和安全输出状态。 */
+    const quint8 validationSequence = ++m_sequence;
+    const QByteArray validationFrame = BacpRelayTestCodec::buildValidateConfig(
+        taskId, configCrc32, validationSequence);
+    if (validationFrame.isEmpty()) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("综合校验命令编码失败");
+        emit commandLogGenerated(slot, taskId,
+                                 QStringLiteral("[启动04] 综合校验编码失败"));
         return false;
     }
 
-    /* [任务步骤09] 使用同一配置CRC编码START_TEST，防止错用旧阈值。 */
+    /* 先登记等待上下文再写入TCP，避免极快应答早于上下文建立。 */
+    m_pendingValidations.insert(
+        slot, PendingValidation{taskId, configCrc32, testMode,
+                                validationSequence, 0U});
+    if (!m_connection->sendRawData(slot, validationFrame)) {
+        m_pendingValidations.remove(slot);
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("综合校验命令未能下发到嵌入式客户端");
+        emit commandLogGenerated(slot, taskId,
+                                 QStringLiteral("[启动04] 综合校验发送失败"));
+        return false;
+    }
+    emit commandLogGenerated(
+        slot, taskId,
+        QStringLiteral("[启动04] 综合校验已发送，等待MCU应答：序号=%1")
+            .arg(validationSequence));
+    QTimer::singleShot(kValidationTimeoutMs, this, [this, slot, taskId]() {
+        const auto it = m_pendingValidations.constFind(slot);
+        if (it == m_pendingValidations.cend()
+            || it->taskId != taskId) {
+            return;
+        }
+        m_pendingValidations.remove(slot);
+        emit commandLogGenerated(
+            slot, taskId,
+            QStringLiteral("[启动05] 综合校验总等待超时（3000ms）"));
+        emit testStartRejected(slot, taskId, 0xFFU,
+                               QStringLiteral("下位机综合校验应答超时"));
+    });
+    return true;
+}
+
+/**
+ * @brief 在原配置和计划快照不变的前提下重新发送VALIDATE_CONFIG。
+ * @param slot 零基卡槽号。
+ * @param taskId 当前启动链任务号，用于过滤超时后到达的延迟回调。
+ */
+void RelayTestCommandService::retryValidation(int slot, quint32 taskId)
+{
+    auto pending = m_pendingValidations.find(slot);
+    if (pending == m_pendingValidations.end() || pending->taskId != taskId
+        || pending->sequence != 0U) {
+        return;
+    }
+
+    const quint8 sequence = ++m_sequence;
+    const QByteArray frame = BacpRelayTestCodec::buildValidateConfig(
+        pending->taskId, pending->configCrc32, sequence);
+    /* 与首次下发一致，先登记新序号，避免极快应答早于上下文更新。 */
+    pending->sequence = sequence;
+    if (frame.isEmpty() || m_connection == nullptr
+        || !m_connection->sendRawData(slot, frame)) {
+        m_pendingValidations.erase(pending);
+        emit commandLogGenerated(
+            slot, taskId,
+            QStringLiteral("[启动05] AMC快照就绪重试发送失败"));
+        emit testStartRejected(slot, taskId, 0xFFU,
+                               QStringLiteral("综合校验重试发送失败"));
+        return;
+    }
+
+    emit commandLogGenerated(
+        slot, taskId,
+        QStringLiteral("[启动05] 已重新请求综合校验：序号=%1，重试=%2/%3")
+            .arg(sequence).arg(pending->retryCount).arg(kHardwareRetryLimit));
+}
+
+bool RelayTestCommandService::sendStartAfterValidation(
+    int slot,
+    const PendingValidation &validation,
+    QString *errorText)
+{
     const quint8 sequence = ++m_sequence;
     const QByteArray frame = BacpRelayTestCodec::buildStartTest(
-        taskId, testMode, configCrc32, sequence);
+        validation.taskId, validation.testMode, validation.configCrc32, sequence);
     if (frame.isEmpty()) {
         if (errorText != nullptr)
-            *errorText = QStringLiteral("开始任务命令BACP编码失败");
+            *errorText = QStringLiteral("开始任务命令编码失败");
         return false;
     }
 
-    /* [任务步骤10] 按工位路由到对应TCP套接字，并写入发送缓冲区。 */
+    /* 与综合校验相同，先登记上下文再发送，保证极快应答也能正确匹配。 */
+    m_pendingStarts.insert(
+        slot, PendingStart{validation.taskId, validation.testMode, sequence});
     if (!m_connection->sendRawData(slot, frame)) {
+        m_pendingStarts.remove(slot);
         if (errorText != nullptr)
             *errorText = QStringLiteral("开始任务命令未能写入TCP连接");
         return false;
     }
-
-    /* [任务步骤11] 保存待确认上下文，并启动3秒START_TEST_ACK超时保护。 */
-    m_pendingStarts.insert(slot, PendingStart{taskId, testMode, sequence});
-    QTimer::singleShot(3000, this, [this, slot, taskId, sequence]() {
+    emit commandLogGenerated(
+        slot, validation.taskId,
+        QStringLiteral("[启动06] START_TEST已发送，等待MCU接受：序号=%1")
+            .arg(sequence));
+    QTimer::singleShot(3000, this,
+                       [this, slot, taskId = validation.taskId, sequence]() {
         const auto it = m_pendingStarts.constFind(slot);
         if (it == m_pendingStarts.cend()
             || it->taskId != taskId || it->sequence != sequence) {
             return;
         }
         m_pendingStarts.remove(slot);
+        emit commandLogGenerated(
+            slot, taskId,
+            QStringLiteral("[启动06] START_TEST应答超时（3000ms）"));
         emit testStartRejected(slot, taskId, 0xFFU,
                                QStringLiteral("下位机开始任务应答超时"));
     });
@@ -148,6 +291,46 @@ bool RelayTestCommandService::sendPowerApplied(int slot,
     return true;
 }
 
+bool RelayTestCommandService::stopTest(int slot,
+                                       quint32 taskId,
+                                       quint8 reason,
+                                       QString *errorText)
+{
+    if (m_connection == nullptr || !m_connection->isConnected(slot)
+        || taskId == 0U || reason < 1U || reason > 5U) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("停止命令的连接、任务号或原因无效");
+        return false;
+    }
+    const QByteArray frame = BacpRelayTestCodec::buildStopTest(
+        taskId, reason, ++m_sequence);
+    if (frame.isEmpty() || !m_connection->sendRawData(slot, frame)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("停止命令发送失败");
+        return false;
+    }
+    return true;
+}
+
+bool RelayTestCommandService::requestTestStatus(int slot,
+                                                quint32 taskId,
+                                                QString *errorText)
+{
+    if (m_connection == nullptr || !m_connection->isConnected(slot)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("当前工位的嵌入式客户端未连接");
+        return false;
+    }
+    const QByteArray frame = BacpRelayTestCodec::buildGetTestStatus(
+        taskId, ++m_sequence);
+    if (frame.isEmpty() || !m_connection->sendRawData(slot, frame)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("任务状态查询发送失败");
+        return false;
+    }
+    return true;
+}
+
 void RelayTestCommandService::onRawDataReceived(int slot, const QByteArray &data)
 {
     /* [任务步骤11] 接收指定工位字节流，并从粘包/拆包数据中提取开始应答。 */
@@ -155,6 +338,55 @@ void RelayTestCommandService::onRawDataReceived(int slot, const QByteArray &data
         return;
 
     const BacpRelayTestCodec::DecodedFrames decoded = m_ackCodecs[slot].process(data);
+    for (const BacpRelayTestCodec::ValidationAck &ack : decoded.validationAcks) {
+        auto pending = m_pendingValidations.find(slot);
+        if (pending == m_pendingValidations.end()
+            || pending->taskId != ack.taskId
+            || pending->configCrc32 != ack.configCrc32
+            || pending->sequence != ack.sequence) {
+            continue;
+        }
+        const PendingValidation validation = pending.value();
+        if (!ack.accepted()) {
+            /* AMC刚启动但首帧尚未形成时保持校验状态，500ms后在总超时内重试。 */
+            if (ack.errorCode == 6U && ack.detail == kCoilSnapshotNotReady
+                && pending->retryCount < kHardwareRetryLimit) {
+                pending->retryCount++;
+                pending->sequence = 0U;
+                emit commandLogGenerated(
+                    slot, ack.taskId,
+                    QStringLiteral("[启动05] AMC测量快照未就绪，%1ms后自动重试（%2/%3）")
+                        .arg(kHardwareRetryDelayMs)
+                        .arg(pending->retryCount)
+                        .arg(kHardwareRetryLimit));
+                QTimer::singleShot(kHardwareRetryDelayMs, this,
+                                   [this, slot, taskId = ack.taskId]() {
+                    retryValidation(slot, taskId);
+                });
+                continue;
+            }
+            m_pendingValidations.remove(slot);
+            emit commandLogGenerated(
+                slot, ack.taskId,
+                QStringLiteral("[启动05] 综合校验未通过：%1")
+                    .arg(validationErrorText(ack.errorCode, ack.detail)));
+            emit testStartRejected(slot, ack.taskId, ack.result,
+                                   validationErrorText(ack.errorCode, ack.detail));
+            continue;
+        }
+        m_pendingValidations.remove(slot);
+        emit commandLogGenerated(
+            slot, ack.taskId,
+            QStringLiteral("[启动05] 综合校验通过：配置CRC32=0x%1")
+                .arg(ack.configCrc32, 8, 16, QLatin1Char('0')));
+        QString errorText;
+        if (!sendStartAfterValidation(slot, validation, &errorText)) {
+            emit commandLogGenerated(
+                slot, ack.taskId,
+                QStringLiteral("[启动06] START_TEST发送失败：%1").arg(errorText));
+            emit testStartRejected(slot, ack.taskId, 0xFFU, errorText);
+        }
+    }
     for (const BacpRelayTestCodec::StartTestAck &ack : decoded.acknowledgements) {
         /* [任务步骤12] 校验工位、任务号、模式和帧序号，过滤无关或过期应答。 */
         const auto pending = m_pendingStarts.constFind(slot);
@@ -168,8 +400,15 @@ void RelayTestCommandService::onRawDataReceived(int slot, const QByteArray &data
         m_pendingStarts.remove(slot);
         /* [任务步骤13] 将MCU接受/拒绝结果转换为业务信号，交回MainWindow和工作台。 */
         if (ack.accepted()) {
+            emit commandLogGenerated(
+                slot, ack.taskId,
+                QStringLiteral("[启动07] MCU已接受任务，模式=%1").arg(ack.testMode));
             emit testStartAccepted(slot, ack.taskId, ack.testMode);
         } else {
+            emit commandLogGenerated(
+                slot, ack.taskId,
+                QStringLiteral("[启动07] MCU拒绝任务：%1")
+                    .arg(submitResultText(ack.result)));
             emit testStartRejected(slot, ack.taskId, ack.result,
                                    submitResultText(ack.result));
         }
@@ -197,4 +436,35 @@ QString RelayTestCommandService::submitResultText(quint8 result)
     case 6U: return QStringLiteral("下位机试验任务队列已满");
     default: return QStringLiteral("下位机拒绝开始任务");
     }
+}
+
+QString RelayTestCommandService::validationErrorText(quint16 errorCode,
+                                                     quint32 detail)
+{
+    QString reason;
+    switch (errorCode) {
+    case 1U: reason = QStringLiteral("配置快照缺失"); break;
+    case 2U: reason = QStringLiteral("配置CRC不匹配"); break;
+    case 3U: reason = QStringLiteral("测试计划缺失"); break;
+    case 4U: reason = QStringLiteral("测试计划格式或CRC错误"); break;
+    case 5U: reason = QStringLiteral("任务号或测试模式不匹配"); break;
+    case 6U:
+        if (detail == 0x00000001U) {
+            reason = QStringLiteral("继电器试验任务队列尚未就绪");
+        } else if (detail == 0x00000002U) {
+            reason = QStringLiteral("AMC131M02尚未产生有效线圈测量快照");
+        } else if ((detail & 0xFFFF0000U) == 0x00010000U) {
+            const qint16 captureStatus = qint16(detail & 0xFFFFU);
+            reason = QStringLiteral("比较器边沿捕获初始化失败（驱动状态=%1）")
+                         .arg(captureStatus);
+        } else {
+            reason = QStringLiteral("采集或比较器硬件尚未就绪");
+        }
+        break;
+    case 7U: reason = QStringLiteral("K0或NMOS未处于安全断开状态"); break;
+    case 8U: reason = QStringLiteral("下位机已有任务正在执行"); break;
+    default: reason = QStringLiteral("未知综合校验错误"); break;
+    }
+    return QStringLiteral("%1（错误码=%2，详情=0x%3）")
+        .arg(reason).arg(errorCode).arg(detail, 8, 16, QLatin1Char('0'));
 }

@@ -92,29 +92,26 @@ int main(int argc, char *argv[])
     if (!expect(CalibTaskRepo::insert(&batchTask), QStringLiteral("批次任务写入失败")))
         return 10;
 
-    SubTask subTask;
-    subTask.setCalibTaskId(batchTask.id());
-    subTask.setTestCaseId(1);
-    subTask.setProtocolTaskId(0x12345678U);
-    subTask.setRelaySn(QStringLiteral("SMOKE-001"));
-    subTask.setSlot(0);
-    if (!expect(!SubTaskRepo::insert(&subTask).isEmpty(),
-                QStringLiteral("合法父子任务写入失败")))
-        return 11;
-
-    /* 同一批次再插入卡槽2，验证一条calib_task可关联多个卡槽sub_task。 */
-    SubTask secondSubTask;
-    secondSubTask.setCalibTaskId(batchTask.id());
-    secondSubTask.setTestCaseId(1);
-    secondSubTask.setProtocolTaskId(0x12345679U);
-    secondSubTask.setRelaySn(QStringLiteral("SMOKE-002"));
-    secondSubTask.setSlot(1);
-    if (!expect(!SubTaskRepo::insert(&secondSubTask).isEmpty(),
-                QStringLiteral("同一批次的第二卡槽子任务写入失败")))
+    /* 一条calib_task固定创建8个卡槽sub_task，验证产品的批次父子结构。 */
+    SubTask subTasks[8];
+    for (int slot = 0; slot < 8; ++slot) {
+        subTasks[slot].setCalibTaskId(batchTask.id());
+        subTasks[slot].setTestCaseId(1);
+        subTasks[slot].setProtocolTaskId(0x12345678U + static_cast<quint32>(slot));
+        subTasks[slot].setRelaySn(QStringLiteral("SMOKE-%1").arg(slot + 1, 3, 10, QLatin1Char('0')));
+        subTasks[slot].setSlot(slot);
+        if (!expect(!SubTaskRepo::insert(&subTasks[slot]).isEmpty(),
+                    QStringLiteral("卡槽%1子任务写入失败").arg(slot + 1)))
+            return 11;
+    }
+    if (!expect(scalarInt(database,
+                          QStringLiteral("SELECT COUNT(*) FROM sub_task WHERE calib_task_id='%1'")
+                              .arg(batchTask.id())) == 8,
+                QStringLiteral("批次任务必须关联8个卡槽子任务")))
         return 15;
 
     MeasureRecord measurement;
-    measurement.setSubTaskId(subTask.id());
+    measurement.setSubTaskId(subTasks[0].id());
     measurement.setCycleNo(1);
     measurement.setItemBit(0);
     measurement.setItemName(QStringLiteral("线圈功率"));
@@ -128,6 +125,20 @@ int main(int argc, char *argv[])
     if (!expect(MeasureRecordRepo::insert(&measurement),
                 QStringLiteral("测量记录写入失败")))
         return 12;
+
+    /* 同一卡槽写入第二轮记录，验证每槽多轮measure_record不会相互覆盖。 */
+    MeasureRecord secondCycleMeasurement = measurement;
+    secondCycleMeasurement.setId(0);
+    secondCycleMeasurement.setCycleNo(2);
+    secondCycleMeasurement.setValue(0.76);
+    secondCycleMeasurement.setTimestampUs(2234U);
+    if (!expect(MeasureRecordRepo::insert(&secondCycleMeasurement)
+                    && scalarInt(database,
+                                 QStringLiteral("SELECT COUNT(*) FROM measure_record "
+                                                "WHERE sub_task_id='%1'")
+                                     .arg(subTasks[0].id())) == 2,
+                QStringLiteral("同一卡槽多轮测量记录写入失败")))
+        return 18;
 
     MeasureRecord storedMeasurement;
     if (!expect(MeasureRecordRepo::findById(measurement.id(), &storedMeasurement)
@@ -144,15 +155,19 @@ int main(int argc, char *argv[])
         return 14;
 
     /* 一个卡槽完成时主任务仍应运行；全部卡槽结束后才允许闭合主任务。 */
-    if (!expect(SubTaskRepo::markFinished(subTask.id(), QStringLiteral("PASS"), 1, 0, 0)
+    if (!expect(SubTaskRepo::markFinished(subTasks[0].id(), QStringLiteral("PASS"), 2, 0, 0)
                     && CalibTaskRepo::refreshSummary(batchTask.id())
                     && scalarText(database,
                                   QStringLiteral("SELECT status FROM calib_task WHERE calib_task_id='%1'")
                                       .arg(batchTask.id())) == QStringLiteral("RUNNING"),
                 QStringLiteral("首个卡槽完成后主任务不应提前结束")))
         return 16;
-    if (!expect(SubTaskRepo::markAborted(secondSubTask.id())
-                    && CalibTaskRepo::refreshSummary(batchTask.id())
+    for (int slot = 1; slot < 8; ++slot) {
+        if (!expect(SubTaskRepo::markAborted(subTasks[slot].id()),
+                    QStringLiteral("卡槽%1终止状态写入失败").arg(slot + 1)))
+            return 17;
+    }
+    if (!expect(CalibTaskRepo::refreshSummary(batchTask.id())
                     && scalarText(database,
                                   QStringLiteral("SELECT status FROM calib_task WHERE calib_task_id='%1'")
                                       .arg(batchTask.id())) == QStringLiteral("COMPLETED")
@@ -161,7 +176,7 @@ int main(int argc, char *argv[])
                                      .arg(batchTask.id())) == 1
                     && scalarInt(database,
                                  QStringLiteral("SELECT fail_count FROM calib_task WHERE calib_task_id='%1'")
-                                     .arg(batchTask.id())) == 1,
+                                     .arg(batchTask.id())) == 7,
                 QStringLiteral("全部卡槽结束后主任务汇总不正确")))
         return 17;
 

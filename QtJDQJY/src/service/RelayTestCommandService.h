@@ -53,7 +53,23 @@ public:
                           quint8 applied,
                           QString *errorText = nullptr);
 
+    /** @brief 向指定槽位发送幂等停止命令。 */
+    bool stopTest(int slot, quint32 taskId, quint8 reason,
+                  QString *errorText = nullptr);
+
+    /** @brief 查询指定任务；taskId为0时查询MCU当前任务。 */
+    bool requestTestStatus(int slot, quint32 taskId = 0U,
+                           QString *errorText = nullptr);
+
 signals:
+    /**
+     * @brief 输出一个槽位启动协议链的阶段日志。
+     * @param slot 零基槽位编号。
+     * @param taskId 当前协议任务号。
+     * @param message 已包含阶段名称和关键校验字段的中文日志。
+     */
+    void commandLogGenerated(int slot, quint32 taskId, const QString &message);
+
     /** @brief MCU已接受任务，或确认该任务是已存在的幂等重复请求。 */
     void testStartAccepted(int slot, quint32 taskId, quint8 testMode);
     /** @brief MCU拒绝开始任务，或即时应答超时。 */
@@ -84,6 +100,16 @@ private slots:
     void onRawDataReceived(int slot, const QByteArray &data);
 
 private:
+    /** @brief 已发送配置和计划、正在等待综合校验应答的上下文。 */
+    struct PendingValidation
+    {
+        quint32 taskId = 0U;
+        quint32 configCrc32 = 0U;
+        quint8 testMode = 0U;
+        quint8 sequence = 0U;
+        quint8 retryCount = 0U; ///< AMC首帧尚未就绪时已经执行的重试次数。
+    };
+
     /** @brief 一个槽位当前等待MCU确认的开始请求。 */
     struct PendingStart
     {
@@ -94,10 +120,19 @@ private:
 
     /** @brief 将协议投递结果转换为界面可显示的中文原因。 */
     static QString submitResultText(quint8 result);
+    /** @brief 将综合校验错误码转换为可显示原因。 */
+    static QString validationErrorText(quint16 errorCode, quint32 detail);
+    /** @brief 在综合校验总超时内重新请求AMC测量快照就绪状态。 */
+    void retryValidation(int slot, quint32 taskId);
+    /** @brief 综合校验通过后发送真正的START_TEST并建立ACK超时。 */
+    bool sendStartAfterValidation(int slot,
+                                  const PendingValidation &validation,
+                                  QString *errorText = nullptr);
 
     DeviceConnectionService *m_connection = nullptr;  ///< 设备连接服务，负责 TCP 通信。
     quint8 m_sequence = 0U;                           ///< BACP 请求序号（递增复用）。
     QMap<int, PendingStart> m_pendingStarts;          ///< 按槽位保存待确认请求。
+    QMap<int, PendingValidation> m_pendingValidations;///< 按槽位保存待综合校验请求。
     QMap<int, BacpRelayTestCodec> m_ackCodecs;        ///< 每个槽位独立维护拆包缓存。
 };
 

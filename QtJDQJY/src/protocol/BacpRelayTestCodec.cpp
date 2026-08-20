@@ -16,6 +16,7 @@ constexpr quint8 kStartTest = 0x22U;         ///< 三模式共用的开始任务
 constexpr quint8 kStartTestAck = 0xA2U;      ///< START_TEST按cmd|0x80规则得到的即时应答。
 constexpr quint8 kSetTestConfig = 0x20U;     ///< 下发不可变测试配置快照。
 constexpr quint8 kValidateConfig = 0x21U;    ///< 请求校验配置。
+constexpr quint8 kValidateConfigAck = 0xA1U; ///< 综合校验应答。
 constexpr quint8 kStopTest = 0x23U;          ///< 请求停止试验。
 constexpr quint8 kGetTestStatus = 0x24U;     ///< 查询试验状态。
 constexpr quint8 kPowerApplied = 0x25U;      ///< Qt 回送电源到位结果。
@@ -42,6 +43,7 @@ constexpr qsizetype kPowerRequestSize = 16;  ///< POWER_REQUEST负载长度。
 constexpr qsizetype kFaultEventSize = 16;    ///< FAULT_EVENT负载长度。
 constexpr qsizetype kPowerAppliedSize = 20;  ///< POWER_APPLIED负载长度。
 constexpr qsizetype kValidateSize = 8;       ///< VALIDATE_CONFIG负载长度。
+constexpr qsizetype kValidateAckSize = 16;   ///< VALIDATE_CONFIG_ACK负载长度。
 constexpr qsizetype kStopSize = 8;           ///< STOP_TEST负载长度。
 constexpr qsizetype kStatusSize = 4;         ///< GET_TEST_STATUS负载长度。
 
@@ -101,6 +103,8 @@ QByteArray buildCommandFrame(quint8 command,
     frame[1] = char(kVersion);
     frame[2] = char(command);
     frame[5] = char(kGlobalChannel);
+    /* 所有控制命令均要求下位机返回明确应答，超时由命令服务处理。 */
+    frame[6] = char(kAckRequired);
     frame[7] = char(sequence);
     frame[8] = char(param0);
     writeLe16(frame, 16, quint16(payload.size()));
@@ -334,7 +338,18 @@ BacpRelayTestCodec::process(const QByteArray &data)
 
         const quint8 command = quint8(frame.at(2));
         const quint8 flags = quint8(frame.at(6));
-        if (command == kStartTestAck && (flags & 0x02U) != 0U
+        if (command == kValidateConfigAck && (flags & 0x02U) != 0U
+            && payloadLength == kValidateAckSize) {
+            ValidationAck ack;
+            ack.taskId = readLe32(frame, kHeaderSize);
+            ack.configCrc32 = readLe32(frame, kHeaderSize + 4);
+            ack.result = quint8(frame.at(kHeaderSize + 8));
+            ack.state = quint8(frame.at(kHeaderSize + 9));
+            ack.errorCode = readLe16(frame, kHeaderSize + 10);
+            ack.detail = readLe32(frame, kHeaderSize + 12);
+            ack.sequence = quint8(frame.at(7));
+            decoded.validationAcks.append(ack);
+        } else if (command == kStartTestAck && (flags & 0x02U) != 0U
             && payloadLength == kPayloadSize) {
             StartTestAck ack;
             ack.taskId = readLe32(frame, kHeaderSize);

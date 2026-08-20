@@ -19,7 +19,7 @@
  * Note 9: 时间指标channel=0~3表示触点组，0xFF表示四组最大值汇总。
  * Note 10: valid为0表示测量条件不足，使用方不得把value=0当作有效零值。
  * Note 11: fault_flags保存采样和计算故障，后续可原样映射到BACP事件。
- * Note 12: 当前config_crc32仅接受0；正式配置快照接入后必须删除该旁路。
+ * Note 12: START_TEST必须携带非零配置CRC，并与已经综合校验的配置快照完全一致。
  */
 
 #include <stdint.h>
@@ -96,6 +96,17 @@ typedef enum
 /** @brief 目标触点状态至少保持该时长，才确认最终稳定，单位us。 */
 #define APP_RELAY_TEST_CONTACT_STABLE_US       1000U
 
+/**
+ * @brief 老化试验相邻两轮之间的安全等待时间，单位ms。
+ *
+ * 当前上板联调固定为5000ms。该参数只影响一轮完成到下一轮开始的间隔，
+ * 不改变本轮内部NMOS闭合/断开和指标捕获时序；等待过程支持停止与断线打断。
+ */
+#define APP_RELAY_TEST_AGING_CYCLE_DELAY_MS     5000U
+
+/** @brief 详细阶段定位日志开关；正常使用0，需要定位卡点时临时改为1。 */
+#define APP_RELAY_TEST_VERBOSE_DIAGNOSTIC_ENABLE 0U
+
 /** @brief 时间指标channel=0~3分别表示第1~4组触点。 */
 #define APP_RELAY_RESULT_CHANNEL_CONTACT_GROUP(group_index) ((uint8_t)(group_index))
 
@@ -134,13 +145,59 @@ typedef struct
     uint16_t enabled_metric_mask; /**< 启用指标位图。 */
     uint16_t required_metric_mask;/**< 必测指标位图。 */
     uint16_t cycle_count;   /**< 老化循环次数。 */
+    int32_t start_voltage_mv; /**< 步进测试起始电压，单位mV。 */
+    int32_t max_voltage_mv;   /**< 步进测试最高电压，单位mV。 */
+    int32_t step_voltage_mv;  /**< 步进间隔，单位mV。 */
+    int32_t rated_voltage_mv; /**< 额定/老化预置电压，单位mV。 */
+    uint32_t stable_time_ms;  /**< 每个步进点稳定等待，单位ms。 */
+    uint32_t energize_time_ms;/**< 单轮线圈通电时间，单位ms。 */
+    uint32_t deenergize_time_ms;/**< 单轮线圈断电时间，单位ms。 */
+    uint32_t action_timeout_ms;/**< 单动作超时，单位ms。 */
     uint8_t test_mode;      /**< 三种试验模式。 */
     uint8_t contact_groups; /**< 本板当前要求为4。 */
     uint8_t metric_count;   /**< rules数组有效数量。 */
     app_relay_test_metric_rule_t rules[16]; /**< 预留扩展；当前Qt固定下发0条。 */
 } app_relay_test_config_t;
 
-/** @brief 指标结果接收器；当前默认串口，后续BACP上送模块可注册新接收器。 */
+/** @brief SET_TEST_PLAN中的一条不可变标准动作。 */
+typedef struct
+{
+    uint8_t order;
+    uint8_t action;
+    uint8_t owner;
+    uint8_t flags;
+    int8_t state;
+    int32_t argument0;
+    int32_t argument1;
+} app_relay_test_plan_step_t;
+
+/** @brief Qt下发、固件校验后保存的不可变执行计划。 */
+typedef struct
+{
+    uint32_t task_id;
+    uint32_t plan_crc32;
+    uint16_t plan_version;
+    uint16_t cycle_count;
+    uint8_t step_count;
+    uint8_t safety_finalize_version;
+    uint8_t cycle_first_order;
+    uint8_t cycle_last_order;
+    uint8_t test_mode;
+    app_relay_test_plan_step_t steps[32];
+} app_relay_test_plan_t;
+
+/** @brief 当前任务状态快照，供GET_TEST_STATUS直接上报。 */
+typedef struct
+{
+    uint32_t task_id;
+    uint8_t mode;
+    uint8_t state;
+    uint8_t step_order;
+    uint16_t cycle_index;
+    uint16_t progress_permille;
+} app_relay_test_status_t;
+
+/** @brief 指标结果扩展接收器；串口固定输出，BACP模块通过该回调追加远端上报。 */
 typedef void (*app_relay_test_result_handler_t)(
     const app_relay_test_result_t *result,
     void *user_context);
@@ -166,6 +223,25 @@ typedef void (*app_relay_test_finished_handler_t)(
     uint16_t fault_code,
     void *user_context);
 
+/** @brief 试验任务请求Qt设置本卡槽程控电源的回调。 */
+typedef void (*app_relay_test_power_request_handler_t)(
+    uint32_t task_id,
+    uint32_t request_id,
+    int32_t target_voltage_mv,
+    uint32_t timeout_ms,
+    void *user_context);
+
+/** @brief 试验流程故障上报回调。 */
+typedef void (*app_relay_test_fault_handler_t)(
+    uint32_t task_id,
+    uint16_t fault_code,
+    uint8_t state,
+    uint8_t step_order,
+    uint32_t detail,
+    uint16_t cycle_index,
+    uint8_t severity,
+    void *user_context);
+
 typedef enum
 {
     APP_RELAY_TEST_SUBMIT_OK = 0,             /**< 新任务已成功写入执行队列。 */
@@ -184,8 +260,8 @@ typedef enum
 uint8_t app_relay_test_init(void);
 
 /**
- * @brief 注册试验指标结果接收器。
- * @param handler 结果回调；传NULL恢复默认串口输出。
+ * @brief 注册串口之外的试验指标扩展接收器。
+ * @param handler 扩展结果回调；传NULL时仅保留固定串口输出。
  * @param user_context 调用回调时原样传回的使用方上下文。
  */
 void app_relay_test_set_result_handler(app_relay_test_result_handler_t handler,
@@ -197,7 +273,16 @@ void app_relay_test_set_state_handler(app_relay_test_state_handler_t handler,
 
 /** @brief 注册试验完成事件接收器；传NULL恢复默认空处理。 */
 void app_relay_test_set_finished_handler(app_relay_test_finished_handler_t handler,
-                                         void *user_context);
+                                          void *user_context);
+
+/** @brief 注册程控电源请求回调；传NULL时不允许运行时调压。 */
+void app_relay_test_set_power_request_handler(
+    app_relay_test_power_request_handler_t handler,
+    void *user_context);
+
+/** @brief 注册故障事件回调；传NULL时仅执行安全收尾。 */
+void app_relay_test_set_fault_handler(app_relay_test_fault_handler_t handler,
+                                      void *user_context);
 
 /**
  * @brief 保存Qt下发并已完成线路校验的测试配置快照。
@@ -206,10 +291,40 @@ void app_relay_test_set_finished_handler(app_relay_test_finished_handler_t handl
  */
 uint8_t app_relay_test_set_config(const app_relay_test_config_t *config);
 
+/** @brief 保存已完成线路CRC校验的执行计划。 */
+uint8_t app_relay_test_set_plan(const app_relay_test_plan_t *plan);
+
+/**
+ * @brief 记录最近一次SET_TEST_PLAN因线路格式或CRC错误被拒绝。
+ *
+ * 网络层无法构造合法计划快照时调用；下一次综合校验将返回
+ * BUS_RELAY_VALIDATE_PLAN_FORMAT，而不是笼统的“计划缺失”。
+ */
+void app_relay_test_mark_plan_invalid(void);
+
+/** @brief 综合校验配置、计划、任务绑定、硬件就绪和输出安全状态。 */
+uint8_t app_relay_test_validate(uint32_t task_id,
+                                uint32_t config_crc32,
+                                uint16_t *error_code,
+                                uint32_t *detail);
+
+/** @brief 请求当前任务安全停止；接口只通知业务任务，不直接操作GPIO。 */
+uint8_t app_relay_test_request_stop(uint32_t task_id, uint8_t reason);
+
+/** @brief 交付Qt返回的程控电源到位结果。 */
+uint8_t app_relay_test_apply_power(uint32_t task_id,
+                                   uint32_t request_id,
+                                   int32_t target_voltage_mv,
+                                   int32_t actual_voltage_mv,
+                                   uint8_t applied);
+
+/** @brief 读取当前任务状态快照。 */
+void app_relay_test_get_status(app_relay_test_status_t *status);
+
 /**
  * @brief 从网络任务异步投递三种模式共用的START_TEST请求。
  * @param task_id 非零任务编号。
- * @param config_crc32 Qt配置快照CRC；当前联调阶段仅接受0。
+ * @param config_crc32 Qt配置快照CRC；必须非零并匹配当前任务的已校验配置。
  * @param mode app_relay_test_mode_t定义的试验模式。
  * @return app_relay_test_submit_status_t定义的投递结果。
  */

@@ -8,7 +8,7 @@
  * 工作台启动一项试验的固定调用顺序：
  * 1. reloadCatalog()：读取数据库中的型号、关联案例和测试指标；
  * 2. resolveCurrentSelection()：生成当前工位不可变的执行快照；
- * 3. startValidation()/advanceValidation()：当前临时等待500 ms完成启动前校验；
+ * 3. startValidation()：锁定配置并请求业务层执行MCU综合校验；
  * 4. startExecutionRequested()：请求MainWindow通过业务服务下发BACP开始命令；
  * 5. onTestStarted()/onTestFinished()：根据MCU反馈更新卡片并闭合持久化记录。
  *
@@ -28,7 +28,6 @@
 class QLabel;
 class QPushButton;
 class QGridLayout;
-class QTimer;
 class RelayWorkstationCard;
 class RelayTestProfileService;
 
@@ -148,17 +147,9 @@ private:
     void showTaskMetrics(int slotIndex);
 
     /**
-     * @brief 开始临时500 ms校验延迟并锁定型号、案例选择器。
-     *
-     * 后续替换为逐项下发硬件检查指令并等待MCU应答。
+     * @brief 锁定型号、案例选择器并请求MCU综合校验。
      */
     void startValidation();
-
-    /** @brief 临时延迟结束后标记校验完成并请求下发开始命令。 */
-    void advanceValidation();
-
-    /** @brief 取消校验并恢复待校验状态。 */
-    void cancelValidation();
 
     /** @brief 清除当前工位已有校验结果。 */
     void invalidateValidation();
@@ -188,12 +179,11 @@ private:
     QList<RelayModelOption> m_catalog;  ///< 当前启用型号及关联案例目录
     QVector<RelayWorkstationCard *> m_cards; ///< 8个工位卡片
     QVector<SlotExecutionContext> m_slotContexts = QVector<SlotExecutionContext>(8); ///< 8工位独立状态。
-    QList<int> m_validationSlots;      ///< 当前500 ms批次校验覆盖的所有卡槽。
+    QList<int> m_validationSlots;      ///< 本次综合校验并启动的不可变卡槽集合。
     int m_currentSlot = 0;              ///< 当前选中工位
     bool m_singleMode = false;          ///< 是否为单台铺满模式
 
     QGridLayout *m_cardGrid = nullptr;  ///< 卡片网格布局
-    QTimer *m_validationTimer = nullptr;///< 临时500 ms一次性校验定时器
     QLabel *m_currentMark = nullptr;    ///< 当前工位标识
     QLabel *m_currentTitle = nullptr;   ///< 当前继电器型号
     QLabel *m_currentSubtitle = nullptr;///< 电压、触点和样品摘要

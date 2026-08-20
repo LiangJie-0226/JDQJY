@@ -110,7 +110,6 @@ private:
     int m_slot = -1;                       ///< 本服务唯一绑定的零基卡槽编号。
     QString m_portName;                    ///< 本卡槽独立程控电源的串口名。
     qint32 m_baudRate = 9600;              ///< 配置的串口波特率。
-    double m_currentRangeA = 1.5;          ///< 电源电流范围，单位A。
     double m_voltageToleranceV = 0.05;     ///< 到达目标的允许误差，单位V。
     int m_readyTimeoutMs = 10000;          ///< 等待目标电压的最长时间。
     int m_pollIntervalMs = 200;            ///< 实测电压轮询周期。

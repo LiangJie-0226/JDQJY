@@ -6,7 +6,7 @@
  * 1. “试验流程定义”：集中定义三种模式在卡片顶部显示的8个执行步骤；
  * 2. “界面构建”：只创建控件并连接具名操作方法；
  * 3. “任务配置准备”：从数据库型号、案例和指标生成工位执行快照；
- * 4. “启动前校验”：每500 ms推进一项校验，通过后请求下发开始命令；
+ * 4. “启动前校验”：锁定配置并等待MCU综合校验应答；
  * 5. “执行反馈与持久化”：处理MCU开始/失败/完成反馈并维护任务记录。
  *
  * 重要边界：本类不编码BACP报文。startExecutionRequested()由MainWindow接收，
@@ -31,7 +31,6 @@
 #include <QMap>
 #include <QPushButton>
 #include <QStringList>
-#include <QTimer>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -167,11 +166,7 @@ TaskExecuteView::TaskExecuteView(RelayTestProfileService *profileService,
                                  QWidget *parent)
     : QWidget(parent)
     , m_profileService(profileService)
-    , m_validationTimer(new QTimer(this))
 {
-    m_validationTimer->setInterval(500);
-    m_validationTimer->setSingleShot(true);
-    connect(m_validationTimer, &QTimer::timeout, this, &TaskExecuteView::advanceValidation);
     buildUi();
     reloadCatalog();
 }
@@ -319,9 +314,8 @@ void TaskExecuteView::handleModeButtonClicked()
  */
 void TaskExecuteView::handleActionButtonClicked()
 {
-    /* [任务步骤01] 用户点击统一按钮：先判断当前是否处于校验过程。 */
-    if (m_validationTimer->isActive()) {
-        cancelValidation();
+    /* [任务步骤01] 已进入综合校验/启动等待后禁止重复提交。 */
+    if (currentContext().startPending || currentContext().running) {
         return;
     }
 
@@ -360,8 +354,7 @@ QList<int> TaskExecuteView::participatingSlots() const
 void TaskExecuteView::handleRelayTypeChanged(int slot, const QString &modelCode)
 {
     const SlotExecutionContext &context = currentContext();
-    if (slot != m_currentSlot || m_validationTimer->isActive()
-        || context.startPending || context.running) {
+    if (slot != m_currentSlot || context.startPending || context.running) {
         return;
     }
 
@@ -384,7 +377,6 @@ void TaskExecuteView::handleTestPlanChanged(int slot, const QString &caseName)
 {
     const SlotExecutionContext &context = currentContext();
     if (slot != m_currentSlot || caseName.isEmpty()
-        || m_validationTimer->isActive()
         || context.startPending || context.running) {
         return;
     }
@@ -577,8 +569,7 @@ void TaskExecuteView::rebuildCardGrid()
 void TaskExecuteView::selectSlot(int slotIndex)
 {
     if (slotIndex < 0 || slotIndex >= m_cards.size()
-        || !m_cards[slotIndex]->isRecognized()
-        || m_validationTimer->isActive()) {
+        || !m_cards[slotIndex]->isRecognized()) {
         return;
     }
 
@@ -616,15 +607,15 @@ void TaskExecuteView::showTaskMetrics(int slotIndex)
 }
 
 /*=============================================================================
- * 启动前校验：开始按钮 -> 500 ms分步校验 -> 请求下发BACP开始命令
+ * 启动前校验：开始按钮 -> 锁定快照 -> 请求业务层执行协议综合校验
  *===========================================================================*/
 
 /**
- * @brief 启动当前工位的临时500 ms启动前校验延迟。
+ * @brief 锁定参与卡槽并请求执行配置、计划和硬件综合校验。
  *
  * 仅当工位已识别、嵌入式在线、配置快照有效且任务未运行时允许启动。
- * 后续接入硬件校验协议后，本方法负责下发第一项检查命令，只有收到MCU
- * “检查通过”应答才允许继续下一项检查。
+ * 实际推进由RelayTestCommandService收到VALIDATE_CONFIG_ACK后完成；界面不
+ * 使用定时器伪造校验通过，也不直接处理协议字段。
  */
 void TaskExecuteView::startValidation()
 {
@@ -638,65 +629,18 @@ void TaskExecuteView::startValidation()
         SlotExecutionContext &context = m_slotContexts[slot];
         m_cards[slot]->setSelectionEnabled(false);
         context.validated = false;
-        context.startPending = false;
-        context.validationIndex = 0;
+        context.startPending = true;
+        context.validationIndex = 1;
         m_cards[slot]->setState(RelayWorkstationCard::State::Checking,
                                 QStringLiteral("校验中"));
     }
 
-    /* [校验步骤03] 启动一次性500 ms批次校验延迟。 */
-    m_actionButton->setText(QStringLiteral("■ 取消校验"));
-    m_validationTimer->start();
-}
-
-/**
- * @brief 完成当前临时校验延迟并请求下发开始命令。
- *
- * @warning 当前实现只等待500 ms，尚未读取MCU硬件校验结果。后续应改为：
- *          下发检查命令 -> 等待对应应答 -> 通过后推进validationIndex -> 下发下一项。
- */
-void TaskExecuteView::advanceValidation()
-{
-    /* [校验步骤04] 一次性500 ms定时器到期，停止批次校验计时。 */
-    m_validationTimer->stop();
-
-    /* [校验步骤05] 全部参与卡槽进入等待开始应答状态。 */
-    for (int slot : std::as_const(m_validationSlots)) {
-        SlotExecutionContext &context = m_slotContexts[slot];
-        ++context.validationIndex;
-        context.validated = true;
-        context.startPending = true;
-        m_cards[slot]->setState(RelayWorkstationCard::State::Validated,
-                                QStringLiteral("等待启动"));
-    }
+    /* [校验步骤03] 业务层依次执行电源预置、配置、计划、综合校验及启动。 */
     m_actionButton->setEnabled(false);
     m_actionButton->setText(QStringLiteral("等待下位机确认…"));
-
-    /* [校验步骤06] 一次信号提交整个批次，业务层只创建一条calib_task。 */
+    /* [校验步骤04] 一次信号提交整个批次，业务层只创建一条calib_task。 */
     emit startExecutionRequested(m_validationSlots);
     m_validationSlots.clear();
-}
-
-/**
- * @brief 取消当前校验并恢复为“配置已生成、待确认”状态。
- */
-void TaskExecuteView::cancelValidation()
-{
-    /* [校验取消01] 停止节拍并清除当前校验进度。 */
-    m_validationTimer->stop();
-    for (int slot : std::as_const(m_validationSlots)) {
-        SlotExecutionContext &context = m_slotContexts[slot];
-        context.validationIndex = 0;
-        context.validated = false;
-        context.startPending = false;
-        m_cards[slot]->setSelectionEnabled(true);
-        m_cards[slot]->setState(RelayWorkstationCard::State::Idle,
-                                QStringLiteral("待校验"));
-    }
-    m_validationSlots.clear();
-    /* [校验取消02] 恢复卡片状态和统一操作按钮。 */
-    m_actionButton->setText(QStringLiteral("▶ 开始任务"));
-    refreshActionButton();
 }
 
 /**
@@ -705,8 +649,6 @@ void TaskExecuteView::cancelValidation()
 void TaskExecuteView::invalidateValidation()
 {
     SlotExecutionContext &context = currentContext();
-    if (m_validationTimer->isActive())
-        m_validationTimer->stop();
     context.validationIndex = 0;
     context.validated = false;
     context.startPending = false;
@@ -831,25 +773,14 @@ void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
     /* 驱动卡片头部连接指示灯（绿/灰）和边框发光。 */
     m_cards[slot]->setConnected(connected);
 
-    if (!connected && slot == m_currentSlot && m_validationTimer->isActive())
-        cancelValidation();
-
     /* 仅根据当前选中槽位的连接状态控制开始执行按钮。 */
     if (slot == m_currentSlot)
         refreshActionButton();
 
     if (!connected && context.running) {
-        SubTaskRepo::markAborted(context.subTaskId);
-        CalibTaskRepo::refreshSummary(context.plan.calibTaskId);
-        context.running = false;
-        context.validated = false;
-        context.startPending = false;
-        context.protocolTaskId = 0U;
-        m_cards[slot]->setSelectionEnabled(true);
-        m_cards[slot]->setState(RelayWorkstationCard::State::Failed,
-                                QStringLiteral("连接中断"));
-        if (slot == m_currentSlot)
-            refreshActionButton();
+        /* 运行上下文必须保留，重连后由GET_TEST_STATUS重新关联原sub_task。 */
+        m_cards[slot]->setState(RelayWorkstationCard::State::Running,
+                                QStringLiteral("连接中断，等待恢复"));
     } else if (!connected) {
         context.validated = false;
         context.startPending = false;
@@ -919,7 +850,7 @@ void TaskExecuteView::onTestStartFailed(int slot, const QString &reason)
 }
 
 /**
- * @brief 处理任务完成结果并闭合主任务、子任务持久化生命周期。
+ * @brief 展示业务服务已经完成数据库判定后的任务结果。
  * @param slot 零基工位编号。
  * @param passed true表示整体合格，false表示不合格。
  * @param completedCycles 实际完成的循环次数。
@@ -934,17 +865,8 @@ void TaskExecuteView::onTestFinished(int slot,
         return;
 
     SlotExecutionContext &context = m_slotContexts[slot];
-    const int safeCycles = qMax(0, completedCycles);
-    const int passCount = passed ? safeCycles : 0;
-    const int failCount = passed ? 0 : qMax(1, safeCycles);
-    SubTaskRepo::markFinished(context.subTaskId,
-                              passed ? QStringLiteral("PASS")
-                                     : QStringLiteral("FAIL"),
-                              passCount,
-                              failCount,
-                              int(failMetricMask));
-    /* 主任务必须等待同一批次的全部卡槽子任务结束后再由汇总状态闭合。 */
-    CalibTaskRepo::refreshSummary(context.plan.calibTaskId);
+    Q_UNUSED(completedCycles);
+    Q_UNUSED(failMetricMask);
 
     context.running = false;
     context.validated = false;

@@ -18,6 +18,7 @@
 #include "service/RelayTestCommandService.h"
 
 #include <QDateTime>
+#include <QSet>
 
 #include <utility>
 
@@ -179,6 +180,12 @@ RelayTestWorkflowService::RelayTestWorkflowService(
 
     /* BACP命令服务负责协议和应答匹配，本编排器只接收最终业务结果。 */
     if (m_command != nullptr) {
+        connect(m_command, &RelayTestCommandService::commandLogGenerated,
+                this, [this](int slot, quint32 taskId, const QString &message) {
+            emit logGenerated(
+                QStringLiteral("卡槽%1任务").arg(slot + 1),
+                QStringLiteral("任务=%1 | %2").arg(taskId).arg(message));
+        });
         connect(m_command, &RelayTestCommandService::testStartAccepted,
                 this, &RelayTestWorkflowService::handleTestStartAccepted);
         connect(m_command, &RelayTestCommandService::testStartRejected,
@@ -217,8 +224,9 @@ RelayTestWorkflowService::RelayTestWorkflowService(
                 result.value, result.unit, matchedRule->unit, &engineeringValue);
             const bool measurementValid = result.valid != 0U
                 && result.faultFlags == 0U && unitValid;
-            bool judged = measurementValid && (matchedRule->hasMin || matchedRule->hasMax);
-            bool passed = judged;
+            /* 有效但未配置上下限的指标视为已取得；配置边界时再执行范围判定。 */
+            bool judged = true;
+            bool passed = measurementValid;
             if (judged && matchedRule->hasMin && engineeringValue < matchedRule->minValue)
                 passed = false;
             if (judged && matchedRule->hasMax && engineeringValue > matchedRule->maxValue)
@@ -402,11 +410,20 @@ bool RelayTestWorkflowService::startBatch(
     emit statusChanged(
         QStringLiteral("实验批次%1包含%2个卡槽，各卡槽正在独立准备程控电源")
             .arg(task.taskNo()).arg(pendingItems.size()));
+    emit logGenerated(
+        QStringLiteral("试验流程"),
+        QStringLiteral("[流程01] 已创建批次%1，共%2个卡槽；开始独立预置程控电源")
+            .arg(task.taskNo()).arg(pendingItems.size()));
 
     /* [批次步骤05] 并行设置各卡槽独立电源；每槽到压后立即独立下发任务。 */
     bool anyPreparationStarted = false;
     for (const PendingStartContext &item : std::as_const(pendingItems)) {
         PowerSupplyService *powerSupply = powerSupplyForSlot(item.slot);
+        emit logGenerated(
+            QStringLiteral("卡槽%1任务").arg(item.slot + 1),
+            QStringLiteral("任务=%1 | [流程02] 预置程控电源至%2V")
+                .arg(item.taskId)
+                .arg(item.targetVoltageV, 0, 'f', 3));
         if (powerSupply != nullptr && powerSupply->prepareVoltage(item.targetVoltageV)) {
             anyPreparationStarted = true;
             continue;
@@ -450,6 +467,16 @@ void RelayTestWorkflowService::sendPendingStartCommand(int slot)
                               item.profile, &errorText)) {
         SubTaskRepo::markAborted(item.subTaskId);
         CalibTaskRepo::refreshSummary(item.calibTaskId);
+        PowerSupplyService *powerSupply = powerSupplyForSlot(item.slot);
+        const bool outputDisabled = powerSupply != nullptr
+            && powerSupply->disableOutput();
+        emit logGenerated(
+            QStringLiteral("卡槽%1任务").arg(item.slot + 1),
+            QStringLiteral("任务=%1 | [流程失败] %2；程控电源输出关闭=%3")
+                .arg(item.taskId)
+                .arg(errorText)
+                .arg(outputDisabled ? QStringLiteral("成功")
+                                    : QStringLiteral("失败或串口未打开")));
         emit testStartFailed(item.slot, errorText);
         return;
     }
@@ -467,6 +494,16 @@ void RelayTestWorkflowService::failPendingPowerItem(int slot,
         return;
     SubTaskRepo::markAborted(item.subTaskId);
     CalibTaskRepo::refreshSummary(item.calibTaskId);
+    PowerSupplyService *powerSupply = powerSupplyForSlot(item.slot);
+    const bool outputDisabled = powerSupply != nullptr
+        && powerSupply->disableOutput();
+    emit logGenerated(
+        QStringLiteral("卡槽%1任务").arg(item.slot + 1),
+        QStringLiteral("任务=%1 | [流程失败] 电源准备失败：%2；输出关闭=%3")
+            .arg(item.taskId)
+            .arg(reason)
+            .arg(outputDisabled ? QStringLiteral("成功")
+                                : QStringLiteral("失败或串口未打开")));
     emit testStartFailed(item.slot, reason);
     emit statusChanged(QStringLiteral("卡槽%1程控电源准备失败：%2")
                            .arg(slot + 1).arg(reason));
@@ -482,7 +519,7 @@ void RelayTestWorkflowService::handleVoltageReady(int slot,
     /* [启动步骤07] 本槽连续稳定样本达标后，仅推进本槽协议状态机。 */
     emit logGenerated(
         QStringLiteral("卡槽%1电源").arg(slot + 1),
-        QStringLiteral("到压确认：目标%1 V，实测%2 V，准备下发本槽开始任务")
+        QStringLiteral("[流程03] 到压确认：目标%1 V，实测%2 V，进入配置/计划/综合校验")
             .arg(targetVoltageV, 0, 'f', 3)
             .arg(measuredVoltageV, 0, 'f', 3));
     sendPendingStartCommand(slot);
@@ -498,8 +535,20 @@ void RelayTestWorkflowService::handlePowerPreparationFailed(
 void RelayTestWorkflowService::handleConnectionStateChanged(int slot,
                                                             bool connected)
 {
-    if (connected)
+    if (connected) {
+        /* 重连后查询本槽当前任务；状态事件用于恢复原sub_task，不创建新任务。 */
+        quint32 taskId = 0U;
+        for (auto it = m_activeTasks.cbegin(); it != m_activeTasks.cend(); ++it) {
+            if (it->slot == slot) {
+                taskId = it.key();
+                break;
+            }
+        }
+        QString errorText;
+        if (!m_command->requestTestStatus(slot, taskId, &errorText))
+            emit errorOccurred(errorText);
         return;
+    }
 
     if (m_pendingPowerItems.contains(slot)) {
         /* 只取消掉线卡槽的电源，不影响同一批次内其他卡槽继续准备和运行。 */
@@ -508,6 +557,7 @@ void RelayTestWorkflowService::handleConnectionStateChanged(int slot,
             powerSupply->cancelPreparation();
         failPendingPowerItem(slot, QStringLiteral("电源准备期间下位机断开连接"));
     }
+    /* 运行中的任务由MCU收到断线事件后安全收尾；Qt保留关联上下文等待重连状态。 */
 }
 
 void RelayTestWorkflowService::handleTestStartAccepted(int slot,
@@ -533,6 +583,10 @@ void RelayTestWorkflowService::handleTestStartAccepted(int slot,
     /* [启动步骤10] 只有MCU明确接受任务后，工作台才能进入运行状态。 */
     emit testStarted(slot, taskId, testMode,
                      accepted.calibTaskId, accepted.subTaskId);
+    emit logGenerated(
+        QStringLiteral("卡槽%1任务").arg(slot + 1),
+        QStringLiteral("任务=%1 | [流程04] MCU已接受任务，进入三模式计划执行")
+            .arg(taskId));
     emit statusChanged(
         QStringLiteral("工位 #%1 已接受任务，任务号=%2，模式=%3")
             .arg(slot + 1)
@@ -551,6 +605,16 @@ void RelayTestWorkflowService::handleTestStartRejected(
         SubTaskRepo::markAborted(rejected.subTaskId);
         CalibTaskRepo::refreshSummary(rejected.calibTaskId);
     }
+    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
+    const bool outputDisabled = powerSupply != nullptr
+        && powerSupply->disableOutput();
+    emit logGenerated(
+        QStringLiteral("卡槽%1任务").arg(slot + 1),
+        QStringLiteral("任务=%1 | [流程失败] %2；程控电源输出关闭=%3")
+            .arg(taskId)
+            .arg(reason)
+            .arg(outputDisabled ? QStringLiteral("成功")
+                                : QStringLiteral("失败或串口未打开")));
     /* MCU拒绝或应答超时时统一恢复工作台，不让UI解释协议结果码。 */
     emit testStartFailed(slot, reason);
     emit statusChanged(
@@ -565,6 +629,25 @@ void RelayTestWorkflowService::handleStateChanged(
     int slot,
     const BacpRelayTestCodec::StateChanged &state)
 {
+    if (state.taskId == 0U && state.state == 0U) {
+        /* MCU明确返回空闲：清理由断线遗留的原sub_task，禁止重新创建任务。 */
+        for (auto it = m_activeTasks.begin(); it != m_activeTasks.end(); ++it) {
+            if (it->slot != slot)
+                continue;
+            const ActiveTaskContext context = it.value();
+            const quint32 staleTaskId = it.key();
+            SubTaskRepo::markAborted(context.subTaskId);
+            CalibTaskRepo::refreshSummary(context.calibTaskId);
+            m_activeTasks.erase(it);
+            emit testFinished(slot, false, 0, context.profile.requiredMetricMask);
+            emit statusChanged(
+                QStringLiteral("工位 #%1 重连后下位机为空闲，原任务%2已安全终止")
+                    .arg(slot + 1).arg(staleTaskId));
+            return;
+        }
+        emit statusChanged(QStringLiteral("工位 #%1 下位机空闲").arg(slot + 1));
+        return;
+    }
     const auto active = m_activeTasks.constFind(state.taskId);
     if (active == m_activeTasks.cend() || active->slot != slot) {
         emit logGenerated(QStringLiteral("试验状态"),
@@ -595,10 +678,84 @@ void RelayTestWorkflowService::handleTestFinished(
                               .arg(finished.taskId));
         return;
     }
-    const bool passed = finished.result == 1U;
+    const ActiveTaskContext context = active.value();
+    const QList<MeasureRecord> records =
+        MeasureRecordRepo::findBySubTask(context.subTaskId);
+    quint16 failMetricMask = 0U;
+    int passCycles = 0;
+    int failCycles = 0;
+
+    /* MCU的result=1只表示执行完成；每一轮仍须按任务冻结规则检查必测项与阈值。 */
+    if (finished.result == 1U && finished.completedCycles > 0U) {
+        for (int cycle = 1; cycle <= int(finished.completedCycles); ++cycle) {
+            bool cyclePassed = true;
+            for (const RelayMetricRule &rule : context.profile.metrics) {
+                if (!rule.required)
+                    continue;
+                int matchingCount = 0;
+                QSet<QString> channels;
+                bool rulePassed = true;
+                for (const MeasureRecord &record : records) {
+                    if (record.cycleNo() != cycle
+                        || record.templateLinkId() != rule.linkId) {
+                        continue;
+                    }
+                    ++matchingCount;
+                    if (!record.channel().isEmpty()
+                        && record.channel() != QStringLiteral("ALL")) {
+                        channels.insert(record.channel());
+                    }
+                    if (!record.valid() || record.outcome() != TestOutcome::Pass)
+                        rulePassed = false;
+                }
+
+                int requiredCount = 1;
+                if (rule.itemBit == 5 || (rule.itemBit >= 6 && rule.itemBit <= 11))
+                    requiredCount = context.profile.contactGroups;
+                const int actualCount = requiredCount > 1 ? channels.size() : matchingCount;
+                if (actualCount < requiredCount || !rulePassed) {
+                    cyclePassed = false;
+                    failMetricMask |= quint16(1U << rule.itemBit);
+                }
+            }
+            if (cyclePassed)
+                ++passCycles;
+            else
+                ++failCycles;
+        }
+    } else {
+        /* 停止、故障或零轮完成均属于执行失败，不使用MCU的指标位图作合格判定。 */
+        failCycles = qMax(1, int(finished.completedCycles));
+        failMetricMask = context.profile.requiredMetricMask;
+    }
+
+    const bool passed = finished.result == 1U
+        && failCycles == 0
+        && passCycles == int(finished.completedCycles);
+    if (!SubTaskRepo::markFinished(context.subTaskId,
+                                   passed ? QStringLiteral("PASS")
+                                          : QStringLiteral("FAIL"),
+                                   passCycles, failCycles,
+                                   int(failMetricMask))) {
+        emit errorOccurred(QStringLiteral("任务%1最终判定写入数据库失败")
+                               .arg(finished.taskId));
+    }
+    (void)CalibTaskRepo::refreshSummary(context.calibTaskId);
     emit testFinished(slot, passed, int(finished.completedCycles),
-                      finished.failMetricMask);
+                      failMetricMask);
     m_activeTasks.erase(active);
+    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
+    const bool outputDisabled = powerSupply != nullptr
+        && powerSupply->disableOutput();
+    emit logGenerated(
+        QStringLiteral("卡槽%1任务").arg(slot + 1),
+        QStringLiteral("任务=%1 | [流程完成] Qt判定=%2，完成轮次=%3，失败位图=0x%4，电源输出关闭=%5")
+            .arg(finished.taskId)
+            .arg(passed ? QStringLiteral("通过") : QStringLiteral("不通过"))
+            .arg(finished.completedCycles)
+            .arg(failMetricMask, 4, 16, QLatin1Char('0'))
+            .arg(outputDisabled ? QStringLiteral("成功")
+                                : QStringLiteral("失败或串口未打开")));
     emit statusChanged(
         QStringLiteral("工位 #%1 任务结束：%2，完成轮次=%3")
             .arg(slot + 1)
@@ -610,13 +767,29 @@ void RelayTestWorkflowService::handlePowerRequest(
     int slot,
     const BacpRelayTestCodec::PowerRequest &request)
 {
-    const auto active = m_activeTasks.constFind(request.taskId);
-    if (active == m_activeTasks.cend() || active->slot != slot) {
+    auto active = m_activeTasks.find(request.taskId);
+    if (active == m_activeTasks.end() || active->slot != slot) {
         emit logGenerated(QStringLiteral("试验状态"),
                           QStringLiteral("忽略未关联任务%1的电源请求")
                               .arg(request.taskId));
         return;
     }
+
+    /* request_id在同一任务内只能递增；重复、过期请求不得重新驱动电源。 */
+    if (request.requestId == 0U
+        || request.requestId <= active->lastPowerRequestId) {
+        emit logGenerated(QStringLiteral("试验状态"),
+                          QStringLiteral("忽略任务%1重复或过期的电源请求%2")
+                              .arg(request.taskId).arg(request.requestId));
+        return;
+    }
+    if (m_powerRequests.contains(slot)) {
+        emit logGenerated(QStringLiteral("试验状态"),
+                          QStringLiteral("工位#%1仍有电源请求执行中，忽略请求%2")
+                              .arg(slot + 1).arg(request.requestId));
+        return;
+    }
+    active->lastPowerRequestId = request.requestId;
 
     PendingPowerRequest pending;
     pending.taskId = request.taskId;

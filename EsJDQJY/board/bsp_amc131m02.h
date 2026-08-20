@@ -213,6 +213,24 @@ typedef struct
     uint64_t latest_sample_time_us;
 } bsp_amc131m02_health_t;
 
+/**
+ * @brief AMC131M02 SPI总线一次性诊断快照。
+ *
+ * 用于器件ID读取失败时区分GPIO复用、片选、DOUT悬空和SPI外设状态问题；
+ * 该结构仅用于调试输出，不参与采样及试验判定。
+ */
+typedef struct
+{
+    uint8_t cs_level;                         /**< PA4/CS#当前电平。 */
+    uint8_t sclk_level;                       /**< PB3/SCLK当前电平。 */
+    uint8_t miso_level;                       /**< PB4/DOUT当前电平。 */
+    uint8_t mosi_level;                       /**< PB5/DIN当前电平。 */
+    uint8_t drdy_level;                       /**< PD4/DRDY#当前电平。 */
+    uint8_t sync_level;                       /**< PD5/SYNC#当前电平。 */
+    uint32_t spi_status;                      /**< SPI0状态寄存器原始值。 */
+    uint8_t last_rx[BSP_AMC131M02_FRAME_BYTES]; /**< 最近一次完整接收帧。 */
+} bsp_amc131m02_bus_diagnostics_t;
+
 /* 初始化SPI0、CLKIN、DRDY、SYNC/RESET并启动隔离侧电源和双通道转换。 */
 bsp_amc131m02_status_t bsp_amc131m02_init(void);
 
@@ -249,6 +267,13 @@ uint16_t bsp_amc131m02_last_status(void);
 void bsp_amc131m02_get_diagnostics(bsp_amc131m02_diagnostics_t *diagnostics);
 void bsp_amc131m02_get_health(bsp_amc131m02_health_t *health);
 void bsp_amc131m02_reset_health(void);
+
+/**
+ * @brief 读取最近一次SPI传输及相关GPIO的诊断快照。
+ * @param diagnostics 接收诊断信息的结构体地址，不允许为NULL。
+ */
+void bsp_amc131m02_get_bus_diagnostics(
+    bsp_amc131m02_bus_diagnostics_t *diagnostics);
 
 /* 异步模式：中断只搬运帧，任务通过get_sample完成CRC、换算和校准。 */
 bsp_amc131m02_status_t bsp_amc131m02_async_start(void);

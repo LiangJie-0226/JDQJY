@@ -144,6 +144,7 @@ private:
         QString calibTaskId;       ///< calib_task UUID。
         QString subTaskId;         ///< sub_task UUID。
         RelayTestProfile profile;  ///< 启动时冻结的判定规则。
+        quint32 lastPowerRequestId = 0U; ///< 已接收的最大运行期电源请求号。
     };
 
     /** @brief 运行中等待 Qt 电源到位的请求。 */

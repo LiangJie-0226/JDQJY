@@ -8,10 +8,13 @@ INCLUDEPATH += ../../src
 
 SOURCES += \
     bacp_codec_test.cpp \
-    ../../src/protocol/BacpRelayTestCodec.cpp
+    ../../src/protocol/BacpRelayTestCodec.cpp \
+    ../../src/protocol/BacpRelayTestPlanCodec.cpp
 
 HEADERS += \
-    ../../src/protocol/BacpRelayTestCodec.h
+    ../../src/protocol/BacpRelayTestCodec.h \
+    ../../src/protocol/BacpRelayTestPlanCodec.h \
+    ../../src/model/RelayTestProfile.h
 
 isEmpty(BUILD_ROOT) {
     BUILD_ROOT = $$clean_path($$PWD/../../build/6.10.2)

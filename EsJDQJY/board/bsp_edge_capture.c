@@ -7,8 +7,13 @@
 #endif
 
 #if ((BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE == 0U) || \
-     ((BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE & BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK) != 0U))
+      ((BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE & BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK) != 0U))
 #error "BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE必须为2的整数次幂"
+#endif
+
+#if ((BSP_EDGE_CAPTURE_CONFIG_SAMPLE_HZ == 0U) || \
+     ((1000000U % BSP_EDGE_CAPTURE_CONFIG_SAMPLE_HZ) != 0U))
+#error "比较器采样率必须能够整除1MHz，保证微秒时间戳为整数"
 #endif
 
 static volatile bsp_edge_capture_event_t
@@ -49,7 +54,7 @@ static void bsp_edge_capture_gpio_init(void)
 }
 
 /**
- * @brief 配置TIMER1产生1MHz更新中断，但初始化结束后保持停止。
+ * @brief 配置TIMER1产生100kHz更新中断，但初始化结束后保持停止。
  *
  * @return BSP_EDGE_CAPTURE_OK 定时器配置成功。
  * @return BSP_EDGE_CAPTURE_ERROR_CLOCK 配置频率不能被目标频率整除。
@@ -290,7 +295,7 @@ uint8_t bsp_edge_capture_is_active(void)
 }
 
 /**
- * @brief 处理1MHz TIMER1更新中断并记录GPIO边沿事件。
+ * @brief 处理100kHz TIMER1更新中断并记录GPIO边沿事件。
  *
  * @details 本函数是中断热路径，只读取六个GPIO端口、比较位图并写入静态
  *          环形缓冲。稳定判断、回跳计算和日志输出全部留给应用任务完成。
@@ -312,7 +317,8 @@ void bsp_edge_capture_timer_irq_handler(void)
         return;
     }
 
-    s_timestamp_us++;
+    /* 每次中断代表一个10us采样周期，时间戳继续统一使用微秒。 */
+    s_timestamp_us += BSP_EDGE_CAPTURE_CONFIG_SAMPLE_PERIOD_US;
     current_state = bsp_edge_capture_read_state();
     changed_mask = (uint16_t)(current_state ^ s_previous_state);
     if(0U != changed_mask) {

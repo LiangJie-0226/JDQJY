@@ -10,7 +10,7 @@ usb_core_driver g_usb_cdc_dev;                                                  
 static uint8_t g_usb_rx_armed = 0U;                                                   /* 定义 USB OUT 端点是否已重新武装的状态标志。 */
 
 /* 发送环形缓冲区，用于缓冲大量调试日志，避免任务阻塞等待 USB 发送完成。 */
-#define USB_DEBUG_TX_BUF_SIZE          4096U                                         /* 使用4KB环形缓冲容纳ADS1278多通道长日志。 */
+#define USB_DEBUG_TX_BUF_SIZE          8192U                                         /* 使用8KB环形缓冲容纳单轮全部指标和步骤日志。 */
 static uint8_t tx_buf[USB_DEBUG_TX_BUF_SIZE];                                         /* 定义发送环形缓冲区实体。 */
 static volatile uint16_t tx_head = 0U;                                                /* 定义缓冲区写入索引。 */
 static volatile uint16_t tx_tail = 0U;                                                /* 定义缓冲区读出索引。 */

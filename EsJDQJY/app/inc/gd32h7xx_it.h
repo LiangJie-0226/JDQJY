@@ -15,7 +15,13 @@ void EXTI10_15_IRQHandler(void);                                                
 void DMA0_Channel3_IRQHandler(void);                                                  /* 声明SPI1 RX DMA完成中断处理函数。 */
 void EXTI4_IRQHandler(void);                                                          /* 声明PD4/AMC131M02 DRDY中断。 */
 void DMA1_Channel1_IRQHandler(void);                                                  /* 声明SPI0 RX DMA完成中断。 */
-void TIMER1_IRQHandler(void);                                                        /* 声明16路比较器1MHz同步采样中断。 */
+void TIMER0_Channel_IRQHandler(void);                                                /* 声明TIMER0比较器输入捕获中断。 */
+void TIMER2_IRQHandler(void);                                                        /* 声明TIMER2比较器输入捕获中断。 */
+void TIMER4_IRQHandler(void);                                                        /* 声明TIMER4比较器输入捕获中断。 */
+void TIMER7_Channel_IRQHandler(void);                                                /* 声明TIMER7比较器与线圈输入捕获中断。 */
+void TIMER30_IRQHandler(void);                                                       /* 声明TIMER30比较器输入捕获中断。 */
+void TIMER41_IRQHandler(void);                                                       /* 声明TIMER41比较器输入捕获中断。 */
+void TIMER42_IRQHandler(void);                                                       /* 声明TIMER42比较器输入捕获中断。 */
 void ENET0_IRQHandler(void);                                                          /* 声明 ENET0 全局中断处理函数。 */
 
 #endif                                                                               /* 结束中断头文件的防重复包含保护。 */

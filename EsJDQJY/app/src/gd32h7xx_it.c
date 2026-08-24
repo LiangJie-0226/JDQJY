@@ -180,10 +180,46 @@ void DMA1_Channel1_IRQHandler(void)
     bsp_amc131m02_dma_rx_irq_handler();
 }
 
-/* TIMER1仅在继电器动态测试窗口运行，以100kHz同步读取16路比较器GPIO。 */
-void TIMER1_IRQHandler(void)
+/* TIMER0捕获CMP2_4、CMP4_1和CMP4_2的固定边沿。 */
+void TIMER0_Channel_IRQHandler(void)
 {
-    bsp_edge_capture_timer_irq_handler();
+    bsp_edge_capture_timer_irq_handler(TIMER0);
+}
+
+/* TIMER2捕获CMP2_3、CMP3_1、CMP3_3和CMP3_4的固定边沿。 */
+void TIMER2_IRQHandler(void)
+{
+    bsp_edge_capture_timer_irq_handler(TIMER2);
+}
+
+/* TIMER4捕获CMP1_2下降沿。 */
+void TIMER4_IRQHandler(void)
+{
+    bsp_edge_capture_timer_irq_handler(TIMER4);
+}
+
+/* TIMER7捕获CMP3_2、CMP4_3和PH13线圈诊断边沿。 */
+void TIMER7_Channel_IRQHandler(void)
+{
+    bsp_edge_capture_timer_irq_handler(TIMER7);
+}
+
+/* TIMER30捕获CMP2_2和经飞线进入PG7的CMP4_4。 */
+void TIMER30_IRQHandler(void)
+{
+    bsp_edge_capture_timer_irq_handler(TIMER30);
+}
+
+/* TIMER41捕获经飞线进入PH6的CMP1_1和CMP1_4。 */
+void TIMER41_IRQHandler(void)
+{
+    bsp_edge_capture_timer_irq_handler(TIMER41);
+}
+
+/* TIMER42捕获经飞线进入PH8的CMP1_3和CMP2_1。 */
+void TIMER42_IRQHandler(void)
+{
+    bsp_edge_capture_timer_irq_handler(TIMER42);
 }
 
 void ENET0_IRQHandler(void)

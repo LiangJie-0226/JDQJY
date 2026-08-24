@@ -2,13 +2,12 @@
 #define BSP_EDGE_CAPTURE_H
 
 /*
- * 16路触点比较器同步边沿捕获驱动。
- *
- * 由于多路GPIO复用相同EXTI线号，无法为16路信号分别配置独立EXTI。本驱动
- * 使用TIMER1产生100kHz采样节拍，仅在模式2/模式3的动态动作窗口内同步读取
- * 所有比较器GPIO。检测到变化时，将时间戳和变化位图写入单生产者/单消费者
- * 环形缓冲；未变化的采样点不占用缓冲空间。10us时间分辨率能够覆盖继电器
- * 毫秒级动作和回跳测量，并避免原1MHz GPIO轮询中断饿死FreeRTOS系统tick。
+ * 文件名称：bsp_edge_capture.h
+ * 模块名称：继电器比较器硬件时间捕获驱动
+ * 版本：V2.0
+ * 说明：使用TIMER5同步启动7个2MHz捕获定时器，硬件记录16路触点比较器
+ *       和1路线圈比较器边沿。三根已确认飞线将PH7、PB12、PD2分别接至
+ *       PH6、PH8、PG7，使原理图信号进入具备定时器输入捕获功能的引脚。
  */
 
 #include "gd32h7xx.h"
@@ -18,28 +17,23 @@
 extern "C" {
 #endif
 
-/*
- * 原理图H1后的U32/U33使用RS0108完成AVDD5V_2到IOVDD3V3电平转换，MCU侧
- * 为3.3V安全逻辑，因此允许初始化比较器GPIO。上板仍需用逻辑分析仪核对极性。
- */
+/** @brief 已确认比较器电平及三根飞线，可启用硬件输入捕获。 */
 #define BSP_EDGE_CAPTURE_CONFIG_INPUT_LEVEL_CONFIRMED  1U
-
-/* TIMER1当前未被其他模块使用，固定作为比较器同步采样定时器。 */
-#define BSP_EDGE_CAPTURE_CONFIG_TIMER                  TIMER1
-#define BSP_EDGE_CAPTURE_CONFIG_TIMER_CLOCK            RCU_TIMER1
-#define BSP_EDGE_CAPTURE_CONFIG_TIMER_IRQn             TIMER1_IRQn
+/** @brief 当前600MHz系统时钟配置下，APB1/APB2定时器时钟均为300MHz。 */
 #define BSP_EDGE_CAPTURE_CONFIG_TIMER_INPUT_HZ         300000000U
-#define BSP_EDGE_CAPTURE_CONFIG_COUNTER_HZ             10000000U
-#define BSP_EDGE_CAPTURE_CONFIG_SAMPLE_HZ              100000U
-#define BSP_EDGE_CAPTURE_CONFIG_SAMPLE_PERIOD_US       \
-    (1000000U / BSP_EDGE_CAPTURE_CONFIG_SAMPLE_HZ)
+/** @brief 捕获计数频率2MHz，每个计数为0.5us。 */
+#define BSP_EDGE_CAPTURE_CONFIG_COUNTER_HZ             2000000U
+/** @brief 15ms动作窗口，小于16位计数器32.768ms回绕周期。 */
+#define BSP_EDGE_CAPTURE_CONFIG_WINDOW_US              15000U
+/** @brief 捕获中断优先级；捕获ISR不调用FreeRTOS接口。 */
 #define BSP_EDGE_CAPTURE_CONFIG_IRQ_PRIORITY           5U
 
-/* 环形缓冲长度必须为2的整数次幂；实际可保存255条边沿事件。 */
+/** @brief 环形缓冲长度必须为2的整数次幂，实际最多保存255条事件。 */
 #define BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE             256U
-#define BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK             (BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE - 1U)
+#define BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK             \
+    (BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE - 1U)
 
-/* 16路比较器的统一逻辑位，顺序严格对应原理图IDET_CMP1_1~IDET_CMP4_4。 */
+/** @brief 16路比较器逻辑位，顺序对应IDET_CMP1_1至IDET_CMP4_4。 */
 #define BSP_EDGE_CAPTURE_CMP1_1_BIT                    (1UL << 0U)
 #define BSP_EDGE_CAPTURE_CMP1_2_BIT                    (1UL << 1U)
 #define BSP_EDGE_CAPTURE_CMP1_3_BIT                    (1UL << 2U)
@@ -56,7 +50,10 @@ extern "C" {
 #define BSP_EDGE_CAPTURE_CMP4_2_BIT                    (1UL << 13U)
 #define BSP_EDGE_CAPTURE_CMP4_3_BIT                    (1UL << 14U)
 #define BSP_EDGE_CAPTURE_CMP4_4_BIT                    (1UL << 15U)
+/** @brief PH13线圈比较器诊断位，不作为正式动作时间零点。 */
+#define BSP_EDGE_CAPTURE_COIL_CMP_BIT                  (1UL << 16U)
 
+/** @brief 比较器硬件捕获接口返回状态。 */
 typedef enum
 {
     BSP_EDGE_CAPTURE_OK = 0,
@@ -68,88 +65,61 @@ typedef enum
     BSP_EDGE_CAPTURE_ERROR_CLOCK = -6
 } bsp_edge_capture_status_t;
 
-/** 单次GPIO状态变化事件；所有时间字段单位均为微秒。 */
+/** @brief 单次硬件边沿事件，时间统一换算为整数微秒。 */
 typedef struct
 {
-    uint32_t timestamp_us;                     /* 从本次捕获启动开始累计的时间。 */
-    uint16_t state_mask;                       /* 边沿发生后16路GPIO的完整状态。 */
-    uint16_t changed_mask;                     /* 本采样点发生变化的通道。 */
-    uint16_t rising_mask;                      /* 本采样点低电平变高电平的通道。 */
-    uint16_t falling_mask;                     /* 本采样点高电平变低电平的通道。 */
+    uint32_t timestamp_us;                     /**< 同步窗口起点后的边沿时刻。 */
+    uint32_t state_mask;                       /**< 边沿发生后的17路逻辑状态。 */
+    uint32_t changed_mask;                     /**< 本事件对应的信号位。 */
+    uint32_t rising_mask;                      /**< 低到高变化的信号位。 */
+    uint32_t falling_mask;                     /**< 高到低变化的信号位。 */
 } bsp_edge_capture_event_t;
 
 /**
- * @brief 初始化16路比较器GPIO、TIMER1和边沿环形缓冲。
- *
- * @return BSP_EDGE_CAPTURE_OK 初始化成功。
- * @return BSP_EDGE_CAPTURE_ERROR_INPUT_LEVEL 比较器输入电平尚未确认。
- * @return BSP_EDGE_CAPTURE_ERROR_CLOCK 定时器时钟不能整分频为目标采样率。
+ * @brief 初始化17路GPIO、7个捕获定时器、TIMER5主定时器和TRIGSEL路由。
+ * @return BSP_EDGE_CAPTURE_OK 初始化成功，其余值表示硬件配置失败。
  */
 bsp_edge_capture_status_t bsp_edge_capture_init(void);
 
 /**
- * @brief 开始一次新的动态边沿捕获窗口。
- *
- * @return BSP_EDGE_CAPTURE_OK 捕获已经启动。
- * @return BSP_EDGE_CAPTURE_ERROR_NOT_INITIALIZED 驱动尚未初始化。
- * @return BSP_EDGE_CAPTURE_ERROR_ACTIVE 上一次捕获仍在运行。
- *
- * @details 本函数清空旧事件、读取初始GPIO状态并把时间基准归零。调用方应在
- *          闭合或断开NMOS之前调用，以免遗漏第一个触点边沿。
+ * @brief 清空旧事件并由TIMER5同步启动一次15ms硬件捕获窗口。
+ * @return BSP_EDGE_CAPTURE_OK 启动成功；ACTIVE表示上个窗口尚未停止。
  */
 bsp_edge_capture_status_t bsp_edge_capture_start(void);
 
-/**
- * @brief 停止当前动态边沿捕获窗口。
- *
- * @details 停止后缓冲中的已有事件仍可继续读取，不会被自动清除。
- */
+/** @brief 停止7个捕获定时器，保留已经记录的事件。 */
 void bsp_edge_capture_stop(void);
 
 /**
- * @brief 清空边沿缓冲、溢出计数和微秒时间戳。
- *
- * @return BSP_EDGE_CAPTURE_OK 清空成功。
- * @return BSP_EDGE_CAPTURE_ERROR_ACTIVE 捕获运行中，拒绝清空。
+ * @brief 在停止状态清空事件、时间戳和溢出诊断。
+ * @return BSP_EDGE_CAPTURE_OK 清空成功；ACTIVE表示当前仍在捕获。
  */
 bsp_edge_capture_status_t bsp_edge_capture_reset(void);
 
 /**
- * @brief 从环形缓冲读取最早的一条边沿事件。
- *
- * @param event 用于接收事件的非空指针。
- * @return BSP_EDGE_CAPTURE_OK 成功读取一条事件。
- * @return BSP_EDGE_CAPTURE_ERROR_ARGUMENT event为空。
- * @return BSP_EDGE_CAPTURE_ERROR_EMPTY 当前没有未读事件。
+ * @brief 读取最早的一条硬件边沿事件。
+ * @param event 非空的事件接收地址。
+ * @return BSP_EDGE_CAPTURE_OK 成功；EMPTY表示当前无事件。
  */
 bsp_edge_capture_status_t bsp_edge_capture_pop(bsp_edge_capture_event_t *event);
 
-/**
- * @brief 读取当前16路比较器原始GPIO状态。
- *
- * @return 16位原始状态掩码；位定义为BSP_EDGE_CAPTURE_CMPx_x_BIT。
- */
-uint16_t bsp_edge_capture_read_state(void);
-
-/** @brief 返回环形缓冲中尚未读取的边沿事件数量。 */
+/** @brief 读取17路比较器的当前逻辑状态位图。 */
+uint32_t bsp_edge_capture_read_state(void);
+/** @brief 返回尚未读取的事件数量。 */
 uint16_t bsp_edge_capture_event_count(void);
-
-/** @brief 返回本次捕获因缓冲已满而丢弃的事件数量。 */
+/** @brief 返回环形缓冲溢出和定时器过捕获的累计次数。 */
 uint32_t bsp_edge_capture_overflow_count(void);
-
-/** @brief 返回从本次捕获启动开始累计的微秒时间。 */
+/** @brief 返回同步窗口内当前时间；运行时读取TIMER0，停止后返回冻结值。 */
 uint32_t bsp_edge_capture_timestamp_us(void);
-
-/** @brief 返回捕获窗口是否正在运行，1表示运行，0表示停止。 */
+/** @brief 返回捕获状态，1为运行，0为停止。 */
 uint8_t bsp_edge_capture_is_active(void);
 
 /**
- * @brief TIMER1中断的BSP处理入口。
- *
- * @details 由TIMER1_IRQHandler调用；只完成GPIO快照、变化检测和环形缓冲
- *          写入，不调用RTOS、日志、浮点和存储接口。
+ * @brief 处理指定捕获定时器的通道中断。
+ * @param timer_periph TIMER0/2/4/7/30/41/42之一。
+ * @details 仅读取捕获寄存器并写静态环形缓冲，不调用RTOS、日志或浮点接口。
  */
-void bsp_edge_capture_timer_irq_handler(void);
+void bsp_edge_capture_timer_irq_handler(uint32_t timer_periph);
 
 #ifdef __cplusplus
 }

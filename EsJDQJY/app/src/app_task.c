@@ -376,7 +376,8 @@ static void app_ads1278_task(void *argument)
 {
     bsp_ads1278_frame_t frame;
     bsp_ads1278_status_t status;
-    static char line[160];
+    /* 最长“等待帧”诊断超过160字节，保留完整日志便于串口定位时序状态。 */
+    static char line[256];
     int length;
     uint16_t write_length;
     TickType_t now;
@@ -386,7 +387,7 @@ static void app_ads1278_task(void *argument)
 #endif
     TickType_t last_frame_tick = 0U;
     TickType_t last_wait_diag_tick = 0U;
-    TickType_t last_stuck_tick = 0U;
+    TickType_t busy_no_progress_tick = 0U;
     TickType_t last_recover_tick = 0U;
     uint32_t last_sequence = 0U;
 #if (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U)
@@ -394,6 +395,11 @@ static void app_ads1278_task(void *argument)
     uint32_t last_logged_overrun = 0U;
 #endif
     uint32_t stall_recover_count = 0U;
+    uint32_t last_busy_start_count = 0U;
+    uint32_t last_busy_rx_remaining = 0U;
+    uint32_t last_busy_tx_remaining = 0U;
+    /* 吞吐不匹配锁存只打印一次，避免硬件模式错误时持续占用USB带宽。 */
+    uint8_t timing_mismatch_logged = 0U;
 
     (void)argument;
     /* 先让ENET/lwIP建立稳定链路，再启动ADC时钟和采样。 */
@@ -441,6 +447,15 @@ static void app_ads1278_task(void *argument)
 
     while(1) {
         now = xTaskGetTickCount();
+
+        /*
+         * Note 2: 每个任务周期先处理驱动提出的故障同步重建请求。普通旧帧
+         * 和真实跨帧只丢弃并等待下一DRDY，不发送SYNC；只有DMA硬错误或
+         * DRDY持续静默满50ms时才在任务上下文重建同步。DRDY中断本身只
+         * 负责启动已准备完成的SPI事务或标记正在读取的跨帧事务无效。
+         */
+        (void)bsp_ads1278_service(
+            (uint32_t)(now * (TickType_t)portTICK_PERIOD_MS));
         status = bsp_ads1278_get_latest_frame(&frame);
         if(BSP_ADS1278_OK == status) {
             last_frame_tick = now;
@@ -474,35 +489,51 @@ static void app_ads1278_task(void *argument)
             (void)bsp_ads1278_request_frame();
 
             /*
-             * 正常一帧DMA约14.22us即完成，任务1ms周期几乎不可能观察到
-             * busy=1或armed=1（armed→边沿→传输在任务休眠期间完成）；
-             * 连续两个周期仍卡在busy/armed，说明SPI会话卡死（TX已写完但
-             * 未输出SCLK）或DRDY边沿丢失，强制复位SPI并重新预装，避免
-             * 采集永久停止。两次强制复位至少间隔200ms，防止硬件故障时
-             * 以毫秒级周期反复重置外设并刷爆USB日志。
+             * Note 1: armed=1只表示DMA已经预装、正在等待下一次DRDY，属于
+             * 正常空闲状态，绝不能按“采集卡死”复位。旧实现把armed也纳入
+             * 2ms看门狗，而且恢复前没有重新核实状态，实板因此每约200ms
+             * 在正常等待期间重置一次SPI，直接破坏双片菊花链的384位边界。
+             *
+             * 真正卡死只可能是同一笔busy=1事务的RX/TX剩余数长时间完全不
+             * 变化。这里连续观察事务编号、RX剩余数和TX剩余数；任一字段
+             * 有进展就重新计时。只有相同事务20ms无进展，并在恢复前再次
+             * 读取快照确认仍然busy且计数未变，才允许强制恢复。
              */
             bsp_ads1278_get_dma_diag(&stall_diag);
-            if((0U != stall_diag.busy) || (0U != stall_diag.armed)) {
-                if(0U == last_stuck_tick) {
-                    last_stuck_tick = now;
-                } else if((now - last_stuck_tick) >= pdMS_TO_TICKS(2U)) {
-                    if((now - last_recover_tick) >= pdMS_TO_TICKS(200U)) {
+            if(0U != stall_diag.busy) {
+                if((0U == busy_no_progress_tick) ||
+                   (stall_diag.start_count != last_busy_start_count) ||
+                   (stall_diag.rx_remaining != last_busy_rx_remaining) ||
+                   (stall_diag.tx_remaining != last_busy_tx_remaining)) {
+                    busy_no_progress_tick = now;
+                    last_busy_start_count = stall_diag.start_count;
+                    last_busy_rx_remaining = stall_diag.rx_remaining;
+                    last_busy_tx_remaining = stall_diag.tx_remaining;
+                } else if((now - busy_no_progress_tick) >= pdMS_TO_TICKS(20U)) {
+                    bsp_ads1278_dma_diag_t confirm_diag;
+
+                    bsp_ads1278_get_dma_diag(&confirm_diag);
+                    if((0U != confirm_diag.busy) &&
+                       (confirm_diag.start_count == last_busy_start_count) &&
+                       (confirm_diag.rx_remaining == last_busy_rx_remaining) &&
+                       (confirm_diag.tx_remaining == last_busy_tx_remaining) &&
+                       ((now - last_recover_tick) >= pdMS_TO_TICKS(200U))) {
                         bsp_ads1278_recover_stalled();
                         last_recover_tick = now;
                         stall_recover_count++;
                         length = snprintf(
                             line, sizeof(line),
-                            "[ADS1278][恢复] 采集卡死强制复位 累计=%lu "
+                            "[ADS1278][恢复] DMA事务20ms无进展 累计=%lu "
                             "busy=%u armed=%u RX=%lu TX=%lu SPI=0x%08lX "
                             "CNUM=%lu start=%lu\r\n",
                             (unsigned long)stall_recover_count,
-                            (unsigned int)stall_diag.busy,
-                            (unsigned int)stall_diag.armed,
-                            (unsigned long)stall_diag.rx_remaining,
-                            (unsigned long)stall_diag.tx_remaining,
-                            (unsigned long)stall_diag.spi_status,
-                            (unsigned long)stall_diag.spi_curcnum,
-                            (unsigned long)stall_diag.start_count);
+                            (unsigned int)confirm_diag.busy,
+                            (unsigned int)confirm_diag.armed,
+                            (unsigned long)confirm_diag.rx_remaining,
+                            (unsigned long)confirm_diag.tx_remaining,
+                            (unsigned long)confirm_diag.spi_status,
+                            (unsigned long)confirm_diag.spi_curcnum,
+                            (unsigned long)confirm_diag.start_count);
                         if(length > 0) {
                             write_length = ((uint32_t)length < sizeof(line)) ?
                                            (uint16_t)length :
@@ -511,17 +542,18 @@ static void app_ads1278_task(void *argument)
                                                   write_length);
                         }
                     }
-                    last_stuck_tick = 0U;
+                    busy_no_progress_tick = 0U;
                 }
             } else {
-                last_stuck_tick = 0U;
+                busy_no_progress_tick = 0U;
             }
 
             /*
              * 连续1秒没有有效帧时输出一次完整启动现场。正常500ms通道日志
              * 持续更新时不会进入此分支，避免额外占用USB发送带宽。
              */
-            if(((now - last_frame_tick) >= pdMS_TO_TICKS(1000U)) &&
+            if((0U == timing_mismatch_logged) &&
+               ((now - last_frame_tick) >= pdMS_TO_TICKS(1000U)) &&
                ((now - last_wait_diag_tick) >= pdMS_TO_TICKS(1000U))) {
                 bsp_ads1278_dma_diag_t wait_diag;
 
@@ -529,19 +561,27 @@ static void app_ads1278_task(void *argument)
                 bsp_ads1278_get_dma_diag(&wait_diag);
                 length = snprintf(
                     line, sizeof(line),
-                    "[ADS1278][等待帧] DRDY=%u busy=%u armed=%u discard=%u "
-                    "invalid=%u start=%lu RX剩余=%lu TX剩余=%lu "
-                    "SPI_STAT=0x%08lX DMA错误=0x%02X\r\n",
+                    "[ADS1278][等待帧] DRDY就绪=%u busy=%u armed=%u discard=%u "
+                    "invalid=%u 时序锁存=%u 同步待处理=%u start=%lu "
+                    "RX剩余=%lu TX剩余=%lu "
+                    "SPI_STAT=0x%08lX DMA错误=0x%02X 拒绝=%lu 全零拒绝=%lu "
+                    "静默恢复=%lu 同步重建=%lu\r\n",
                     (unsigned int)bsp_ads1278_data_ready(),
                     (unsigned int)wait_diag.busy,
                     (unsigned int)wait_diag.armed,
                     (unsigned int)wait_diag.discard_frame,
                     (unsigned int)wait_diag.frame_invalid,
+                    (unsigned int)wait_diag.timing_mismatch_latched,
+                    (unsigned int)wait_diag.resync_pending,
                     (unsigned long)wait_diag.start_count,
                     (unsigned long)wait_diag.rx_remaining,
                     (unsigned long)wait_diag.tx_remaining,
                     (unsigned long)wait_diag.spi_status,
-                    (unsigned int)wait_diag.error_flags);
+                    (unsigned int)wait_diag.error_flags,
+                    (unsigned long)wait_diag.frame_reject_count,
+                    (unsigned long)wait_diag.all_zero_reject_count,
+                    (unsigned long)wait_diag.silence_recover_count,
+                    (unsigned long)wait_diag.resync_count);
                 if(length > 0) {
                     write_length = ((uint32_t)length < sizeof(line)) ?
                                    (uint16_t)length :
@@ -581,11 +621,15 @@ static void app_ads1278_task(void *argument)
                 bsp_ads1278_get_dma_diag(&dma_diag);
                 length = snprintf(line,
                                   sizeof(line),
-                                  "[ADS1278][跨帧] 新增=%lu 速率=%lu/s 累计=%lu "
-                                  "RX剩余=%lu TX剩余=%lu SPI_STAT=0x%08lX\r\n",
+                                  "[ADS1278][帧内DRDY] 新增=%lu 速率=%lu/s 累计=%lu "
+                                  "已丢弃=%lu 连续=%lu 锁存=%u RX剩余=%lu "
+                                  "TX剩余=%lu SPI_STAT=0x%08lX\r\n",
                                   (unsigned long)overrun_delta,
                                   (unsigned long)overrun_rate,
                                   (unsigned long)overrun_count,
+                                  (unsigned long)dma_diag.invalid_frame_drop_count,
+                                  (unsigned long)dma_diag.consecutive_overrun_count,
+                                  (unsigned int)dma_diag.timing_mismatch_latched,
                                   (unsigned long)dma_diag.overrun_rx_remaining,
                                   (unsigned long)dma_diag.overrun_tx_remaining,
                                   (unsigned long)dma_diag.overrun_spi_status);
@@ -599,6 +643,33 @@ static void app_ads1278_task(void *argument)
         }
 #endif
 
+        /*
+         * Note 3: 两片菊花链固定需要384个SCLK。若连续多个事务都在DMA忙
+         * 期间收到下一次DRDY，说明实装转换模式的周期短于串行读取时间，
+         * 驱动已停止采集和发布帧。该问题必须核对两片MODE[1:0]和CLKDIV电平，
+         * 不能依赖软件重试或SYNC掩盖。
+         */
+        if(0U == timing_mismatch_logged) {
+            bsp_ads1278_dma_diag_t timing_diag;
+
+            bsp_ads1278_get_dma_diag(&timing_diag);
+            if(0U != timing_diag.timing_mismatch_latched) {
+                timing_mismatch_logged = 1U;
+                length = snprintf(
+                    line,
+                    sizeof(line),
+                    "[ADS1278][配置不匹配] 连续帧内DRDY=%lu，驱动已停止采集；"
+                    "16通道需384个SCLK，请核对两片MODE[1:0]=01、CLKDIV=1\r\n",
+                    (unsigned long)timing_diag.consecutive_overrun_count);
+                if(length > 0) {
+                    write_length = ((uint32_t)length < sizeof(line)) ?
+                                   (uint16_t)length :
+                                   (uint16_t)(sizeof(line) - 1U);
+                    (void)usb_debug_write((const uint8_t *)line, write_length);
+                }
+            }
+        }
+
         vTaskDelay(pdMS_TO_TICKS(APP_TASK_ADC_CAPTURE_PERIOD_MS));
     }
 }
@@ -607,8 +678,8 @@ static void app_ads1278_task(void *argument)
  * @brief AMC131M02线圈监测任务。
  *
  * 任务负责初始化隔离ADC、周期读取双通道样本，并将样本交给
- * app_coil_measure_update()生成供三种试验共用的物理量快照。周期通道日志已经
- * 关闭，正常运行时只输出首帧就绪信息；初始化和采样故障仍保留限频诊断日志。
+ * app_coil_measure_update()生成供三种试验共用的物理量快照。通道日志由
+ * APP_TASK_AMC131M02_CHANNEL_LOG_ENABLE控制；初始化和采样故障保留限频诊断日志。
  *
  * @param argument FreeRTOS任务参数，当前未使用。
  */
@@ -762,6 +833,27 @@ static void app_amc131m02_task(void *argument)
                 }
                 measurement_ready_logged = 1U;
             }
+
+#if (APP_TASK_AMC131M02_CHANNEL_LOG_ENABLE != 0U)
+            /*
+             * Note 4: 这里只输出驱动已经完成单位换算和CH1校准后的通道值，
+             * 不在任务层重复处理增益、分压或校准关系。
+             */
+            length = snprintf(
+                line, sizeof(line),
+                "[AMC131M02][通道] CH0_ADC=%lduV CH1_COIL=%lduV "
+                "STATUS=0x%04X CRC=%s\r\n",
+                (long)sample.channel0_adc_uv,
+                (long)sample.channel1_coil_uv,
+                (unsigned int)sample.status,
+                (0U != sample.crc_ok) ? "正常" : "错误");
+            if(length > 0) {
+                (void)usb_debug_write(
+                    (const uint8_t *)line,
+                    (uint16_t)(((uint32_t)length < sizeof(line)) ?
+                    (uint32_t)length : (sizeof(line) - 1U)));
+            }
+#endif
 
             /* 成功取样后清除任务层连续失败计数，下一次异常可立即报告。 */
             read_failure_count = 0U;

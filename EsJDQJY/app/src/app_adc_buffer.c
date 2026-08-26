@@ -79,6 +79,16 @@ uint32_t app_adc_buffer_count(void)
     return count;
 }
 
+uint32_t app_adc_buffer_write_sequence(void)
+{
+    uint32_t sequence;
+
+    taskENTER_CRITICAL();
+    sequence = s_write_sequence;
+    taskEXIT_CRITICAL();
+    return sequence;
+}
+
 app_adc_buffer_status_t app_adc_buffer_push(const bsp_ads1278_frame_t *frame,
                                             uint32_t tick_ms)
 {

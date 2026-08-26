@@ -81,9 +81,9 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_DRDY_CLOCK           RCU_GPIOE
 
 /*
- * SPI1 DMA资源固定分配：DMA0_CH3接收ADC码。DMA0_CH2自CPU供数方案起
- * 不再使能（仅保留计数配置供诊断读取），但仍是核心板公共DMA资源中的
- * 明确占用项，其他模块不得重复使用。
+ * SPI1 DMA资源固定分配：DMA0_CH3接收ADC码，DMA0_CH2发送零值24bit帧
+ * 产生SCLK。两者都是核心板公共DMA资源中的明确占用项，其他模块不得
+ * 重复使用。
  */
 #define BSP_ADS1278_CONFIG_DMA                   DMA0
 #define BSP_ADS1278_CONFIG_DMA_CLOCK             RCU_DMA0
@@ -292,8 +292,8 @@ bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame);
 
 /*!
     \brief      请求在下一次DRDY下降沿采集一帧
-    \details    当前已有请求或DMA正在传输时不重复装载。通常无需由应用显式
-                调用，因为get_latest_frame()成功取帧后会自动请求下一帧。
+    \details    当前已有请求或DMA正在传输时不重复装载。连续采集由DMA完成
+                ISR自动预装下一帧；本接口仅用于初始化或异常恢复后的显式请求。
     \retval     1U 已装载新请求；0U 当前请求尚未完成或驱动未初始化
 */
 uint8_t bsp_ads1278_request_frame(void);

@@ -68,30 +68,12 @@ typedef enum
  *
  * 线圈和聚合时间指标不对应某个ADS1278触点输入，使用0xFF全局通道；
  * 接触电阻直接使用bsp_ads1278_channel_t的0~7编号，从而保持
- * NO1、NC1、NO2、NC2、NO3、NC3、NO4、NC4的原理图顺序。
+ * NC1、NO1、NC2、NO2、NC3、NO3、NC4、NO4的实板通道顺序。
  */
 #define APP_RELAY_RESULT_CHANNEL_GLOBAL       0xFFU
 
 /** @brief 原理图包含4组转换触点，时间指标按组独立输出。 */
 #define APP_RELAY_TEST_CONTACT_GROUP_COUNT    4U
-
-/**
- * @brief 双阈值比较器的触点状态配置。
- *
- * 每个NC/NO触点对应两路LM2903输出，先按低位、再按高位组成2bit原始值。
- * 原理图中闭合触点使100mA流过10Ω下拉，检测点约为1V：低阈值比较器输出0、
- * 高阈值比较器输出1，因此闭合为0b10；断开检测点约0V，因此输出为0b01。
- * 0b00表示电压位于两个阈值之间，0b11按非法状态处理。
- */
-#define APP_RELAY_TEST_CMP_PAIR_CLOSED_VALUE  0x2U
-#define APP_RELAY_TEST_CMP_PAIR_OPEN_VALUE    0x1U
-
-/* 编译期拒绝超出2bit范围或互相重叠的触点状态配置。 */
-#if ((APP_RELAY_TEST_CMP_PAIR_CLOSED_VALUE > 0x3U) || \
-     (APP_RELAY_TEST_CMP_PAIR_OPEN_VALUE > 0x3U) || \
-     (APP_RELAY_TEST_CMP_PAIR_CLOSED_VALUE == APP_RELAY_TEST_CMP_PAIR_OPEN_VALUE))
-#error "继电器双比较器闭合/断开状态配置无效"
-#endif
 
 /** @brief 目标触点状态至少保持该时长，才确认最终稳定，单位us。 */
 #define APP_RELAY_TEST_CONTACT_STABLE_US       1000U
@@ -106,6 +88,23 @@ typedef enum
 
 /** @brief 详细阶段定位日志开关；正常使用0，需要定位卡点时临时改为1。 */
 #define APP_RELAY_TEST_VERBOSE_DIAGNOSTIC_ENABLE 0U
+
+/*
+ * 接触电阻测量瞬间的ADS1278整帧16通道采样快照日志。
+ * 1=在NC/NO每个测量步骤输出两行（CH01~CH08、CH09~CH16，单位mV），
+ * 采样帧与接触电阻计算使用的是同一帧，便于把异常指标与原始通道
+ * 电压逐一对齐；0=关闭。当前默认关闭，需要时临时改为1。
+ */
+#define APP_RELAY_TEST_ADS_FRAME_LOG_ENABLE   0U
+
+/**
+ * @brief ADS1278 DMA联调隔离开关。
+ *
+ * 0=暂时不初始化/启动比较器时间捕获，也不计算发布六项时间指标，避免
+ * 高频比较器中断干扰ADS1278 DMA验证；1=恢复正式时间测量流程。
+ * 【待确认】ADS1278 TAE与跨帧稳定归零后必须恢复为1并重新验收时间指标。
+ */
+#define APP_RELAY_TEST_TIMING_CAPTURE_ENABLE  0U
 
 /** @brief 时间指标channel=0~3分别表示第1~4组触点。 */
 #define APP_RELAY_RESULT_CHANNEL_CONTACT_GROUP(group_index) ((uint8_t)(group_index))

@@ -52,8 +52,8 @@
  * Note 40: 5. 任一轮NMOS动作失败立即退出循环并进入统一安全收尾。
  *
  * 五、原理图通道和换算规则
- * Note 41: ADS1278-1 CH1/3/5/7依次为NO1~NO4触点压降。
- * Note 42: ADS1278-1 CH2/4/6/8依次为NC1~NC4触点压降。
+ * Note 41: ADS1278-1 CH1/3/5/7依次为NC1~NC4触点压降。
+ * Note 42: ADS1278-1 CH2/4/6/8依次为NO1~NO4触点压降。
  * Note 43: ADS1278-2 CH8/7/6/5依次为恒流源1~4监测电压。
  * Note 44: 每路恒流采样电阻为4.7欧姆，监测模拟链路总差分增益约为1。
  * Note 45: 实际测试电流I(uA)=abs(Umonitor(uV))/4.7欧姆。
@@ -69,6 +69,7 @@
 
 #include "app_coil_measure.h"
 #include "app_contact.h"
+#include "app_adc_buffer.h"
 #include "bus_relay_test.h"
 #include "bsp_ads1278.h"
 #include "bsp_edge_capture.h"
@@ -104,6 +105,10 @@
 #define APP_RELAY_TEST_CURRENT_SHUNT_MILLIOHM      4700U
 #define APP_RELAY_TEST_CURRENT_MONITOR_GAIN_X1000  1000U
 #define APP_RELAY_TEST_MIN_CONTACT_CURRENT_UA      1000U
+/** @brief 联调阶段使用测量起点之后连续3帧的逐通道中值。 */
+#define APP_RELAY_TEST_CONTACT_SAMPLE_COUNT         3U
+/** @brief 等待新鲜ADS1278帧的最大时间，超时后终止本轮。 */
+#define APP_RELAY_TEST_CONTACT_FRAME_TIMEOUT_MS     200U
 
 /** @brief ADS1278不可用或还没有完整帧。 */
 #define APP_RELAY_TEST_FAULT_ADS1278               (1UL << 0)
@@ -113,7 +118,7 @@
 #define APP_RELAY_TEST_FAULT_CONTACT_CONVERSION    (1UL << 2)
 /** @brief 比较器边沿环形缓冲发生溢出，时间序列不完整。 */
 #define APP_RELAY_TEST_FAULT_EDGE_OVERFLOW          (1UL << 3)
-/** @brief NMOS动作前NC/NO初始状态不符合当前阶段要求。 */
+/** @brief 历史初态故障位保留；单路边沿方案不再由二位静态编码置位。 */
 #define APP_RELAY_TEST_FAULT_CONTACT_INITIAL_STATE  (1UL << 4)
 /** @brief 捕获结束时目标触点没有稳定保持闭合。 */
 #define APP_RELAY_TEST_FAULT_CONTACT_NOT_STABLE     (1UL << 5)
@@ -127,22 +132,23 @@
 #define APP_RELAY_TEST_FAULT_TIME_ZERO_FALLBACK     (1UL << 9)
 
 /*
- * 通道排列严格依据两张原理图和bsp_ads1278_channel_t：
- * ADS1278-1：CH1/3/5/7为NO1~NO4，CH2/4/6/8为NC1~NC4；
+ * 通道排列依据2026-08-24实板核对结论与bsp_ads1278_channel_t：
+ * ADS1278-1：CH1/3/5/7为NC1~NC4，CH2/4/6/8为NO1~NO4（与早期原理图
+ * 摘录相反，以释放态实测承流通道为准）；
  * ADS1278-2：CH8/7/6/5依次为恒流源1~4监测。
  */
 static const bsp_ads1278_channel_t s_contact_no_channels[4] = {
-    BSP_ADS1278_CHANNEL_CONTACT1_NO, /* Note 54: 组1常开触点位于ADC1-CH1。 */
-    BSP_ADS1278_CHANNEL_CONTACT2_NO, /* Note 55: 组2常开触点位于ADC1-CH3。 */
-    BSP_ADS1278_CHANNEL_CONTACT3_NO, /* Note 56: 组3常开触点位于ADC1-CH5。 */
-    BSP_ADS1278_CHANNEL_CONTACT4_NO  /* Note 57: 组4常开触点位于ADC1-CH7。 */
+    BSP_ADS1278_CHANNEL_CONTACT1_NO, /* Note 54: 组1常开触点位于ADC1-CH2。 */
+    BSP_ADS1278_CHANNEL_CONTACT2_NO, /* Note 55: 组2常开触点位于ADC1-CH4。 */
+    BSP_ADS1278_CHANNEL_CONTACT3_NO, /* Note 56: 组3常开触点位于ADC1-CH6。 */
+    BSP_ADS1278_CHANNEL_CONTACT4_NO  /* Note 57: 组4常开触点位于ADC1-CH8。 */
 };
 
 static const bsp_ads1278_channel_t s_contact_nc_channels[4] = {
-    BSP_ADS1278_CHANNEL_CONTACT1_NC, /* Note 58: 组1常闭触点位于ADC1-CH2。 */
-    BSP_ADS1278_CHANNEL_CONTACT2_NC, /* Note 59: 组2常闭触点位于ADC1-CH4。 */
-    BSP_ADS1278_CHANNEL_CONTACT3_NC, /* Note 60: 组3常闭触点位于ADC1-CH6。 */
-    BSP_ADS1278_CHANNEL_CONTACT4_NC  /* Note 61: 组4常闭触点位于ADC1-CH8。 */
+    BSP_ADS1278_CHANNEL_CONTACT1_NC, /* Note 58: 组1常闭触点位于ADC1-CH1。 */
+    BSP_ADS1278_CHANNEL_CONTACT2_NC, /* Note 59: 组2常闭触点位于ADC1-CH3。 */
+    BSP_ADS1278_CHANNEL_CONTACT3_NC, /* Note 60: 组3常闭触点位于ADC1-CH5。 */
+    BSP_ADS1278_CHANNEL_CONTACT4_NC  /* Note 61: 组4常闭触点位于ADC1-CH7。 */
 };
 
 static const bsp_ads1278_channel_t s_current_monitor_channels[4] = {
@@ -158,14 +164,6 @@ typedef struct
     uint32_t task_id; /* Qt生成的非零任务号，用于幂等判断和结果关联。 */
     uint8_t mode;     /* 取值1~3，与app_relay_test_mode_t保持一致。 */
 } app_relay_test_request_t;
-
-/** @brief 双阈值比较器组合转换后的触点语义状态。 */
-typedef enum
-{
-    APP_RELAY_CONTACT_STATE_TRANSITION = 0, /* 两路比较器处于阈值过渡区。 */
-    APP_RELAY_CONTACT_STATE_CLOSED,         /* 两路比较器组合确认触点闭合。 */
-    APP_RELAY_CONTACT_STATE_OPEN            /* 两路比较器组合确认触点断开。 */
-} app_relay_contact_state_t;
 
 /** @brief 单组触点在一次吸合或释放窗口内的三项时间。 */
 typedef struct
@@ -288,6 +286,72 @@ static uint8_t app_relay_test_is_timing_metric(uint8_t item_bit)
                      (item_bit <= APP_RELAY_METRIC_RELEASE_BOUNCE));
 }
 
+/** @brief 返回有符号值的符号文本：负数返回"-"，非负返回空串，供串口格式化。 */
+static const char *app_relay_test_sign_text(int32_t value)
+{
+    return (value < 0) ? "-" : "";
+}
+
+/** @brief 返回有符号32位绝对值；经64位中转避免INT32_MIN直接取负溢出。 */
+static uint32_t app_relay_test_abs_value(int32_t value)
+{
+    return (value < 0) ? (uint32_t)(-(int64_t)value) : (uint32_t)value;
+}
+
+#if (APP_RELAY_TEST_ADS_FRAME_LOG_ENABLE != 0U)
+/**
+ * @brief 输出接触电阻测量瞬间ADS1278整帧16通道采样电压。
+ *
+ * 快照与接触电阻计算使用同一帧，指标异常时可直接把结果对齐到原始
+ * 通道电压。16通道拆成CH01~CH08、CH09~CH16两行输出，避免超出流程
+ * 日志的256字节缓冲；电压格式与[接触电阻]行一致，为带符号mV三位小数。
+ *
+ * @param frame 参与本次接触电阻计算的完整采样帧，不允许为NULL。
+ * @param phase_text 阶段文本："NC"或"NO"。
+ * @param cycle 当前试验轮次。
+ */
+static void app_relay_test_log_ads_frame(const bsp_ads1278_frame_t *frame,
+                                         const char *phase_text,
+                                         uint16_t cycle)
+{
+    char line[240];
+    uint32_t half;
+
+    for(half = 0U; half < 2U; half++) {
+        uint32_t first = half * 8U;
+        uint32_t channel = first;
+        int offset = snprintf(line, sizeof(line),
+                              "[ADS采样][%s][第%u轮] 帧=%lu CH%02lu~CH%02lu:",
+                              phase_text,
+                              (unsigned int)cycle,
+                              (unsigned long)frame->sequence,
+                              (unsigned long)(first + 1U),
+                              (unsigned long)(first + 8U));
+        while((offset > 0) && ((uint32_t)offset < sizeof(line)) &&
+              (channel < (first + 8U))) {
+            int32_t voltage_uv = bsp_ads1278_code_to_uv(
+                frame->channel[channel]);
+            uint32_t absolute_uv = app_relay_test_abs_value(voltage_uv);
+            int append_length = snprintf(
+                &line[offset], sizeof(line) - (uint32_t)offset,
+                " CH%02lu=%s%lu.%03lumV",
+                (unsigned long)(channel + 1U),
+                app_relay_test_sign_text(voltage_uv),
+                (unsigned long)(absolute_uv / 1000U),
+                (unsigned long)(absolute_uv % 1000U));
+            if((append_length <= 0) ||
+               ((uint32_t)append_length >=
+                (sizeof(line) - (uint32_t)offset))) {
+                break;
+            }
+            offset += append_length;
+            channel++;
+        }
+        app_relay_test_log("%s\r\n", line);
+    }
+}
+#endif
+
 /** @brief 返回指标中文名称，供当前串口接收器显示。 */
 static const char *app_relay_test_metric_name(uint8_t item_bit)
 {
@@ -351,22 +415,51 @@ static void app_relay_test_serial_result_handler(
 {
     /* Note 84: 当前默认接收器不使用调用方上下文，显式转换用于消除告警。 */
     (void)user_context;
-    /* 六项时间指标已经按4组明细和整机最大值组合输出，禁止再次逐项刷屏。 */
-    if(app_relay_test_is_timing_metric(result->item_bit) != 0U) {
+    /*
+     * 以下指标已由测量现场合并成单行输出（指标值+通道采样电压+有效位+故障位），
+     * 这里禁止再逐条镜像刷屏：
+     * - 六项时间指标：按4组明细和整机最大值组合输出；
+     * - 线圈功率/阻抗：合并到[线圈指标]行（含AMC线圈电压与电流）；
+     * - 接触电阻：合并到[接触电阻]行（含触点与恒流通道采样电压）。
+     */
+    if((app_relay_test_is_timing_metric(result->item_bit) != 0U) ||
+       (result->item_bit == APP_RELAY_METRIC_COIL_POWER) ||
+       (result->item_bit == APP_RELAY_METRIC_COIL_RESISTANCE) ||
+       (result->item_bit == APP_RELAY_METRIC_CONTACT_RESISTANCE)) {
         return;
     }
     /* 串口输出指标数值、有效位和故障位，便于上板区分真零值与无效占位。 */
-    app_relay_test_log(
-        "[指标][任务%lu][第%u轮] bit%u %s=%ld%s 通道=%u 有效=%u 故障=0x%lX\r\n",
-        (unsigned long)result->task_id,
-        (unsigned int)result->cycle_index,
-        (unsigned int)result->item_bit,
-        app_relay_test_metric_name(result->item_bit),
-        (long)result->value,
-        app_relay_test_unit_name(result->unit),
-        (unsigned int)result->channel,
-        (unsigned int)result->valid,
-        (unsigned long)result->fault_flags);
+    if(result->unit == APP_RELAY_UNIT_UV) {
+        /* uV原始值保留用于与Qt入库值核对，同时附V可读值便于人工读取。 */
+        int32_t magnitude_uv = (result->value < 0) ?
+            (int32_t)(-(int64_t)result->value) : result->value;
+        app_relay_test_log(
+            "[指标][任务%lu][第%u轮] bit%u %s=%lduV(%s%lu.%03luV) "
+            "通道=%u 有效=%u 故障=0x%lX\r\n",
+            (unsigned long)result->task_id,
+            (unsigned int)result->cycle_index,
+            (unsigned int)result->item_bit,
+            app_relay_test_metric_name(result->item_bit),
+            (long)result->value,
+            (result->value < 0) ? "-" : "",
+            (unsigned long)(magnitude_uv / 1000000L),
+            (unsigned long)((magnitude_uv % 1000000L) / 1000L),
+            (unsigned int)result->channel,
+            (unsigned int)result->valid,
+            (unsigned long)result->fault_flags);
+    } else {
+        app_relay_test_log(
+            "[指标][任务%lu][第%u轮] bit%u %s=%ld%s 通道=%u 有效=%u 故障=0x%lX\r\n",
+            (unsigned long)result->task_id,
+            (unsigned int)result->cycle_index,
+            (unsigned int)result->item_bit,
+            app_relay_test_metric_name(result->item_bit),
+            (long)result->value,
+            app_relay_test_unit_name(result->unit),
+            (unsigned int)result->channel,
+            (unsigned int)result->valid,
+            (unsigned long)result->fault_flags);
+    }
 }
 
 /** @brief 统一发布单项指标；试验算法不直接依赖串口或BACP。 */
@@ -551,33 +644,63 @@ static uint8_t app_relay_test_wait_coil_measurement(
     return 0U;
 }
 
-/** @brief 把一对高/低阈值比较器输出转换为触点语义状态。 */
-static app_relay_contact_state_t app_relay_test_decode_contact_state(
-    uint32_t state_mask,
-    uint8_t first_bit)
-{
-    uint8_t pair_value = (uint8_t)((state_mask >> first_bit) & 0x3U);
-
-    if(pair_value == APP_RELAY_TEST_CMP_PAIR_CLOSED_VALUE) {
-        return APP_RELAY_CONTACT_STATE_CLOSED;
-    }
-    if(pair_value == APP_RELAY_TEST_CMP_PAIR_OPEN_VALUE) {
-        return APP_RELAY_CONTACT_STATE_OPEN;
-    }
-    return APP_RELAY_CONTACT_STATE_TRANSITION;
-}
-
-/** @brief 返回某组NC或NO双比较器在16位状态中的掩码。 */
-static uint16_t app_relay_test_pair_mask(uint32_t group, uint8_t select_no)
-{
-    uint8_t first_bit = (uint8_t)(group * 4U + ((select_no != 0U) ? 2U : 0U));
-    return (uint16_t)(0x3UL << first_bit);
-}
-
 /** @brief 返回某组NC或NO双比较器的第一个逻辑位号。 */
 static uint8_t app_relay_test_pair_first_bit(uint32_t group, uint8_t select_no)
 {
     return (uint8_t)(group * 4U + ((select_no != 0U) ? 2U : 0U));
+}
+
+/** @brief 分组打印比较器位映射以及捕获窗口初态、终态。 */
+static void app_relay_test_log_comparator_states(
+    const app_relay_test_timing_window_t *timing,
+    uint8_t is_pickup,
+    uint32_t final_state_mask)
+{
+    uint32_t group;
+
+    app_relay_test_log("[比较器诊断][%s] 初态=0x%08lX 终态=0x%08lX\r\n",
+                       (is_pickup != 0U) ? "吸合" : "释放",
+                       (unsigned long)timing->initial_state_mask,
+                       (unsigned long)final_state_mask);
+    for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
+        uint8_t nc_bit = app_relay_test_pair_first_bit(group, 0U);
+        uint8_t no_bit = app_relay_test_pair_first_bit(group, 1U);
+        uint8_t initial_nc_raw =
+            (uint8_t)((timing->initial_state_mask >> nc_bit) & 0x3U);
+        uint8_t initial_no_raw =
+            (uint8_t)((timing->initial_state_mask >> no_bit) & 0x3U);
+        uint8_t final_nc_raw = (uint8_t)((final_state_mask >> nc_bit) & 0x3U);
+        uint8_t final_no_raw = (uint8_t)((final_state_mask >> no_bit) & 0x3U);
+
+        app_relay_test_log(
+            "[比较器诊断][%s][第%lu组] "
+            "NC_L位=%u NC_H位=%u 初=%u 终=%u | "
+            "NO_L位=%u NO_H位=%u 初=%u 终=%u\r\n",
+            (is_pickup != 0U) ? "吸合" : "释放",
+            (unsigned long)(group + 1U),
+            (unsigned int)nc_bit, (unsigned int)(nc_bit + 1U),
+            (unsigned int)initial_nc_raw,
+            (unsigned int)final_nc_raw,
+            (unsigned int)no_bit, (unsigned int)(no_bit + 1U),
+            (unsigned int)initial_no_raw,
+            (unsigned int)final_no_raw);
+        app_relay_test_log(
+            "[边沿诊断][%s][第%lu组] 源OPEN=%luus "
+            "目标CLOSE首/末=%lu/%luus 待回闭=%u\r\n",
+            (is_pickup != 0U) ? "吸合" : "释放",
+            (unsigned long)(group + 1U),
+            (unsigned long)timing->group[group].first_source_open_us,
+            (unsigned long)timing->group[group].first_target_us,
+            (unsigned long)timing->group[group].final_target_us,
+            (unsigned int)timing->group[group].target_rebound_pending);
+    }
+}
+
+/** @brief 返回指定组某个固定比较器事件的逻辑位。 */
+static uint32_t app_relay_test_signal_mask(uint32_t group,
+                                           uint8_t signal_offset)
+{
+    return (1UL << (group * 4U + signal_offset));
 }
 
 /**
@@ -593,13 +716,10 @@ static uint8_t app_relay_test_event_closes_target(
     uint32_t group;
 
     for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
-        uint16_t pair_mask = app_relay_test_pair_mask(group, select_no);
+        uint32_t close_mask = app_relay_test_signal_mask(
+            group, (select_no != 0U) ? 2U : 0U);
 
-        if(((event->changed_mask & pair_mask) != 0U) &&
-           (app_relay_test_decode_contact_state(
-                event->state_mask,
-                app_relay_test_pair_first_bit(group, select_no)) ==
-            APP_RELAY_CONTACT_STATE_CLOSED)) {
+        if((event->rising_mask & close_mask) != 0U) {
             return 1U;
         }
     }
@@ -613,15 +733,14 @@ static uint8_t app_relay_test_event_closes_target(
  *
  * Note A: 正式时间零点始终是T_CMD_ON/T_CMD_OFF，即NMOS GPIO命令时刻。
  *         PH13线圈比较器边沿只用于诊断线圈建压/退磁延迟，不改变指标零点。
- * Note B: 回跳终点只被"确认OPEN(0b01)后再次CLOSED"推进；仅到达过渡区的
- *         浅弹跳不计入，对应规格"触点电压≥90%开路电压才计入回跳"判据。
+ * Note B: 严格按方案使用固定单路边沿：H下降沿=OPEN、L上升沿=CLOSE。
+ *         回跳终点只在目标H下降沿后再次出现目标L上升沿时推进。
  */
 static void app_relay_test_collect_capture(
     app_relay_test_timing_window_t *timing,
     uint8_t is_pickup)
 {
     bsp_edge_capture_event_t event;
-    uint32_t current_state = timing->initial_state_mask;
     uint32_t zero_base_us;
     uint32_t group;
 
@@ -632,18 +751,6 @@ static void app_relay_test_collect_capture(
     timing->overflow_count = bsp_edge_capture_overflow_count();
 
     for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
-        uint8_t source_is_no = (uint8_t)(is_pickup == 0U);
-        uint8_t target_is_no = (uint8_t)(is_pickup != 0U);
-        app_relay_contact_state_t source_state = app_relay_test_decode_contact_state(
-            current_state, app_relay_test_pair_first_bit(group, source_is_no));
-        app_relay_contact_state_t target_state = app_relay_test_decode_contact_state(
-            current_state, app_relay_test_pair_first_bit(group, target_is_no));
-
-        if((source_state != APP_RELAY_CONTACT_STATE_CLOSED) ||
-           (target_state != APP_RELAY_CONTACT_STATE_OPEN)) {
-            timing->group[group].fault_flags |=
-                APP_RELAY_TEST_FAULT_CONTACT_INITIAL_STATE;
-        }
         if(timing->overflow_count != 0U) {
             timing->group[group].fault_flags |= APP_RELAY_TEST_FAULT_EDGE_OVERFLOW;
         }
@@ -659,47 +766,33 @@ static void app_relay_test_collect_capture(
             timing->zero_us = event.timestamp_us;
             timing->zero_valid = 1U;
         }
-        current_state = event.state_mask;
         for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
-            uint8_t source_is_no = (uint8_t)(is_pickup == 0U);
-            uint8_t target_is_no = (uint8_t)(is_pickup != 0U);
-            uint16_t source_mask = app_relay_test_pair_mask(group, source_is_no);
-            uint16_t target_mask = app_relay_test_pair_mask(group, target_is_no);
+            uint32_t source_open_mask = app_relay_test_signal_mask(
+                group, (is_pickup != 0U) ? 1U : 3U);
+            uint32_t target_close_mask = app_relay_test_signal_mask(
+                group, (is_pickup != 0U) ? 2U : 0U);
+            uint32_t target_open_mask = app_relay_test_signal_mask(
+                group, (is_pickup != 0U) ? 3U : 1U);
             app_relay_test_group_timing_t *group_timing = &timing->group[group];
 
-            if((event.changed_mask & source_mask) != 0U) {
-                app_relay_contact_state_t source_state =
-                    app_relay_test_decode_contact_state(
-                        event.state_mask,
-                        app_relay_test_pair_first_bit(group, source_is_no));
-                if((source_state == APP_RELAY_CONTACT_STATE_OPEN) &&
-                   (group_timing->first_source_open_us == 0U)) {
-                    /* 源触点断开先记绝对时刻，末尾统一减时间零点。 */
-                    group_timing->first_source_open_us = event.timestamp_us;
-                }
+            if(((event.falling_mask & source_open_mask) != 0U) &&
+               (group_timing->first_source_open_us == 0U)) {
+                /* H比较器下降沿就是源触点OPEN事件。 */
+                group_timing->first_source_open_us = event.timestamp_us;
             }
 
-            if((event.changed_mask & target_mask) != 0U) {
-                app_relay_contact_state_t target_state =
-                    app_relay_test_decode_contact_state(
-                        event.state_mask,
-                        app_relay_test_pair_first_bit(group, target_is_no));
-                if(target_state == APP_RELAY_CONTACT_STATE_CLOSED) {
-                    if(group_timing->first_target_us == 0U) {
-                        /* 首次闭合同时初始化末次有效闭合时刻。 */
-                        group_timing->first_target_us = event.timestamp_us;
-                        group_timing->final_target_us = event.timestamp_us;
-                    } else if(group_timing->target_rebound_pending != 0U) {
-                        /* Note B: 确认OPEN后返回的闭合才推进回跳终点。 */
-                        group_timing->final_target_us = event.timestamp_us;
-                        group_timing->target_rebound_pending = 0U;
-                    } else {
-                        /* 仅经过过渡区的浅弹跳，不推进回跳终点。 */
-                    }
-                } else if((target_state == APP_RELAY_CONTACT_STATE_OPEN) &&
-                          (group_timing->first_target_us != 0U)) {
-                    group_timing->target_rebound_pending = 1U;
+            if((event.rising_mask & target_close_mask) != 0U) {
+                if(group_timing->first_target_us == 0U) {
+                    group_timing->first_target_us = event.timestamp_us;
+                    group_timing->final_target_us = event.timestamp_us;
+                } else if(group_timing->target_rebound_pending != 0U) {
+                    group_timing->final_target_us = event.timestamp_us;
+                    group_timing->target_rebound_pending = 0U;
                 }
+            }
+            if(((event.falling_mask & target_open_mask) != 0U) &&
+               (group_timing->first_target_us != 0U)) {
+                group_timing->target_rebound_pending = 1U;
             }
         }
     }
@@ -708,12 +801,7 @@ static void app_relay_test_collect_capture(
     zero_base_us = timing->command_us;
 
     for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
-        uint8_t target_is_no = (uint8_t)(is_pickup != 0U);
         app_relay_test_group_timing_t *group_timing = &timing->group[group];
-        app_relay_contact_state_t final_target_state =
-            app_relay_test_decode_contact_state(
-                current_state,
-                app_relay_test_pair_first_bit(group, target_is_no));
 
         if((group_timing->first_source_open_us != 0U) &&
            (group_timing->first_source_open_us >= zero_base_us)) {
@@ -724,7 +812,7 @@ static void app_relay_test_collect_capture(
         }
 
         if((group_timing->final_target_us != 0U) &&
-           (final_target_state == APP_RELAY_CONTACT_STATE_CLOSED) &&
+           (group_timing->target_rebound_pending == 0U) &&
            ((timing->end_us - group_timing->final_target_us) >=
             APP_RELAY_TEST_CONTACT_STABLE_US)) {
             /* 动作时间截止到目标触点首次闭合，不包含后续触点回跳。 */
@@ -745,12 +833,10 @@ static void app_relay_test_collect_capture(
             group_timing->fault_flags |= APP_RELAY_TEST_FAULT_CONTACT_SEQUENCE;
         }
 
-        /* 捕获序列不完整、初态错误、未稳定或先合后断时，整组时间不得参与判定。 */
+        /* FIFO溢出或先合后断时事件序列不可信，整组时间不得参与判定。 */
         if((group_timing->fault_flags &
-            (APP_RELAY_TEST_FAULT_EDGE_OVERFLOW |
-             APP_RELAY_TEST_FAULT_CONTACT_INITIAL_STATE |
-             APP_RELAY_TEST_FAULT_CONTACT_NOT_STABLE |
-             APP_RELAY_TEST_FAULT_CONTACT_SEQUENCE)) != 0U) {
+             (APP_RELAY_TEST_FAULT_EDGE_OVERFLOW |
+              APP_RELAY_TEST_FAULT_CONTACT_SEQUENCE)) != 0U) {
             group_timing->break_valid = 0U;
             group_timing->action_valid = 0U;
             group_timing->bounce_valid = 0U;
@@ -791,28 +877,36 @@ static void app_relay_test_emit_timing(
         }
 
         /*
-         * 每组时间定义：
-         * 1. 断开时间 = 原闭合触点首次确认断开时刻 - NMOS命令时刻；
-         * 2. 动作时间 = 目标触点首次确认闭合时刻 - NMOS命令时刻；
-         * 3. 回跳时间 = 目标触点最终稳定闭合时刻 - 首次闭合时刻。
+         * 每组时间按协议六项指标的完整名称输出：
+         * 1. 吸合断开/释放断开 = 原闭合触点首次确认断开时刻 - NMOS命令时刻；
+         * 2. 吸合时间/释放时间 = 目标触点首次确认闭合时刻 - NMOS命令时刻；
+         * 3. 吸合回跳/释放回跳 = 目标触点最终稳定闭合时刻 - 首次闭合时刻。
          *
-         * 日志同时保留us原始精度和xxx.xxx ms可读值。有效性和故障原因继续
-         * 保存在结构化结果中供Qt判定，不在精简串口日志中重复显示。
+         * 日志同时保留us原始精度和xxx.xxx ms可读值，并附三项有效位与
+         * 故障位；0值配合有效位=0即可区分“真零”与“无效占位”。
          */
         app_relay_test_log(
-            "[时间指标][%s][第%lu组] 断开=%luus(%lu.%03lums) "
-            "动作=%luus(%lu.%03lums) 回跳=%luus(%lu.%03lums)\r\n",
+            "[时间指标][%s][第%lu组] %s断开=%luus(%lu.%03lums) "
+            "%s时间=%luus(%lu.%03lums) %s回跳=%luus(%lu.%03lums) | "
+            "有效=断%u/动%u/跳%u 故障=0x%lX\r\n",
             (is_pickup != 0U) ? "吸合" : "释放",
             (unsigned long)(group + 1U),
+            (is_pickup != 0U) ? "吸合" : "释放",
             (unsigned long)group_timing->break_us,
             (unsigned long)(group_timing->break_us / 1000U),
             (unsigned long)(group_timing->break_us % 1000U),
+            (is_pickup != 0U) ? "吸合" : "释放",
             (unsigned long)group_timing->action_us,
             (unsigned long)(group_timing->action_us / 1000U),
             (unsigned long)(group_timing->action_us % 1000U),
+            (is_pickup != 0U) ? "吸合" : "释放",
             (unsigned long)group_timing->bounce_us,
             (unsigned long)(group_timing->bounce_us / 1000U),
-            (unsigned long)(group_timing->bounce_us % 1000U));
+            (unsigned long)(group_timing->bounce_us % 1000U),
+            (unsigned int)group_timing->break_valid,
+            (unsigned int)group_timing->action_valid,
+            (unsigned int)group_timing->bounce_valid,
+            (unsigned long)faults);
 
         /* 结构化发布断开时间，供当前串口接收器或后续BACP接收器使用。 */
         app_relay_test_publish_result(request, cycle, break_bit, channel,
@@ -859,20 +953,29 @@ static void app_relay_test_emit_timing(
     /*
      * 整机统计采用四组最大值：任何一组动作偏慢都能反映在汇总值中。
      * 三个有效位只有在四组对应指标全部有效时才为1。
+     * 汇总行同样使用六项指标的完整名称，与明细行和协议itemBit对应。
      */
     app_relay_test_log(
-        "[时间汇总][%s][四组最大值] 断开=%luus(%lu.%03lums) "
-        "动作=%luus(%lu.%03lums) 回跳=%luus(%lu.%03lums)\r\n",
+        "[时间汇总][%s][四组最大值] %s断开=%luus(%lu.%03lums) "
+        "%s时间=%luus(%lu.%03lums) %s回跳=%luus(%lu.%03lums) | "
+        "有效=断%u/动%u/跳%u 故障=0x%lX\r\n",
+        (is_pickup != 0U) ? "吸合" : "释放",
         (is_pickup != 0U) ? "吸合" : "释放",
         (unsigned long)break_max_us,
         (unsigned long)(break_max_us / 1000U),
         (unsigned long)(break_max_us % 1000U),
+        (is_pickup != 0U) ? "吸合" : "释放",
         (unsigned long)action_max_us,
         (unsigned long)(action_max_us / 1000U),
         (unsigned long)(action_max_us % 1000U),
+        (is_pickup != 0U) ? "吸合" : "释放",
         (unsigned long)bounce_max_us,
         (unsigned long)(bounce_max_us / 1000U),
-        (unsigned long)(bounce_max_us % 1000U));
+        (unsigned long)(bounce_max_us % 1000U),
+        (unsigned int)all_break_valid,
+        (unsigned int)all_action_valid,
+        (unsigned int)all_bounce_valid,
+        (unsigned long)aggregate_faults);
 }
 
 /** @brief 把一轮线圈值加入老化趋势统计。 */
@@ -940,16 +1043,94 @@ static uint32_t app_relay_test_current_from_monitor_uv(int32_t monitor_voltage_u
                        (denominator / 2ULL)) / denominator);
 }
 
+/** @brief 对固定奇数个有符号采样值排序并返回中值。 */
+static int32_t app_relay_test_median_code(int32_t *values, uint32_t count)
+{
+    uint32_t index;
+
+    for(index = 1U; index < count; index++) {
+        int32_t value = values[index];
+        uint32_t position = index;
+
+        while((position > 0U) && (values[position - 1U] > value)) {
+            values[position] = values[position - 1U];
+            position--;
+        }
+        values[position] = value;
+    }
+    return values[count / 2U];
+}
+
+/**
+ * @brief 等待测量起点之后的连续新帧，并生成逐通道中值帧。
+ * @param start_sequence 测量开始时缓冲区累计写入序号。
+ * @param start_tick_ms 测量开始时FreeRTOS毫秒时间戳。
+ * @param frame 输出的16通道中值帧。
+ * @return 1表示取得足量新鲜帧，0表示停止、超时或缓冲异常。
+ *
+ * Note 143: ADS1278采样任务是驱动新帧接口的唯一消费者。业务任务仅从
+ * app_adc_buffer读取，避免两个任务争抢bsp_ads1278_get_latest_frame()。
+ */
+static uint8_t app_relay_test_wait_contact_frame(uint32_t start_sequence,
+                                                 uint32_t start_tick_ms,
+                                                 bsp_ads1278_frame_t *frame)
+{
+    app_adc_buffer_snapshot_t snapshot;
+    app_adc_buffer_sample_t samples[APP_RELAY_TEST_CONTACT_SAMPLE_COUNT];
+    TickType_t begin_tick = xTaskGetTickCount();
+    uint32_t channel;
+
+    while((xTaskGetTickCount() - begin_tick) <
+          pdMS_TO_TICKS(APP_RELAY_TEST_CONTACT_FRAME_TIMEOUT_MS)) {
+        uint32_t current_sequence = app_adc_buffer_write_sequence();
+
+        if((uint32_t)(current_sequence - start_sequence) >=
+           APP_RELAY_TEST_CONTACT_SAMPLE_COUNT) {
+            if((app_adc_buffer_snapshot_recent(
+                    APP_RELAY_TEST_CONTACT_SAMPLE_COUNT, &snapshot) ==
+                APP_ADC_BUFFER_OK) &&
+               (snapshot.sample_count == APP_RELAY_TEST_CONTACT_SAMPLE_COUNT) &&
+               ((uint32_t)(snapshot.write_sequence - start_sequence) >=
+                APP_RELAY_TEST_CONTACT_SAMPLE_COUNT) &&
+               (app_adc_buffer_snapshot_read(
+                    &snapshot, 0U, samples,
+                    APP_RELAY_TEST_CONTACT_SAMPLE_COUNT) == APP_ADC_BUFFER_OK) &&
+               ((int32_t)(samples[0].tick_ms - start_tick_ms) >= 0)) {
+                for(channel = 0U; channel < BSP_ADS1278_CHANNEL_COUNT; channel++) {
+                    int32_t values[APP_RELAY_TEST_CONTACT_SAMPLE_COUNT];
+                    uint32_t sample;
+
+                    for(sample = 0U;
+                        sample < APP_RELAY_TEST_CONTACT_SAMPLE_COUNT; sample++) {
+                        values[sample] = samples[sample].frame.channel[channel];
+                    }
+                    frame->channel[channel] = app_relay_test_median_code(
+                        values, APP_RELAY_TEST_CONTACT_SAMPLE_COUNT);
+                }
+                frame->sequence =
+                    samples[APP_RELAY_TEST_CONTACT_SAMPLE_COUNT - 1U].frame.sequence;
+                return 1U;
+            }
+        }
+
+        if(app_relay_test_wait_interruptible(1U) == 0U) {
+            return 0U;
+        }
+    }
+    return 0U;
+}
+
 /**
  * @brief 同步读取4组当前闭合触点的压降和实际恒流，并发布接触电阻。
  * @param request 当前试验请求。
  * @param cycle 当前额定测试或老化轮次。
  * @param measure_no 0测量NC1~NC4，非0测量NO1~NO4。
+ * @return 1表示取得新鲜帧并完成发布，0表示采样超时或流程被停止。
  *
  * 本函数只计算当前机械状态下应闭合的一侧。断开侧不能把开路电压换算成
  * 接触电阻。通道映射直接使用bsp_ads1278_channel_t，避免手写CH编号倒序。
  */
-static void app_relay_test_measure_contact_set(
+static uint8_t app_relay_test_measure_contact_set(
     const app_relay_test_request_t *request,
     uint16_t cycle,
     uint8_t measure_no)
@@ -961,19 +1142,40 @@ static void app_relay_test_measure_contact_set(
     bsp_ads1278_frame_t frame;
     /* Note 142: group范围0~3，对应继电器的4组转换触点。 */
     uint32_t group;
+    uint32_t start_sequence = app_adc_buffer_write_sequence();
+    uint32_t start_tick_ms = (uint32_t)(xTaskGetTickCount() *
+                                       (TickType_t)portTICK_PERIOD_MS);
 
-    /* Note 143: 若没有ADS1278有效帧，四组结果全部标记为无效。 */
-    if(bsp_ads1278_get_latest_frame(&frame) != BSP_ADS1278_OK) {
+    /* Note 144: 只接受本测量步骤开始后进入共享缓冲的连续新鲜帧。 */
+    if(app_relay_test_wait_contact_frame(start_sequence, start_tick_ms,
+                                         &frame) == 0U) {
         /* Note 144: 逐组上报错误，使Qt能明确知道缺失的是哪些通道。 */
         for(group = 0U; group < 4U; group++) {
+            app_relay_test_log(
+                "[接触电阻][%s][第%u轮][第%lu组] 200ms内不足3个新鲜ADS1278帧 "
+                "(起始写序号=%lu 当前=%lu) | "
+                "电阻=0mOhm 有效=0 故障=0x%lX\r\n",
+                (measure_no != 0U) ? "NO" : "NC",
+                (unsigned int)cycle,
+                (unsigned long)(group + 1U),
+                (unsigned long)start_sequence,
+                (unsigned long)app_adc_buffer_write_sequence(),
+                (unsigned long)APP_RELAY_TEST_FAULT_ADS1278);
             app_relay_test_publish_result(
                 request, cycle, APP_RELAY_METRIC_CONTACT_RESISTANCE,
                 (uint8_t)contact_channels[group], APP_RELAY_UNIT_MILLIOHM,
                 0U, 0, APP_RELAY_TEST_FAULT_ADS1278);
         }
         /* Note 145: 无采样帧时不能继续进行除法换算。 */
-        return;
+        return 0U;
     }
+
+#if (APP_RELAY_TEST_ADS_FRAME_LOG_ENABLE != 0U)
+    /* 输出与本次计算同帧的16通道快照，便于把指标异常对齐到原始通道电压。 */
+    app_relay_test_log_ads_frame(&frame,
+                                 (measure_no != 0U) ? "NO" : "NC",
+                                 cycle);
+#endif
 
     /* Note 146: 依次处理4组触点，每组配对一个触点通道和一个恒流监测通道。 */
     for(group = 0U; group < 4U; group++) {
@@ -1030,22 +1232,36 @@ static void app_relay_test_measure_contact_set(
         }
 
         /*
-         * 输出接触电阻计算使用的模拟量。CH编号按原理图从1开始显示；
-         * 原始24位码值不输出，避免联调日志过长。
+         * Note 165: 每组合并输出一行：触点通道采样电压、前端反算压降、
+         * 恒流监测通道采样电压、实际测试电流、电阻结果与有效/故障位。
+         * CH编号按原理图从1开始显示；原始24位码值不输出，避免日志过长。
          */
         app_relay_test_log(
-            "[模拟量][%s][第%u轮][第%lu组] "
-            "触点CH%u=%lduV 实际压降=%lduV "
-            "恒流CH%u=%lduV 测试电流=%luuA\r\n",
+            "[接触电阻][%s][第%u轮][第%lu组] "
+            "CH%u采样=%s%lu.%03lumV 压降=%s%lu.%03lumV | "
+            "CH%u恒流采样=%s%lu.%03lumV 电流=%lu.%03lumA | "
+            "电阻=%ldmOhm 有效=%u 故障=0x%lX\r\n",
             (measure_no != 0U) ? "NO" : "NC",
             (unsigned int)cycle,
             (unsigned long)(group + 1U),
             (unsigned int)((uint32_t)contact_channel + 1U),
-            (long)contact_adc_uv,
-            (long)contact.contact_voltage_uv,
+            app_relay_test_sign_text(contact_adc_uv),
+            (unsigned long)(app_relay_test_abs_value(contact_adc_uv) / 1000U),
+            (unsigned long)(app_relay_test_abs_value(contact_adc_uv) % 1000U),
+            app_relay_test_sign_text(contact.contact_voltage_uv),
+            (unsigned long)(app_relay_test_abs_value(
+                contact.contact_voltage_uv) / 1000U),
+            (unsigned long)(app_relay_test_abs_value(
+                contact.contact_voltage_uv) % 1000U),
             (unsigned int)((uint32_t)monitor_channel + 1U),
-            (long)monitor_adc_uv,
-            (unsigned long)current_ua);
+            app_relay_test_sign_text(monitor_adc_uv),
+            (unsigned long)(app_relay_test_abs_value(monitor_adc_uv) / 1000U),
+            (unsigned long)(app_relay_test_abs_value(monitor_adc_uv) % 1000U),
+            (unsigned long)(current_ua / 1000U),
+            (unsigned long)(current_ua % 1000U),
+            (long)resistance_milliohm,
+            (unsigned int)valid,
+            (unsigned long)fault_flags);
 
         /* Note 164: 每组触点独立发布，channel明确指出NC/NO实际ADS通道。 */
         app_relay_test_publish_result(
@@ -1053,6 +1269,7 @@ static void app_relay_test_measure_contact_set(
             (uint8_t)contact_channel, APP_RELAY_UNIT_MILLIOHM,
             valid, resistance_milliohm, fault_flags);
     }
+    return 1U;
 }
 
 /**
@@ -1134,7 +1351,12 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
         (unsigned int)cycle);
     app_relay_test_log("[流程][第%u轮][1/6] NMOS闭合前测量4组NC接触电阻\r\n",
                        (unsigned int)cycle);
-    app_relay_test_measure_contact_set(request, cycle, 0U);
+    if(app_relay_test_measure_contact_set(request, cycle, 0U) == 0U) {
+        app_relay_test_log(
+            "[流程][第%u轮] NC接触电阻等待新鲜ADS1278帧超时，终止本轮\r\n",
+            (unsigned int)cycle);
+        return 0U;
+    }
 
     /* Note 170: 比较器可用时，在NMOS闭合之前开启吸合时间窗口。 */
     if(capture_ready != 0U) {
@@ -1193,6 +1415,8 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
     /* Note 176: 15ms到期立即冻结定时器并汇总吸合阶段边沿。 */
     if(pickup_capture_active != 0U) {
         app_relay_test_collect_capture(&pickup, 1U);
+        app_relay_test_log_comparator_states(
+            &pickup, 1U, bsp_edge_capture_read_state());
     }
     /* Note 177: 补齐原300ms稳定时间，但不再让硬件时间计数器继续运行。 */
     if(app_relay_test_wait_interruptible(
@@ -1248,20 +1472,30 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
         if(coil_metric_valid == 0U) {
             coil_fault_flags |= APP_RELAY_TEST_FAULT_COIL_SAMPLE;
         }
-        /* 输出功率、阻抗计算实际采用的线圈电压、电流及滤波状态。 */
+        /*
+         * Note 177: 线圈指标合并输出一行：AMC实测线圈电压与电流（即可
+         * 视作线圈回路的“通道采集电压”）、滤波稳定标志、功率/阻抗结果
+         * 及有效/故障位；平均、极值等滤波诊断不再占用常规日志。
+         */
         app_relay_test_log(
-            "[模拟量][线圈][第%u轮] 电压=%lduV 电流=%lduA "
-            "平均=%lduV/%lduA 电压范围=%ld~%lduV "
-            "样本序号=%lu 稳定=%u\r\n",
+            "[线圈指标][第%u轮] 电压=%s%lu.%03lumV 电流=%s%lu.%03lumA "
+            "稳定=%u | 功率=%lumW 阻抗=%lumOhm 有效=%u 故障=0x%lX\r\n",
             (unsigned int)cycle,
-            (long)measurement.coil_voltage_uv,
-            (long)measurement.current_ua,
-            (long)measurement.average_voltage_uv,
-            (long)measurement.average_current_ua,
-            (long)measurement.minimum_voltage_uv,
-            (long)measurement.maximum_voltage_uv,
-            (unsigned long)measurement.sequence,
-            (unsigned int)measurement.stable);
+            app_relay_test_sign_text(measurement.coil_voltage_uv),
+            (unsigned long)(app_relay_test_abs_value(
+                measurement.coil_voltage_uv) / 1000U),
+            (unsigned long)(app_relay_test_abs_value(
+                measurement.coil_voltage_uv) % 1000U),
+            app_relay_test_sign_text(measurement.current_ua),
+            (unsigned long)(app_relay_test_abs_value(
+                measurement.current_ua) / 1000U),
+            (unsigned long)(app_relay_test_abs_value(
+                measurement.current_ua) % 1000U),
+            (unsigned int)measurement.stable,
+            (unsigned long)measurement.power_mw,
+            (unsigned long)measurement.resistance_milliohm,
+            (unsigned int)coil_metric_valid,
+            (unsigned long)coil_fault_flags);
         /* Note 177: 发布线圈功率，单位mW。 */
         app_relay_test_publish_result(request, cycle, APP_RELAY_METRIC_COIL_POWER,
                                       APP_RELAY_RESULT_CHANNEL_GLOBAL,
@@ -1285,6 +1519,11 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
          * 这样Qt可以按cycle_index确认“本轮已执行但采样失败”，而不会把
          * 缺少记录误解为尚未执行或网络漏包。
          */
+        app_relay_test_log(
+            "[线圈指标][第%u轮] 无AMC有效快照 | 功率=0mW 阻抗=0mOhm "
+            "有效=0 故障=0x%lX\r\n",
+            (unsigned int)cycle,
+            (unsigned long)APP_RELAY_TEST_FAULT_COIL_SAMPLE);
         app_relay_test_publish_result(request, cycle,
                                       APP_RELAY_METRIC_COIL_POWER,
                                       APP_RELAY_RESULT_CHANNEL_GLOBAL,
@@ -1297,8 +1536,10 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
                                       APP_RELAY_TEST_FAULT_COIL_SAMPLE);
     }
     /* Note 180: 发布吸合断开、吸合时间和吸合回跳三项时间。 */
+#if (APP_RELAY_TEST_TIMING_CAPTURE_ENABLE != 0U)
     app_relay_test_emit_timing(request, cycle, &pickup, 1U,
                                pickup_capture_active);
+#endif
 
     /* 线圈稳定吸合后只测4组闭合的NO触点；NC此时为开路，不计算电阻。 */
     app_relay_test_log(
@@ -1307,7 +1548,12 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
         (unsigned int)cycle);
     app_relay_test_log("[流程][第%u轮][4/6] 测量4组NO接触电阻\r\n",
                        (unsigned int)cycle);
-    app_relay_test_measure_contact_set(request, cycle, 1U);
+    if(app_relay_test_measure_contact_set(request, cycle, 1U) == 0U) {
+        app_relay_test_log(
+            "[流程][第%u轮] NO接触电阻等待新鲜ADS1278帧超时，终止本轮\r\n",
+            (unsigned int)cycle);
+        return 0U;
+    }
 
     /* Note 181: 在NMOS断开前打开释放时间捕获窗口。 */
     if(capture_ready != 0U) {
@@ -1353,6 +1599,8 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
     /* Note 185: 停止并汇总释放阶段比较器事件。 */
     if(release_capture_active != 0U) {
         app_relay_test_collect_capture(&release, 0U);
+        app_relay_test_log_comparator_states(
+            &release, 0U, bsp_edge_capture_read_state());
     }
     /* Note 186: 补齐剩余稳定时间，保留原有模拟量读取节拍。 */
     if(app_relay_test_wait_interruptible(
@@ -1388,8 +1636,10 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
         (unsigned int)cycle);
     app_relay_test_log("[流程][第%u轮][6/6] 计算释放时间指标\r\n",
                        (unsigned int)cycle);
+#if (APP_RELAY_TEST_TIMING_CAPTURE_ENABLE != 0U)
     app_relay_test_emit_timing(request, cycle, &release, 0U,
                                release_capture_active);
+#endif
     /* Note 186: 本轮闭合和断开动作均完成。 */
     app_relay_test_log("[执行步骤][任务%lu][第%u轮][11] 本轮完成\r\n",
                        (unsigned long)request->task_id,
@@ -1450,7 +1700,7 @@ static uint8_t app_relay_test_run_step_voltage(
         if(app_relay_test_wait_interruptible(s_test_config.stable_time_ms) == 0U) {
             return 0U;
         }
-        /* Note 199: 只有NO双阈值状态确认CLOSED才可判定吸合。 */
+        /* Note 199: 任一组NO_L上升沿即为方案定义的NO_CLOSE事件。 */
         while((capture_ready != 0U) && (pickup_valid == 0U) &&
               (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK)) {
             /* PH13诊断沿和其他非目标边沿不得误触发吸合电压。 */
@@ -1486,7 +1736,7 @@ static uint8_t app_relay_test_run_step_voltage(
     (void)bsp_relay_control_set_nmos(BSP_RELAY_OUTPUT_OPEN);
     /* Note 206: 最长按ACTION_OFF_MS逐毫秒等待释放边沿。 */
     for(target_mv = 0U; target_mv < APP_RELAY_TEST_ACTION_OFF_MS; target_mv++) {
-        /* Note 207: 只有NC双阈值状态确认CLOSED才可判定释放。 */
+        /* Note 207: 任一组NC_L上升沿即为方案定义的NC_CLOSE事件。 */
         while((capture_ready != 0U) && (release_valid == 0U) &&
               (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK)) {
             if((app_relay_test_event_closes_target(&event, 0U) != 0U) &&
@@ -1749,7 +1999,8 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
         (unsigned long)request->task_id,
         (long)measurement.coil_voltage_uv,
         (long)measurement.current_ua);
-    /* Note 227: 初始化16路比较器统一时间基准和边沿队列。 */
+    /* Note 227: DMA联调期间可关闭比较器捕获，隔离高频定时器中断。 */
+#if (APP_RELAY_TEST_TIMING_CAPTURE_ENABLE != 0U)
     app_relay_test_log(
         "[任务执行][任务%lu][阶段05] 开始初始化16路比较器边沿捕获\r\n",
         (unsigned long)request->task_id);
@@ -1759,6 +2010,13 @@ static void app_relay_test_execute(const app_relay_test_request_t *request)
         app_relay_test_log("[继电器试验] 比较器捕获未启用，状态=%d，时间类指标无效\r\n",
                            (int)capture_status);
     }
+#else
+    capture_status = BSP_EDGE_CAPTURE_ERROR_NOT_INITIALIZED;
+    app_relay_test_log(
+        "[任务执行][任务%lu][阶段05] ADS1278 DMA隔离验证："
+        "比较器捕获和时间指标已临时关闭\r\n",
+        (unsigned long)request->task_id);
+#endif
     app_relay_test_log(
         "[任务执行][任务%lu][阶段06] 比较器初始化完成，状态=%d，进入%u步计划\r\n",
         (unsigned long)request->task_id,
@@ -2046,11 +2304,13 @@ uint8_t app_relay_test_validate(uint32_t task_id,
     } else if(app_coil_measure_get_latest(&measurement) == 0U) {
         error = BUS_RELAY_VALIDATE_HARDWARE;
         error_detail = BUS_RELAY_HARDWARE_DETAIL_COIL_MEASUREMENT;
+#if (APP_RELAY_TEST_TIMING_CAPTURE_ENABLE != 0U)
     } else if((capture_status = bsp_edge_capture_init())
               != BSP_EDGE_CAPTURE_OK) {
         error = BUS_RELAY_VALIDATE_HARDWARE;
         error_detail = BUS_RELAY_HARDWARE_DETAIL_EDGE_CAPTURE_BASE
                      | (uint32_t)(uint16_t)(int16_t)capture_status;
+#endif
     } else if((bsp_relay_control_get_k0() != BSP_RELAY_OUTPUT_OPEN)
               || (bsp_relay_control_get_nmos() != BSP_RELAY_OUTPUT_OPEN)) {
         bsp_edge_capture_stop();
@@ -2059,7 +2319,8 @@ uint8_t app_relay_test_validate(uint32_t task_id,
                      | (uint32_t)bsp_relay_control_get_nmos();
     }
     /* 综合校验只确认比较器和时间基准可初始化，不开启捕获窗口。 */
-    if(error == BUS_RELAY_VALIDATE_OK) {
+    if((APP_RELAY_TEST_TIMING_CAPTURE_ENABLE != 0U) &&
+       (error == BUS_RELAY_VALIDATE_OK)) {
         bsp_edge_capture_stop();
     }
     if(error_code != NULL) {

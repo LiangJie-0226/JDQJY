@@ -44,11 +44,18 @@
 /* ADS1278采样帧写入SDRAM环形缓冲的任务周期。 */
 #define APP_TASK_ADC_CAPTURE_PERIOD_MS          APP_ADC_BUFFER_CAPTURE_PERIOD_MS
 /*
+ * [ADS1278]串口日志总开关：1打开全部[ADS1278]前缀日志（通道电压、跨帧汇总、
+ * 等待帧现场、DMA恢复现场与初始化提示）；0全部关闭，采样、SDRAM缓存、
+ * 跨帧计数、看门狗恢复与试验指标计算均不受影响。
+ * 下方两个细分开关仅在总开关为1时生效，便于按需裁剪诊断组合。
+ */
+#define APP_TASK_ADS1278_LOG_ENABLE             1U
+/*
  * ADS1278通道电压诊断日志开关与输出周期。
  * 采样任务仍按1ms周期处理新帧，串口只按下述周期抽取最新帧打印，避免日志阻塞采样。
  * 0=关闭16通道电压打印（采样与SDRAM缓冲、指标计算不受影响，试验指标日志仍输出）。
  */
-#define APP_TASK_ADS1278_CHANNEL_LOG_ENABLE     0U
+#define APP_TASK_ADS1278_CHANNEL_LOG_ENABLE     1U
 /* 上板联调时每1000ms输出一份最新的新帧；不得按52.7kSPS逐帧占满USB。 */
 #define APP_TASK_ADS1278_CHANNEL_LOG_PERIOD_MS  1000U
 /* 跨帧诊断日志：0关闭，1开启。关闭时驱动侧跨帧计数仍保留，只是不再输出串口汇总。 */
@@ -65,7 +72,7 @@
  */
 #define APP_TASK_AMC131M02_START_DELAY_MS       8500U
 #define APP_TASK_AMC131M02_INIT_RETRY_MS        3000U
-#define APP_TASK_AMC131M02_SAMPLE_PERIOD_MS     1000U
+#define APP_TASK_AMC131M02_SAMPLE_PERIOD_MS     200U
 /* AMC131M02双通道采样日志：0关闭，1按采样周期输出CH0和CH1。 */
 #define APP_TASK_AMC131M02_CHANNEL_LOG_ENABLE   0U
 /* 新增功能按阶段上板；确认基础采样稳定后依次改为1。 */

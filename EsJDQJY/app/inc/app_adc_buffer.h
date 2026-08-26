@@ -58,6 +58,8 @@ uint8_t app_adc_buffer_ready(void);
 uint32_t app_adc_buffer_capacity(void);
 /* 返回当前尚未被覆盖的有效帧数。 */
 uint32_t app_adc_buffer_count(void);
+/** 返回累计写入序号；调用者可据此等待测量起点之后的新帧。 */
+uint32_t app_adc_buffer_write_sequence(void);
 /* 向环形缓冲追加一帧；缓冲满后自动覆盖最旧帧。 */
 app_adc_buffer_status_t app_adc_buffer_push(const bsp_ads1278_frame_t *frame,
                                             uint32_t tick_ms);

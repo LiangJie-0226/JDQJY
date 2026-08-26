@@ -35,7 +35,10 @@ static size_t s_task_create_free_heap;
 static volatile uint32_t s_led_heartbeat_count;
 static void app_ads1278_task(void *argument);
 static void app_amc131m02_task(void *argument);
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (APP_TASK_ADS1278_CHANNEL_LOG_ENABLE != 0U))
 static void app_ads1278_log_channels(const bsp_ads1278_frame_t *frame);
+#endif
 
 /*
  * 将存储管理层状态码转换为便于现场调试的中文说明。
@@ -104,16 +107,16 @@ void app_tasks_create(void)
 
     /* 三种继电器试验在独立任务执行，任何业务延时都不会阻塞网络和USB。 */
     if(relay_test_ready != 0U) {
-        create_status = xTaskCreate(app_relay_test_task,
-                                    "relay_test",
-                                    APP_TASK_RELAY_TEST_STACK_SIZE,
-                                    NULL,
-                                    APP_TASK_RELAY_TEST_PRIORITY,
-                                    NULL);
-        if(create_status != pdPASS) {
-            s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
-            bsp_led_error_on();
-        }
+        // create_status = xTaskCreate(app_relay_test_task,
+        //                             "relay_test",
+        //                             APP_TASK_RELAY_TEST_STACK_SIZE,
+        //                             NULL,
+        //                             APP_TASK_RELAY_TEST_PRIORITY,
+        //                             NULL);
+        // if(create_status != pdPASS) {
+        //     s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
+        //     bsp_led_error_on();
+        // }
     }
 
     create_status = xTaskCreate(app_usb_task, "usb_task", APP_TASK_USB_STACK_SIZE, NULL, APP_TASK_USB_PRIORITY, NULL);
@@ -142,16 +145,16 @@ void app_tasks_create(void)
     }
 
     /* AMC131M02隔离双通道线圈监测任务。 */
-    create_status = xTaskCreate(app_amc131m02_task,
-                                "amc131m02",
-                                APP_TASK_AMC131M02_STACK_SIZE,
-                                NULL,
-                                APP_TASK_AMC131M02_PRIORITY,
-                                NULL);
-    if(create_status != pdPASS) {
-        s_task_create_error_mask |= APP_TASK_CREATE_ERROR_AMC131M02;
-        bsp_led_error_on();
-    }
+    // create_status = xTaskCreate(app_amc131m02_task,
+    //                             "amc131m02",
+    //                             APP_TASK_AMC131M02_STACK_SIZE,
+    //                             NULL,
+    //                             APP_TASK_AMC131M02_PRIORITY,
+    //                             NULL);
+    // if(create_status != pdPASS) {
+    //     s_task_create_error_mask |= APP_TASK_CREATE_ERROR_AMC131M02;
+    //     bsp_led_error_on();
+    // }
 
     /* 在调度器启动前保存剩余堆空间，供USB启动日志判断任务是否因内存不足失败。 */
     s_task_create_free_heap = xPortGetFreeHeapSize();
@@ -301,6 +304,8 @@ static void app_net_task(void *argument)
     }
 }
 
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (APP_TASK_ADS1278_CHANNEL_LOG_ENABLE != 0U))
 /**
  * @brief 将ADS1278一帧16通道码值转换为mV并输出到USB虚拟串口。
  *
@@ -362,13 +367,15 @@ static void app_ads1278_log_channels(const bsp_ads1278_frame_t *frame)
     line[offset] = '\0';
     (void)usb_debug_write((const uint8_t *)line, (uint16_t)offset);
 }
+#endif
 
 /**
  * @brief ADS1278产品采样任务。
  *
  * 任务按固定周期读取双片ADS1278菊花链产生的16通道完整帧，并将新帧写入
- * SDRAM环形缓冲。当前为上板联调打开了限频通道电压日志；日志周期独立于
- * 采样周期，避免USB输出占用每一帧的采样任务时间。
+ * SDRAM环形缓冲。串口日志统一由APP_TASK_ADS1278_LOG_ENABLE控制，关闭时
+ * 采样、看门狗恢复与SDRAM缓存不受影响；日志周期独立于采样周期，避免USB
+ * 输出占用每一帧的采样任务时间。
  *
  * @param argument FreeRTOS任务参数，当前未使用。
  */
@@ -376,30 +383,39 @@ static void app_ads1278_task(void *argument)
 {
     bsp_ads1278_frame_t frame;
     bsp_ads1278_status_t status;
-    /* 最长“等待帧”诊断超过160字节，保留完整日志便于串口定位时序状态。 */
-    static char line[256];
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
+    static char line[288];
     int length;
     uint16_t write_length;
+#endif
     TickType_t now;
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (APP_TASK_ADS1278_CHANNEL_LOG_ENABLE != 0U))
     TickType_t last_channel_log_tick = 0U;
-#if (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U)
+#endif
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U))
     TickType_t last_overrun_log_tick = 0U;
 #endif
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
     TickType_t last_frame_tick = 0U;
     TickType_t last_wait_diag_tick = 0U;
+#endif
     TickType_t busy_no_progress_tick = 0U;
     TickType_t last_recover_tick = 0U;
     uint32_t last_sequence = 0U;
-#if (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U)
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U))
     uint32_t last_overrun_count = 0U;
     uint32_t last_logged_overrun = 0U;
+    uint32_t last_overrun_sequence = 0U;
 #endif
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
     uint32_t stall_recover_count = 0U;
+#endif
     uint32_t last_busy_start_count = 0U;
     uint32_t last_busy_rx_remaining = 0U;
     uint32_t last_busy_tx_remaining = 0U;
-    /* 吞吐不匹配锁存只打印一次，避免硬件模式错误时持续占用USB带宽。 */
-    uint8_t timing_mismatch_logged = 0U;
 
     (void)argument;
     /* 先让ENET/lwIP建立稳定链路，再启动ADC时钟和采样。 */
@@ -412,6 +428,7 @@ static void app_ads1278_task(void *argument)
      */
     status = bsp_ads1278_init();
     if(BSP_ADS1278_OK != status) {
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
         length = snprintf(line,
                           sizeof(line),
                           "[ADS1278] 初始化失败，状态=%d\r\n",
@@ -422,15 +439,17 @@ static void app_ads1278_task(void *argument)
                            (uint16_t)(sizeof(line) - 1U);
             (void)usb_debug_write((const uint8_t *)line, write_length);
         }
+#endif
         bsp_led_error_on();
         vTaskDelete(NULL);
         return;
     }
 
     /*
-     * 先报告静态初始化成功并给USB任务一次发送机会，再打开首帧EXTI+DMA。
-     * 若随后仍发生硬件异常，串口最后一条日志可以明确卡点位于采样启动阶段。
+     * 先给USB任务一次发送机会，再打开首帧EXTI+DMA。若随后仍发生硬件异常，
+     * 串口最后一条日志可以明确卡点位于采样启动阶段。
      */
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
     length = snprintf(line,
                       sizeof(line),
                       "[ADS1278] PLL2、SPI1、DMA和EXTI静态初始化完成，"
@@ -441,24 +460,21 @@ static void app_ads1278_task(void *argument)
                        (uint16_t)(sizeof(line) - 1U);
         (void)usb_debug_write((const uint8_t *)line, write_length);
     }
+#endif
     vTaskDelay(pdMS_TO_TICKS(200U));
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
     last_frame_tick = xTaskGetTickCount();
+#endif
     (void)bsp_ads1278_request_frame();
 
     while(1) {
         now = xTaskGetTickCount();
 
-        /*
-         * Note 2: 每个任务周期先处理驱动提出的故障同步重建请求。普通旧帧
-         * 和真实跨帧只丢弃并等待下一DRDY，不发送SYNC；只有DMA硬错误或
-         * DRDY持续静默满50ms时才在任务上下文重建同步。DRDY中断本身只
-         * 负责启动已准备完成的SPI事务或标记正在读取的跨帧事务无效。
-         */
-        (void)bsp_ads1278_service(
-            (uint32_t)(now * (TickType_t)portTICK_PERIOD_MS));
         status = bsp_ads1278_get_latest_frame(&frame);
         if(BSP_ADS1278_OK == status) {
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
             last_frame_tick = now;
+#endif
             /* 任务周期快于新帧时不重复写入同一个sequence。 */
             if(frame.sequence != last_sequence) {
                 last_sequence = frame.sequence;
@@ -466,7 +482,8 @@ static void app_ads1278_task(void *argument)
                     &frame,
                     (uint32_t)(now * (TickType_t)portTICK_PERIOD_MS));
 
-#if (APP_TASK_ADS1278_CHANNEL_LOG_ENABLE != 0U)
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (APP_TASK_ADS1278_CHANNEL_LOG_ENABLE != 0U))
                 /*
                  * 只对最新的新帧做限频打印；采样和SDRAM缓存不等待串口输出。
                  * TickType_t无符号回绕减法仍可正确计算经过时间。
@@ -520,6 +537,7 @@ static void app_ads1278_task(void *argument)
                        ((now - last_recover_tick) >= pdMS_TO_TICKS(200U))) {
                         bsp_ads1278_recover_stalled();
                         last_recover_tick = now;
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
                         stall_recover_count++;
                         length = snprintf(
                             line, sizeof(line),
@@ -541,6 +559,7 @@ static void app_ads1278_task(void *argument)
                             (void)usb_debug_write((const uint8_t *)line,
                                                   write_length);
                         }
+#endif
                     }
                     busy_no_progress_tick = 0U;
                 }
@@ -548,12 +567,12 @@ static void app_ads1278_task(void *argument)
                 busy_no_progress_tick = 0U;
             }
 
+#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
             /*
              * 连续1秒没有有效帧时输出一次完整启动现场。正常500ms通道日志
              * 持续更新时不会进入此分支，避免额外占用USB发送带宽。
              */
-            if((0U == timing_mismatch_logged) &&
-               ((now - last_frame_tick) >= pdMS_TO_TICKS(1000U)) &&
+            if(((now - last_frame_tick) >= pdMS_TO_TICKS(1000U)) &&
                ((now - last_wait_diag_tick) >= pdMS_TO_TICKS(1000U))) {
                 bsp_ads1278_dma_diag_t wait_diag;
 
@@ -562,26 +581,18 @@ static void app_ads1278_task(void *argument)
                 length = snprintf(
                     line, sizeof(line),
                     "[ADS1278][等待帧] DRDY就绪=%u busy=%u armed=%u discard=%u "
-                    "invalid=%u 时序锁存=%u 同步待处理=%u start=%lu "
-                    "RX剩余=%lu TX剩余=%lu "
-                    "SPI_STAT=0x%08lX DMA错误=0x%02X 拒绝=%lu 全零拒绝=%lu "
-                    "静默恢复=%lu 同步重建=%lu\r\n",
+                    "invalid=%u start=%lu RX剩余=%lu TX剩余=%lu "
+                    "SPI_STAT=0x%08lX DMA错误=0x%02X\r\n",
                     (unsigned int)bsp_ads1278_data_ready(),
                     (unsigned int)wait_diag.busy,
                     (unsigned int)wait_diag.armed,
                     (unsigned int)wait_diag.discard_frame,
                     (unsigned int)wait_diag.frame_invalid,
-                    (unsigned int)wait_diag.timing_mismatch_latched,
-                    (unsigned int)wait_diag.resync_pending,
                     (unsigned long)wait_diag.start_count,
                     (unsigned long)wait_diag.rx_remaining,
                     (unsigned long)wait_diag.tx_remaining,
                     (unsigned long)wait_diag.spi_status,
-                    (unsigned int)wait_diag.error_flags,
-                    (unsigned long)wait_diag.frame_reject_count,
-                    (unsigned long)wait_diag.all_zero_reject_count,
-                    (unsigned long)wait_diag.silence_recover_count,
-                    (unsigned long)wait_diag.resync_count);
+                    (unsigned int)wait_diag.error_flags);
                 if(length > 0) {
                     write_length = ((uint32_t)length < sizeof(line)) ?
                                    (uint16_t)length :
@@ -589,50 +600,58 @@ static void app_ads1278_task(void *argument)
                     (void)usb_debug_write((const uint8_t *)line, write_length);
                 }
             }
+#endif
         }
 
-#if (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U)
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U))
         /*
-         * 跨帧累计始终保留，但串口最多每5秒汇总一次，避免高频异常日志
-         * 与每500ms的16通道长日志交叉写入USB发送缓冲。日志同时输出
-         * 本次间隔内的新增次数与平均每秒速率，便于判断当前丢帧水平：
-         * 速率接近0说明跨帧只是偶发；速率持续较高说明读取启动延迟
-         * 偏大，需要示波器/逻辑分析仪定位。
+         * 连续采集健康诊断行，每5秒固定输出一次。字段构成采集漏斗：
+         * DRDY(边沿总数)→启动(SPI会话启动数)→发布(帧号=成功发布数)→帧率。
+         * 差值判读：DRDY-启动=预装未就绪/EXTI关闭期间错过的边沿；
+         * 启动-发布=丢弃读取+跨帧作废；帧率与52.734k差值=总丢帧。
+         * 跨帧(+增量)每次代表一次读取跨越下一DRDY（FR3下代价1~2帧）；
+         * 同步重建应≈0（仅DMA硬错误/静默自愈才增长）；一致性/拒绝/
+         * 全零为三道撕帧过滤累计。缓冲区溢出：乒乓+最新帧语义无队列，
+         * 不存在溢出口径，发布帧全部可被应用抽走。
          */
         {
-            uint32_t overrun_count = bsp_ads1278_dma_overrun_count();
-            if((overrun_count != last_overrun_count) &&
-               ((now - last_overrun_log_tick) >=
-                pdMS_TO_TICKS(APP_TASK_ADS1278_OVERRUN_LOG_PERIOD_MS))) {
+            if((now - last_overrun_log_tick) >=
+               pdMS_TO_TICKS(APP_TASK_ADS1278_OVERRUN_LOG_PERIOD_MS)) {
                 bsp_ads1278_dma_diag_t dma_diag;
                 uint32_t elapsed_ms;
+                uint32_t overrun_count = bsp_ads1278_dma_overrun_count();
                 uint32_t overrun_delta;
                 uint32_t overrun_rate;
+                uint32_t sequence_delta;
+                uint32_t sequence_rate;
 
                 elapsed_ms = (uint32_t)(now - last_overrun_log_tick) *
                              (uint32_t)portTICK_PERIOD_MS;
                 overrun_delta = overrun_count - last_logged_overrun;
                 overrun_rate = (0U != elapsed_ms) ?
                                ((overrun_delta * 1000U) / elapsed_ms) : 0U;
+                sequence_delta = last_sequence - last_overrun_sequence;
+                sequence_rate = (0U != elapsed_ms) ?
+                                ((sequence_delta * 1000U) / elapsed_ms) : 0U;
 
                 last_overrun_count = overrun_count;
                 last_logged_overrun = overrun_count;
+                last_overrun_sequence = last_sequence;
                 last_overrun_log_tick = now;
                 bsp_ads1278_get_dma_diag(&dma_diag);
                 length = snprintf(line,
                                   sizeof(line),
-                                  "[ADS1278][帧内DRDY] 新增=%lu 速率=%lu/s 累计=%lu "
-                                  "已丢弃=%lu 连续=%lu 锁存=%u RX剩余=%lu "
-                                  "TX剩余=%lu SPI_STAT=0x%08lX\r\n",
+                                  "[ADS1278][跨帧] 帧率=%lu/s 启动=%lu "
+                                  "发布=%lu 跨帧=%lu(+%lu,速率%lu/s) "
+                                  "DMA错误=%lu\r\n",
+                                  (unsigned long)sequence_rate,
+                                  (unsigned long)dma_diag.start_count,
+                                  (unsigned long)last_sequence,
+                                  (unsigned long)overrun_count,
                                   (unsigned long)overrun_delta,
                                   (unsigned long)overrun_rate,
-                                  (unsigned long)overrun_count,
-                                  (unsigned long)dma_diag.invalid_frame_drop_count,
-                                  (unsigned long)dma_diag.consecutive_overrun_count,
-                                  (unsigned int)dma_diag.timing_mismatch_latched,
-                                  (unsigned long)dma_diag.overrun_rx_remaining,
-                                  (unsigned long)dma_diag.overrun_tx_remaining,
-                                  (unsigned long)dma_diag.overrun_spi_status);
+                                  (unsigned long)bsp_ads1278_dma_error_count());
                 if(length > 0) {
                     write_length = ((uint32_t)length < sizeof(line)) ?
                                    (uint16_t)length :
@@ -642,33 +661,6 @@ static void app_ads1278_task(void *argument)
             }
         }
 #endif
-
-        /*
-         * Note 3: 两片菊花链固定需要384个SCLK。若连续多个事务都在DMA忙
-         * 期间收到下一次DRDY，说明实装转换模式的周期短于串行读取时间，
-         * 驱动已停止采集和发布帧。该问题必须核对两片MODE[1:0]和CLKDIV电平，
-         * 不能依赖软件重试或SYNC掩盖。
-         */
-        if(0U == timing_mismatch_logged) {
-            bsp_ads1278_dma_diag_t timing_diag;
-
-            bsp_ads1278_get_dma_diag(&timing_diag);
-            if(0U != timing_diag.timing_mismatch_latched) {
-                timing_mismatch_logged = 1U;
-                length = snprintf(
-                    line,
-                    sizeof(line),
-                    "[ADS1278][配置不匹配] 连续帧内DRDY=%lu，驱动已停止采集；"
-                    "16通道需384个SCLK，请核对两片MODE[1:0]=01、CLKDIV=1\r\n",
-                    (unsigned long)timing_diag.consecutive_overrun_count);
-                if(length > 0) {
-                    write_length = ((uint32_t)length < sizeof(line)) ?
-                                   (uint16_t)length :
-                                   (uint16_t)(sizeof(line) - 1U);
-                    (void)usb_debug_write((const uint8_t *)line, write_length);
-                }
-            }
-        }
 
         vTaskDelay(pdMS_TO_TICKS(APP_TASK_ADC_CAPTURE_PERIOD_MS));
     }

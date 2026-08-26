@@ -17,11 +17,10 @@
 extern "C" {                                  /* 允许本C接口被C++工程直接链接。 */
 #endif
 
-/* ======================== 硬件设计约束（需实板核对） ========================
+/* ======================== 硬件实装状态 ========================
  * - 两片ADS1278共用27MHz CLK、SCLK、SYNC#和DRDY#；
  * - 两片器件的FORMAT[2:0]均为001，SPI/TDM Fixed；
- * - 设计目标为MODE[1:0]=01（High-Resolution）、CLKDIV=1；
- *   软件无法读取这些绑带引脚，必须结合DRDY周期或直接测量引脚确认；
+ * - MODE[1:0]=01，High-Resolution，CLKDIV=1；
  * - PWDN1#~PWDN8#全部拉高，16路通道全部启用；
  * - ADS1278-2 DOUT1接ADS1278-1 DIN，MCU从ADS1278-1 DOUT1读取；
  * - 每帧包含16通道×24bit，共48字节。
@@ -34,10 +33,13 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_SPI_CLOCK_SOURCE     RCU_SPISRC_PLL2P
 #define BSP_ADS1278_CONFIG_SPI_PRESCALE         SPI_PSC_2
 #define BSP_ADS1278_CONFIG_SPI_GPIO_AF          GPIO_AF_5
-#define BSP_ADS1278_CONFIG_SPI_DATA_SIZE         SPI_DATASIZE_8BIT
+#define BSP_ADS1278_CONFIG_SPI_DATA_SIZE         SPI_DATASIZE_24BIT
 
-/* 两片ADS1278的FORMAT设计值为001；该宏用于声明硬件约束，MCU不能运行时改写。 */
+/* 两片ADS1278的FORMAT由板上电阻固定为001；该宏用于声明硬件约束，MCU不能运行时改写。 */
 #define BSP_ADS1278_CONFIG_FORMAT_BITS           0x01U
+
+/* 1=DMA完成后立即预装下一帧，每个真实DRDY下降沿连续采集。 */
+#define BSP_ADS1278_CONFIG_FREE_RUN_ENABLE       1U
 
 /*
  * GD32H7主机接收采样时钟延迟：MRXD=N表示N+1个延迟单元。
@@ -56,29 +58,12 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_DRDY_SETUP_LOOPS      64U
 
 /*
- * 整帧合理性过滤：菊花链位错位/跨转换撕裂帧在实板表现为大量通道同时
- * 跳到接近±满量程的规则化大数。单帧内超过该通道数的码值绝对值高于
- * 门限时整帧丢弃并计诊断，不交付应用。
+ * armed等待真实DRDY下降沿时的电平轮询兜底迭代次数上限。按600MHz主频、
+ * 每次迭代约10个周期估算，3000次约50us，覆盖高分辨率模式18.96us转换
+ * 周期的两倍以上。正常时DRDY ISR会在数个周期内启动读取，轮询立即退出；
+ * 仅当下降沿丢失（armed=1且电平已变低）时才会轮询到电平变低并直接启动。
  */
-#define BSP_ADS1278_CONFIG_FRAME_REJECT_CHANNELS  12U
-/* 单通道判定门限0x780000约折合2344mV（满量程2500mV的93.75%）。 */
-#define BSP_ADS1278_CONFIG_FRAME_REJECT_CODE      0x00780000UL
-/*
- * DRDY静默自愈超时，固定单位为毫秒。armed等待期间DRDY#持续为高达到
- * 该时间后，驱动才允许补发一次SYNC#脉冲重启数字滤波器。该判定必须
- * 使用真实系统时间，不能使用service()调用次数；否则任务高频轮询会把
- * 50次误判成不足1ms，并持续复位数字滤波器，导致DRDY永远不能产生。
- */
-#define BSP_ADS1278_CONFIG_SILENCE_RECOVER_MS     50U
-
-/*
- * 连续出现该次数的“DMA忙期间DRDY下降沿”后，锁存为硬件模式/吞吐不匹配。
- * 两片ADS1278菊花链一帧固定需要384个SCLK；若实装模式使转换周期短于
- * 384位读取时间，任何软件重试都无法得到完整帧。锁存后驱动停止
- * DRDY中断、SPI和DMA，并停止向应用发布可能发生通道错位的数据。
- */
-#define BSP_ADS1278_CONFIG_TIMING_MISMATCH_LIMIT   8U
-
+#define BSP_ADS1278_CONFIG_DRDY_LEVEL_POLL_LOOPS  3000U
 /* 菊花链时钟和末端数据输出：PB10/SPI1_SCK、PC2/SPI1_MISO。 */
 #define BSP_ADS1278_CONFIG_SCLK_PORT            GPIOB
 #define BSP_ADS1278_CONFIG_SCLK_PIN             GPIO_PIN_10
@@ -96,10 +81,9 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_DRDY_CLOCK           RCU_GPIOE
 
 /*
- * SPI1 DMA资源固定分配：DMA0_CH3接收ADC码，DMA0_CH2发送48个
- * 8位零值。RX在DRDY前使能，TX只预装参数；DRDY中断先使能
- * TX DMA向发送FIFO装入首字节，再执行MSTART开始移位。两通道
- * 均为实际占用，其他模块不得重复使用。
+ * SPI1 DMA资源固定分配：DMA0_CH3接收ADC码。DMA0_CH2自CPU供数方案起
+ * 不再使能（仅保留计数配置供诊断读取），但仍是核心板公共DMA资源中的
+ * 明确占用项，其他模块不得重复使用。
  */
 #define BSP_ADS1278_CONFIG_DMA                   DMA0
 #define BSP_ADS1278_CONFIG_DMA_CLOCK             RCU_DMA0
@@ -118,13 +102,11 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 
 /*
  * 中断内不调用FreeRTOS接口，可使用高于RTOS系统调用阈值的优先级。
- * DRDY中断必须高于DMA完成中断：当前27MHz读取384位需约14.22us，距离
- * 18.96us转换周期仅约4.74us。DRDY必须第一时间启动SPI；读取期间若下一
- * DRDY到达，也必须先标记frame_invalid，禁止DMA完成ISR清掉边沿后误发布
- * 跨转换混合帧。DRDY处理函数对RX=0的完成短窗口已有独立收尾路径。
+ * DMA完成中断必须高于DRDY：当384位已经搬完且下一次DRDY紧接着到达时，
+ * 应先发布并关闭上一帧，避免把“DMA完成中断尚未调度”误判成真实跨帧。
  */
 #define BSP_ADS1278_CONFIG_DMA_IRQ_PRIORITY      2U
-#define BSP_ADS1278_CONFIG_DRDY_IRQ_PRIORITY     1U
+#define BSP_ADS1278_CONFIG_DRDY_IRQ_PRIORITY     3U
 
 /*
  * PLL2：25MHz HXTAL / 5 × 54 / 5 = 54MHz PLL2P。
@@ -153,7 +135,7 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CHANNEL_COUNT                16U    /* 双片合计通道数：2×8。 */
 #define BSP_ADS1278_BYTES_PER_CHANNEL            3U     /* 每通道24bit，即3字节。 */
 #define BSP_ADS1278_FRAME_BYTES                  48U    /* 每帧长度：16×3=48字节。 */
-#define BSP_ADS1278_SPI_TRANSFER_COUNT           BSP_ADS1278_FRAME_BYTES /* DMA按8bit搬运，共48次。 */
+#define BSP_ADS1278_SPI_FRAME_COUNT              BSP_ADS1278_CHANNEL_COUNT /* 16个24bit SPI帧。 */
 
 /*! \brief ADS1278驱动接口统一返回状态。 */
 typedef enum
@@ -192,23 +174,15 @@ typedef struct
     uint8_t has_frame;                         /* 至少成功完成过一帧。 */
     uint8_t error_flags;                       /* bit0=FEE bit1=SDE bit2=TAE。 */
     uint8_t discard_frame;                     /* 当前DMA为清除旧DRDY的丢弃帧。 */
-    uint8_t frame_invalid;                     /* 当前DMA已在48字节完成前检测到新DRDY下降沿。 */
-    uint8_t resync_pending;                     /* 等待任务上下文发送SYNC并重建DMA。 */
-    uint8_t timing_mismatch_latched;            /* 连续帧内DRDY已锁存为模式/吞吐不匹配。 */
-    uint32_t rx_remaining;                     /* RX DMA尚未搬运的8bit字节数，完整帧初值为48。 */
-    uint32_t tx_remaining;                     /* TX DMA尚未写入FIFO的8bit字节数，完整帧初值为48。 */
+    uint8_t frame_invalid;                     /* 当前DMA已经检测到跨帧。 */
+    uint32_t rx_remaining;                     /* RX DMA尚未搬运的24bit字数。 */
+    uint32_t tx_remaining;                     /* TX DMA尚未写入FIFO的字数。 */
     uint32_t spi_status;                       /* SPI_STAT寄存器原始值。 */
     uint32_t spi_curcnum;                      /* SPI_CTL1[15:0]当前会话剩余计数。 */
     uint32_t start_count;                      /* SPI DMA统一启动函数累计执行次数。 */
-    uint32_t overrun_rx_remaining;             /* 最近一次帧内DRDY瞬间的RX剩余字节数。 */
-    uint32_t overrun_tx_remaining;             /* 最近一次帧内DRDY瞬间的TX剩余字节数。 */
-    uint32_t overrun_spi_status;               /* 最近一次帧内DRDY瞬间的SPI状态。 */
-    uint32_t invalid_frame_drop_count;          /* 因帧内DRDY而确认丢弃的完整事务数。 */
-    uint32_t consecutive_overrun_count;         /* 当前连续帧内DRDY事务数；有效帧发布后清零。 */
-    uint32_t frame_reject_count;               /* 整帧合理性过滤累计丢弃帧数。 */
-    uint32_t all_zero_reject_count;             /* 16通道全零伪帧累计丢弃数。 */
-    uint32_t silence_recover_count;            /* DRDY静默自愈累计SYNC脉冲数。 */
-    uint32_t resync_count;                     /* DMA硬错误/DRDY静默同步重建累计次数。 */
+    uint32_t overrun_rx_remaining;             /* 最近一次跨帧瞬间的RX剩余数。 */
+    uint32_t overrun_tx_remaining;             /* 最近一次跨帧瞬间的TX剩余数。 */
+    uint32_t overrun_spi_status;               /* 最近一次跨帧瞬间的SPI状态。 */
 } bsp_ads1278_dma_diag_t;
 
 /*
@@ -309,17 +283,6 @@ bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame);
     \retval     1U 已装载新请求；0U 当前请求尚未完成或驱动未初始化
 */
 uint8_t bsp_ads1278_request_frame(void);
-
-/*!
-    \brief      处理ADS1278同步重建与DRDY边沿异常
-    \details    DMA硬错误或DRDY长时间静默时，在任务上下文发送SYNC并重新
-                预装DMA；旧帧和真实跨帧只等待下一DRDY，不触发SYNC。正常
-                DRDY边沿仍由EXTI直接启动MSTART。静默恢复依据now_ms计算
-                真实经过时间，不依赖本函数调用频率。
-    \param[in]  now_ms 当前单调递增系统时间，固定单位为毫秒，允许回绕
-    \retval     1U 本次完成了同步重建；0U 当前无需处理
-*/
-uint8_t bsp_ads1278_service(uint32_t now_ms);
 
 /*! \brief 获取DRDY到来时上一帧仍未完成的累计次数。 */
 uint32_t bsp_ads1278_dma_overrun_count(void);

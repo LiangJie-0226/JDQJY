@@ -97,6 +97,8 @@ static volatile uint8_t s_ads1278_dma_has_frame;
 static volatile uint8_t s_ads1278_dma_discard_frame;
 /* 当前完整读取期间再次出现DRDY时置1，禁止发布已经跨帧的数据。 */
 static volatile uint8_t s_ads1278_dma_frame_invalid;
+/* 跨帧或DMA错误后置1，由任务上下文完整复位SPI并重建通道边界。 */
+static volatile uint8_t s_ads1278_hard_recover_pending;
 /* 统一启动函数累计执行次数，用于区分“未触发”和“启动后未搬运”。 */
 static volatile uint32_t s_ads1278_dma_start_count;
 static volatile uint32_t s_ads1278_dma_overrun;
@@ -646,6 +648,7 @@ bsp_ads1278_status_t bsp_ads1278_init(void)
     s_ads1278_dma_has_frame = 0U;
     s_ads1278_dma_discard_frame = 0U;
     s_ads1278_dma_frame_invalid = 0U;
+    s_ads1278_hard_recover_pending = 0U;
     s_ads1278_dma_overrun = 0U;
     s_ads1278_dma_error = 0U;
     s_ads1278_overrun_rx_remaining = 0U;
@@ -755,9 +758,15 @@ void bsp_ads1278_drdy_irq_handler(void)
                 s_ads1278_diag.spi_status = SPI_STAT(BSP_ADS1278_CONFIG_SPI);
             }
 
-            /* 当前中断就是下一帧起点，轻量转装后立即用本边沿启动。 */
-            bsp_ads1278_dma_arm_lite((uint8_t)(completed_index ^ 1U));
-            bsp_ads1278_start_armed_transfer();
+            if(0U != publish_frame) {
+                /* 当前中断就是下一帧起点，轻量转装后立即用本边沿启动。 */
+                bsp_ads1278_dma_arm_lite((uint8_t)(completed_index ^ 1U));
+                bsp_ads1278_start_armed_transfer();
+            } else {
+                /* 普通跨帧只丢弃，当前真实边沿直接作为下一帧起点。 */
+                bsp_ads1278_dma_arm_lite((uint8_t)(completed_index ^ 1U));
+                bsp_ads1278_start_armed_transfer();
+            }
             return;
         }
 
@@ -839,12 +848,25 @@ void bsp_ads1278_dma_rx_irq_handler(void)
             s_ads1278_dma_error++;
         }
 
-        /*
-         * 无论上一帧发布还是丢弃，都立即预装另一缓冲并等待下一次真实
-         * DRDY。禁止从当前低电平中段追读，否则14.18us读取会再次跨帧。
-         */
-        bsp_ads1278_dma_arm_lite((uint8_t)(completed_index ^ 1U));
-        bsp_ads1278_resume_armed((0U != publish_frame) ? 0U : 1U);
+        if(0U != publish_frame) {
+            /* 正常帧保持轻量乒乓重装，不影响52.7kSPS连续路径。 */
+            bsp_ads1278_dma_arm_lite((uint8_t)(completed_index ^ 1U));
+            bsp_ads1278_resume_armed(0U);
+        } else if(0U != has_error) {
+            /*
+             * DMA硬错误可能留下24位TX/RX FIFO残字，必须由任务执行完整
+             * SPI/SYNC边界重建，防止通道发生永久循环移位。
+             */
+            dma_channel_disable(BSP_ADS1278_CONFIG_DMA,
+                                BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+            s_ads1278_dma_busy = 0U;
+            s_ads1278_dma_armed = 0U;
+            s_ads1278_hard_recover_pending = 1U;
+        } else {
+            /* 普通跨帧/丢弃不复位数字滤波器，轻量重装后追到下一真实边沿。 */
+            bsp_ads1278_dma_arm_lite((uint8_t)(completed_index ^ 1U));
+            bsp_ads1278_resume_armed(1U);
+        }
         return;
     }
 
@@ -855,7 +877,8 @@ void bsp_ads1278_dma_rx_irq_handler(void)
         exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
         spi_master_transfer_start(BSP_ADS1278_CONFIG_SPI, SPI_TRANS_IDLE);
         s_ads1278_dma_busy = 0U;
-        bsp_ads1278_recover_after_invalid_frame(s_ads1278_dma_write_index);
+        s_ads1278_dma_armed = 0U;
+        s_ads1278_hard_recover_pending = 1U;
     }
 }
 
@@ -996,13 +1019,20 @@ bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame)
             s_ads1278_diag.phase = BSP_ADS1278_DIAG_PHASE_NONE;
             s_ads1278_diag.byte_index = BSP_ADS1278_FRAME_BYTES;
             s_ads1278_diag.spi_status = SPI_STAT(BSP_ADS1278_CONFIG_SPI);
+            bsp_ads1278_dma_arm_lite(
+                (uint8_t)(s_ads1278_dma_write_index ^ 1U));
+            bsp_ads1278_resume_armed(0U);
         } else if(0U != dma_error_flags) {
             s_ads1278_dma_error++;
+            s_ads1278_dma_busy = 0U;
+            s_ads1278_dma_armed = 0U;
+            s_ads1278_hard_recover_pending = 1U;
+        } else {
+            /* FTF遗漏但无DMA硬错误：按普通跨帧处理，不发送SYNC。 */
+            bsp_ads1278_dma_arm_lite(
+                (uint8_t)(s_ads1278_dma_write_index ^ 1U));
+            bsp_ads1278_resume_armed(1U);
         }
-        /* FTF中断遗漏时任务侧同样恢复连续预装，不从DRDY低电平追读。 */
-        bsp_ads1278_dma_arm_lite(
-            (uint8_t)(s_ads1278_dma_write_index ^ 1U));
-        bsp_ads1278_resume_armed(1U);
     }
     if(0U == primask) {
         __enable_irq();
@@ -1057,6 +1087,18 @@ uint32_t bsp_ads1278_dma_overrun_count(void)
 uint32_t bsp_ads1278_dma_error_count(void)
 {
     return s_ads1278_dma_error;
+}
+
+uint8_t bsp_ads1278_service(void)
+{
+    if((0U == s_ads1278_initialized) ||
+       (0U == s_ads1278_hard_recover_pending) ||
+       (0U != s_ads1278_dma_busy)) {
+        return 0U;
+    }
+
+    bsp_ads1278_recover_stalled();
+    return 1U;
 }
 
 void bsp_ads1278_get_dma_diag(bsp_ads1278_dma_diag_t *diag)
@@ -1142,6 +1184,7 @@ void bsp_ads1278_recover_stalled(void)
     s_ads1278_dma_armed = 0U;
     s_ads1278_dma_frame_invalid = 0U;
     s_ads1278_dma_discard_frame = 0U;
+    s_ads1278_hard_recover_pending = 0U;
     buffer_index = s_ads1278_dma_write_index;
 
     /*
@@ -1153,12 +1196,18 @@ void bsp_ads1278_recover_stalled(void)
     bsp_ads1278_spi_init();
     spi_dma_enable(BSP_ADS1278_CONFIG_SPI, SPI_DMA_RECEIVE);
     spi_dma_enable(BSP_ADS1278_CONFIG_SPI, SPI_DMA_TRANSMIT);
+    /* SPI FIFO清空后同步两片数字滤波器，重新定义CH1帧起点。 */
+    bsp_ads1278_sync();
+    bsp_ads1278_dma_arm(buffer_index);
+    s_ads1278_dma_frame_invalid = 0U;
+    s_ads1278_dma_discard_frame = 0U;
+    exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+    exti_interrupt_enable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+    __DSB();
+
     if(0U == primask) {
         __enable_irq();
     }
-
-    /* 重新预装，并按DRDY电平决定丢弃或等待新下降沿。 */
-    bsp_ads1278_recover_after_invalid_frame(buffer_index);
 }
 
 /*!

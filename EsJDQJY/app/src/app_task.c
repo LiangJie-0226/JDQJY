@@ -470,6 +470,8 @@ static void app_ads1278_task(void *argument)
     while(1) {
         now = xTaskGetTickCount();
 
+        /* 跨帧或DMA错误后的SPI/FIFO/SYNC边界重建只能在任务上下文执行。 */
+        (void)bsp_ads1278_service();
         status = bsp_ads1278_get_latest_frame(&frame);
         if(BSP_ADS1278_OK == status) {
 #if (APP_TASK_ADS1278_LOG_ENABLE != 0U)

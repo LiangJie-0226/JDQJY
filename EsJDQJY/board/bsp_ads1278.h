@@ -284,6 +284,12 @@ bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame);
 */
 uint8_t bsp_ads1278_request_frame(void);
 
+/*!
+    \brief      在任务上下文处理跨帧/DMA错误后的SPI边界重建
+    \retval     1U 本次执行了恢复；0U 当前没有待处理恢复
+*/
+uint8_t bsp_ads1278_service(void);
+
 /*! \brief 获取DRDY到来时上一帧仍未完成的累计次数。 */
 uint32_t bsp_ads1278_dma_overrun_count(void);
 

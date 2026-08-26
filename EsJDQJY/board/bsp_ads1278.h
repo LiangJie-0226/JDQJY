@@ -183,6 +183,20 @@ typedef struct
     uint32_t overrun_rx_remaining;             /* 最近一次跨帧瞬间的RX剩余数。 */
     uint32_t overrun_tx_remaining;             /* 最近一次跨帧瞬间的TX剩余数。 */
     uint32_t overrun_spi_status;               /* 最近一次跨帧瞬间的SPI状态。 */
+    uint32_t dma_fee_count;                    /* DMA FIFO异常累计次数。 */
+    uint32_t dma_sde_count;                    /* DMA单数据模式异常累计次数。 */
+    uint32_t dma_tae_count;                    /* DMA传输访问错误累计次数。 */
+    uint8_t tae_snapshot_valid;                /* 已锁存首次TAE原始现场。 */
+    uint32_t tae_chctl;                        /* TAE时DMA CH3控制寄存器。 */
+    uint32_t tae_chcnt;                        /* TAE时DMA CH3剩余计数。 */
+    uint32_t tae_paddr;                        /* TAE时DMA外设地址。 */
+    uint32_t tae_maddr;                        /* TAE时DMA存储器地址。 */
+    uint32_t tae_chfctl;                       /* TAE时DMA FIFO控制寄存器。 */
+    uint32_t tae_dmamux;                       /* TAE时DMAMUX CH3配置。 */
+    uint32_t tae_spi_ctl0;                     /* TAE时SPI CTL0。 */
+    uint32_t tae_spi_cfg0;                     /* TAE时SPI CFG0。 */
+    uint32_t tae_spi_status;                   /* TAE时SPI STAT。 */
+    uint32_t tae_spi_cnum;                     /* TAE时SPI会话剩余计数。 */
 } bsp_ads1278_dma_diag_t;
 
 /*

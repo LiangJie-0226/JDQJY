@@ -107,16 +107,16 @@ void app_tasks_create(void)
 
     /* 三种继电器试验在独立任务执行，任何业务延时都不会阻塞网络和USB。 */
     if(relay_test_ready != 0U) {
-        // create_status = xTaskCreate(app_relay_test_task,
-        //                             "relay_test",
-        //                             APP_TASK_RELAY_TEST_STACK_SIZE,
-        //                             NULL,
-        //                             APP_TASK_RELAY_TEST_PRIORITY,
-        //                             NULL);
-        // if(create_status != pdPASS) {
-        //     s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
-        //     bsp_led_error_on();
-        // }
+        create_status = xTaskCreate(app_relay_test_task,
+                                    "relay_test",
+                                    APP_TASK_RELAY_TEST_STACK_SIZE,
+                                    NULL,
+                                    APP_TASK_RELAY_TEST_PRIORITY,
+                                    NULL);
+        if(create_status != pdPASS) {
+            s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
+            bsp_led_error_on();
+        }
     }
 
     create_status = xTaskCreate(app_usb_task, "usb_task", APP_TASK_USB_STACK_SIZE, NULL, APP_TASK_USB_PRIORITY, NULL);
@@ -145,16 +145,16 @@ void app_tasks_create(void)
     }
 
     /* AMC131M02隔离双通道线圈监测任务。 */
-    // create_status = xTaskCreate(app_amc131m02_task,
-    //                             "amc131m02",
-    //                             APP_TASK_AMC131M02_STACK_SIZE,
-    //                             NULL,
-    //                             APP_TASK_AMC131M02_PRIORITY,
-    //                             NULL);
-    // if(create_status != pdPASS) {
-    //     s_task_create_error_mask |= APP_TASK_CREATE_ERROR_AMC131M02;
-    //     bsp_led_error_on();
-    // }
+    create_status = xTaskCreate(app_amc131m02_task,
+                                "amc131m02",
+                                APP_TASK_AMC131M02_STACK_SIZE,
+                                NULL,
+                                APP_TASK_AMC131M02_PRIORITY,
+                                NULL);
+    if(create_status != pdPASS) {
+        s_task_create_error_mask |= APP_TASK_CREATE_ERROR_AMC131M02;
+        bsp_led_error_on();
+    }
 
     /* 在调度器启动前保存剩余堆空间，供USB启动日志判断任务是否因内存不足失败。 */
     s_task_create_free_heap = xPortGetFreeHeapSize();
@@ -397,21 +397,16 @@ static void app_ads1278_task(void *argument)
      (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U))
     TickType_t last_overrun_log_tick = 0U;
 #endif
-#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
-    TickType_t last_frame_tick = 0U;
-    TickType_t last_wait_diag_tick = 0U;
-#endif
     TickType_t busy_no_progress_tick = 0U;
     TickType_t last_recover_tick = 0U;
     uint32_t last_sequence = 0U;
 #if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
      (APP_TASK_ADS1278_OVERRUN_LOG_ENABLE != 0U))
-    uint32_t last_overrun_count = 0U;
     uint32_t last_logged_overrun = 0U;
     uint32_t last_overrun_sequence = 0U;
 #endif
 #if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
-    uint32_t stall_recover_count = 0U;
+    uint8_t tae_snapshot_logged = 0U;
 #endif
     uint32_t last_busy_start_count = 0U;
     uint32_t last_busy_rx_remaining = 0U;
@@ -445,26 +440,8 @@ static void app_ads1278_task(void *argument)
         return;
     }
 
-    /*
-     * 先给USB任务一次发送机会，再打开首帧EXTI+DMA。若随后仍发生硬件异常，
-     * 串口最后一条日志可以明确卡点位于采样启动阶段。
-     */
-#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
-    length = snprintf(line,
-                      sizeof(line),
-                      "[ADS1278] PLL2、SPI1、DMA和EXTI静态初始化完成，"
-                      "200ms后请求首帧\r\n");
-    if(length > 0) {
-        write_length = ((uint32_t)length < sizeof(line)) ?
-                       (uint16_t)length :
-                       (uint16_t)(sizeof(line) - 1U);
-        (void)usb_debug_write((const uint8_t *)line, write_length);
-    }
-#endif
+    /* 给外设时钟和ADS1278数字滤波器预留稳定时间。 */
     vTaskDelay(pdMS_TO_TICKS(200U));
-#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
-    last_frame_tick = xTaskGetTickCount();
-#endif
     (void)bsp_ads1278_request_frame();
 
     while(1) {
@@ -473,10 +450,41 @@ static void app_ads1278_task(void *argument)
         /* 跨帧或DMA错误后的SPI/FIFO/SYNC边界重建只能在任务上下文执行。 */
         (void)bsp_ads1278_service();
         status = bsp_ads1278_get_latest_frame(&frame);
-        if(BSP_ADS1278_OK == status) {
+
 #if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
-            last_frame_tick = now;
+        if(0U == tae_snapshot_logged) {
+            bsp_ads1278_dma_diag_t tae_diag;
+
+            bsp_ads1278_get_dma_diag(&tae_diag);
+            if(0U != tae_diag.tae_snapshot_valid) {
+                tae_snapshot_logged = 1U;
+                length = snprintf(
+                    line, sizeof(line),
+                    "[ADS1278][TAE首现场] CHCTL=%08lX CNT=%lu P=%08lX M=%08lX "
+                    "FCTL=%08lX MUX=%08lX SPI_CTL0=%08lX CFG0=%08lX "
+                    "STAT=%08lX CNUM=%lu\r\n",
+                    (unsigned long)tae_diag.tae_chctl,
+                    (unsigned long)tae_diag.tae_chcnt,
+                    (unsigned long)tae_diag.tae_paddr,
+                    (unsigned long)tae_diag.tae_maddr,
+                    (unsigned long)tae_diag.tae_chfctl,
+                    (unsigned long)tae_diag.tae_dmamux,
+                    (unsigned long)tae_diag.tae_spi_ctl0,
+                    (unsigned long)tae_diag.tae_spi_cfg0,
+                    (unsigned long)tae_diag.tae_spi_status,
+                    (unsigned long)tae_diag.tae_spi_cnum);
+                if(length > 0) {
+                    write_length = ((uint32_t)length < sizeof(line)) ?
+                                   (uint16_t)length :
+                                   (uint16_t)(sizeof(line) - 1U);
+                    (void)usb_debug_write((const uint8_t *)line,
+                                          write_length);
+                }
+            }
+        }
 #endif
+
+        if(BSP_ADS1278_OK == status) {
             /* 任务周期快于新帧时不重复写入同一个sequence。 */
             if(frame.sequence != last_sequence) {
                 last_sequence = frame.sequence;
@@ -539,29 +547,6 @@ static void app_ads1278_task(void *argument)
                        ((now - last_recover_tick) >= pdMS_TO_TICKS(200U))) {
                         bsp_ads1278_recover_stalled();
                         last_recover_tick = now;
-#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
-                        stall_recover_count++;
-                        length = snprintf(
-                            line, sizeof(line),
-                            "[ADS1278][恢复] DMA事务20ms无进展 累计=%lu "
-                            "busy=%u armed=%u RX=%lu TX=%lu SPI=0x%08lX "
-                            "CNUM=%lu start=%lu\r\n",
-                            (unsigned long)stall_recover_count,
-                            (unsigned int)confirm_diag.busy,
-                            (unsigned int)confirm_diag.armed,
-                            (unsigned long)confirm_diag.rx_remaining,
-                            (unsigned long)confirm_diag.tx_remaining,
-                            (unsigned long)confirm_diag.spi_status,
-                            (unsigned long)confirm_diag.spi_curcnum,
-                            (unsigned long)confirm_diag.start_count);
-                        if(length > 0) {
-                            write_length = ((uint32_t)length < sizeof(line)) ?
-                                           (uint16_t)length :
-                                           (uint16_t)(sizeof(line) - 1U);
-                            (void)usb_debug_write((const uint8_t *)line,
-                                                  write_length);
-                        }
-#endif
                     }
                     busy_no_progress_tick = 0U;
                 }
@@ -569,40 +554,6 @@ static void app_ads1278_task(void *argument)
                 busy_no_progress_tick = 0U;
             }
 
-#if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
-            /*
-             * 连续1秒没有有效帧时输出一次完整启动现场。正常500ms通道日志
-             * 持续更新时不会进入此分支，避免额外占用USB发送带宽。
-             */
-            if(((now - last_frame_tick) >= pdMS_TO_TICKS(1000U)) &&
-               ((now - last_wait_diag_tick) >= pdMS_TO_TICKS(1000U))) {
-                bsp_ads1278_dma_diag_t wait_diag;
-
-                last_wait_diag_tick = now;
-                bsp_ads1278_get_dma_diag(&wait_diag);
-                length = snprintf(
-                    line, sizeof(line),
-                    "[ADS1278][等待帧] DRDY就绪=%u busy=%u armed=%u discard=%u "
-                    "invalid=%u start=%lu RX剩余=%lu TX剩余=%lu "
-                    "SPI_STAT=0x%08lX DMA错误=0x%02X\r\n",
-                    (unsigned int)bsp_ads1278_data_ready(),
-                    (unsigned int)wait_diag.busy,
-                    (unsigned int)wait_diag.armed,
-                    (unsigned int)wait_diag.discard_frame,
-                    (unsigned int)wait_diag.frame_invalid,
-                    (unsigned long)wait_diag.start_count,
-                    (unsigned long)wait_diag.rx_remaining,
-                    (unsigned long)wait_diag.tx_remaining,
-                    (unsigned long)wait_diag.spi_status,
-                    (unsigned int)wait_diag.error_flags);
-                if(length > 0) {
-                    write_length = ((uint32_t)length < sizeof(line)) ?
-                                   (uint16_t)length :
-                                   (uint16_t)(sizeof(line) - 1U);
-                    (void)usb_debug_write((const uint8_t *)line, write_length);
-                }
-            }
-#endif
         }
 
 #if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
@@ -637,7 +588,6 @@ static void app_ads1278_task(void *argument)
                 sequence_rate = (0U != elapsed_ms) ?
                                 ((sequence_delta * 1000U) / elapsed_ms) : 0U;
 
-                last_overrun_count = overrun_count;
                 last_logged_overrun = overrun_count;
                 last_overrun_sequence = last_sequence;
                 last_overrun_log_tick = now;
@@ -646,14 +596,17 @@ static void app_ads1278_task(void *argument)
                                   sizeof(line),
                                   "[ADS1278][跨帧] 帧率=%lu/s 启动=%lu "
                                   "发布=%lu 跨帧=%lu(+%lu,速率%lu/s) "
-                                  "DMA错误=%lu\r\n",
+                                  "DMA错误=%lu FEE=%lu SDE=%lu TAE=%lu\r\n",
                                   (unsigned long)sequence_rate,
                                   (unsigned long)dma_diag.start_count,
                                   (unsigned long)last_sequence,
                                   (unsigned long)overrun_count,
                                   (unsigned long)overrun_delta,
                                   (unsigned long)overrun_rate,
-                                  (unsigned long)bsp_ads1278_dma_error_count());
+                                  (unsigned long)bsp_ads1278_dma_error_count(),
+                                  (unsigned long)dma_diag.dma_fee_count,
+                                  (unsigned long)dma_diag.dma_sde_count,
+                                  (unsigned long)dma_diag.dma_tae_count);
                 if(length > 0) {
                     write_length = ((uint32_t)length < sizeof(line)) ?
                                    (uint16_t)length :

@@ -84,8 +84,14 @@ static bsp_ads1278_diag_t s_ads1278_diag;
  * DMA缓冲必须32字节对齐，避免Cache维护误伤相邻全局变量。
  * TX缓冲只含16个零值；RX使用乒乓缓冲，DMA永远不会覆盖最近正在复制的帧。
  */
-__ALIGNED(32) static uint32_t s_ads1278_dma_tx[BSP_ADS1278_SPI_FRAME_COUNT];
-__ALIGNED(32) static uint32_t s_ads1278_dma_rx[2U][BSP_ADS1278_SPI_FRAME_COUNT];
+/*
+ * Note 10: 临时放入Bus.sct的ADS1278_DMA(0x30007F00)做单变量A/B验证。
+ * 只改变DMA目标RAM，SPI、DMAMUX、传输宽度和数据格式保持不变。
+ */
+__ALIGNED(32) static uint32_t s_ads1278_dma_tx[BSP_ADS1278_SPI_FRAME_COUNT]
+    __attribute__((section(".ads1278_dma"), zero_init));
+__ALIGNED(32) static uint32_t s_ads1278_dma_rx[2U][BSP_ADS1278_SPI_FRAME_COUNT]
+    __attribute__((section(".ads1278_dma"), zero_init));
 
 /* 以下变量同时由中断和任务访问，必须使用volatile并在复制时建立临界区。 */
 static volatile uint8_t s_ads1278_dma_busy;
@@ -103,9 +109,24 @@ static volatile uint8_t s_ads1278_hard_recover_pending;
 static volatile uint32_t s_ads1278_dma_start_count;
 static volatile uint32_t s_ads1278_dma_overrun;
 static volatile uint32_t s_ads1278_dma_error;
+static volatile uint32_t s_ads1278_dma_fee_count;
+static volatile uint32_t s_ads1278_dma_sde_count;
+static volatile uint32_t s_ads1278_dma_tae_count;
 static volatile uint32_t s_ads1278_overrun_rx_remaining;
 static volatile uint32_t s_ads1278_overrun_tx_remaining;
 static volatile uint32_t s_ads1278_overrun_spi_status;
+/* 首次TAE快照一旦有效，恢复过程不再覆盖。 */
+static volatile uint8_t s_ads1278_tae_snapshot_valid;
+static volatile uint32_t s_ads1278_tae_chctl;
+static volatile uint32_t s_ads1278_tae_chcnt;
+static volatile uint32_t s_ads1278_tae_paddr;
+static volatile uint32_t s_ads1278_tae_maddr;
+static volatile uint32_t s_ads1278_tae_chfctl;
+static volatile uint32_t s_ads1278_tae_dmamux;
+static volatile uint32_t s_ads1278_tae_spi_ctl0;
+static volatile uint32_t s_ads1278_tae_spi_cfg0;
+static volatile uint32_t s_ads1278_tae_spi_status;
+static volatile uint32_t s_ads1278_tae_spi_cnum;
 
 /* 本文件内部辅助函数声明，不暴露给应用层。 */
 static bsp_ads1278_status_t bsp_ads1278_clock_init(void);
@@ -115,9 +136,52 @@ static void bsp_ads1278_dma_init(void);
 static void bsp_ads1278_exti_init(void);
 static void bsp_ads1278_dma_arm(uint8_t buffer_index);
 static void bsp_ads1278_dma_arm_lite(uint8_t buffer_index);
+static void bsp_ads1278_dma_rx_stop(void);
 static void bsp_ads1278_start_armed_transfer(void);
 static void bsp_ads1278_resume_armed(uint8_t discard_if_low);
 static void bsp_ads1278_recover_after_invalid_frame(uint8_t buffer_index);
+static void bsp_ads1278_count_dma_error(uint8_t error_flags);
+static void bsp_ads1278_capture_first_tae(void);
+
+/* error_flags: bit0=FEE、bit1=SDE、bit2=TAE。 */
+static void bsp_ads1278_count_dma_error(uint8_t error_flags)
+{
+    if(0U != (error_flags & 0x01U)) {
+        s_ads1278_dma_fee_count++;
+    }
+    if(0U != (error_flags & 0x02U)) {
+        s_ads1278_dma_sde_count++;
+    }
+    if(0U != (error_flags & 0x04U)) {
+        s_ads1278_dma_tae_count++;
+    }
+}
+
+/* Note 9: 必须在停DMA、清标志和复位SPI之前锁存TAE现场。 */
+static void bsp_ads1278_capture_first_tae(void)
+{
+    if(0U != s_ads1278_tae_snapshot_valid) {
+        return;
+    }
+
+    s_ads1278_tae_chctl = DMA_CHCTL(BSP_ADS1278_CONFIG_DMA,
+                                    BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    s_ads1278_tae_chcnt = DMA_CHCNT(BSP_ADS1278_CONFIG_DMA,
+                                    BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    s_ads1278_tae_paddr = DMA_CHPADDR(BSP_ADS1278_CONFIG_DMA,
+                                      BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    s_ads1278_tae_maddr = DMA_CHM0ADDR(BSP_ADS1278_CONFIG_DMA,
+                                       BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    s_ads1278_tae_chfctl = DMA_CHFCTL(BSP_ADS1278_CONFIG_DMA,
+                                      BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    s_ads1278_tae_dmamux = DMAMUX_RM_CH3CFG;
+    s_ads1278_tae_spi_ctl0 = SPI_CTL0(BSP_ADS1278_CONFIG_SPI);
+    s_ads1278_tae_spi_cfg0 = SPI_CFG0(BSP_ADS1278_CONFIG_SPI);
+    s_ads1278_tae_spi_status = SPI_STAT(BSP_ADS1278_CONFIG_SPI);
+    s_ads1278_tae_spi_cnum = SPI_CTL1(BSP_ADS1278_CONFIG_SPI) & 0xFFFFU;
+    __DMB();
+    s_ads1278_tae_snapshot_valid = 1U;
+}
 
 /*!
     \brief      配置ADS1278串行读取所需的SPI1内核时钟
@@ -327,13 +391,10 @@ static void bsp_ads1278_dma_init(void)
                               BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
                               &dma_init_struct);
 
-    /*
-     * 只启用RX整帧完成中断。DMA错误标志由任务侧诊断接口读取，不允许
-     * 错误源反复进入高优先级中断，否则USB、网络和LED任务都会被饿死。
-     */
+    /* TAE必须立即收敛传输，避免等待20ms任务侧超时才处理。 */
     dma_interrupt_enable(BSP_ADS1278_CONFIG_DMA,
                          BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
-                         DMA_INT_FTF);
+                         DMA_INT_FTF | DMA_INT_TAE);
 
     /* DMA直接访问RAM，启用前必须把CPU Cache中的TX零数组写回实际RAM。 */
     SCB_CleanDCache_by_Addr(s_ads1278_dma_tx, BSP_ADS1278_DMA_BUFFER_BYTES);
@@ -356,6 +417,25 @@ static void bsp_ads1278_dma_init(void)
                     0U);
 }
 
+/*
+ * Note 8: 重装CH3前先切断SPI RX DMA请求，再等待CHEN真正清零。
+ * GD32H7的dma_channel_disable()只写CHEN，不保证本次总线访问已经
+ * 完成；在此窗口修改MADDR/CNT或复位SPI可能产生TAE。
+ */
+static void bsp_ads1278_dma_rx_stop(void)
+{
+    spi_dma_disable(BSP_ADS1278_CONFIG_SPI, SPI_DMA_RECEIVE);
+    __DSB();
+    dma_channel_disable(BSP_ADS1278_CONFIG_DMA,
+                        BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    while(0U != (DMA_CHCTL(BSP_ADS1278_CONFIG_DMA,
+                           BSP_ADS1278_CONFIG_DMA_RX_CHANNEL) &
+                 DMA_CHXCTL_CHEN)) {
+        __NOP();
+    }
+    __DSB();
+}
+
 /*!
     \brief      为下一次16通道传输预装DMA参数和RX通道
     \details    本函数只使能RX DMA。TX DMA自CPU供数方案起不再使用：DRDY
@@ -368,7 +448,7 @@ static void bsp_ads1278_dma_arm(uint8_t buffer_index)
     s_ads1278_dma_armed = 0U;
 
     dma_channel_disable(BSP_ADS1278_CONFIG_DMA, BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
-    dma_channel_disable(BSP_ADS1278_CONFIG_DMA, BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    bsp_ads1278_dma_rx_stop();
 
     dma_flag_clear(BSP_ADS1278_CONFIG_DMA,
                    BSP_ADS1278_CONFIG_DMA_TX_CHANNEL,
@@ -382,7 +462,7 @@ static void bsp_ads1278_dma_arm(uint8_t buffer_index)
     /* 某些异常/重装路径可能改变通道中断位，每次装载都显式恢复FTF中断。 */
     dma_interrupt_enable(BSP_ADS1278_CONFIG_DMA,
                          BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
-                         DMA_INT_FTF);
+                         DMA_INT_FTF | DMA_INT_TAE);
     NVIC_ClearPendingIRQ(BSP_ADS1278_CONFIG_DMA_RX_IRQn);
 
     s_ads1278_dma_write_index = buffer_index & 1U;
@@ -426,6 +506,8 @@ static void bsp_ads1278_dma_arm(uint8_t buffer_index)
     spi_current_data_num_config(BSP_ADS1278_CONFIG_SPI,
                                 BSP_ADS1278_SPI_FRAME_COUNT);
     dma_channel_enable(BSP_ADS1278_CONFIG_DMA, BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    __DSB();
+    spi_dma_enable(BSP_ADS1278_CONFIG_SPI, SPI_DMA_RECEIVE);
 
     /* 确保RX和传输计数准备完成后，DRDY中断才允许启动SPI和TX DMA。 */
     __DSB();
@@ -441,8 +523,7 @@ static void bsp_ads1278_dma_arm(uint8_t buffer_index)
 static void bsp_ads1278_dma_arm_lite(uint8_t buffer_index)
 {
     s_ads1278_dma_armed = 0U;
-    dma_channel_disable(BSP_ADS1278_CONFIG_DMA,
-                        BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    bsp_ads1278_dma_rx_stop();
     dma_flag_clear(BSP_ADS1278_CONFIG_DMA,
                    BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
                    DMA_FLAG_FEE | DMA_FLAG_SDE | DMA_FLAG_TAE |
@@ -464,6 +545,7 @@ static void bsp_ads1278_dma_arm_lite(uint8_t buffer_index)
     dma_channel_enable(BSP_ADS1278_CONFIG_DMA,
                        BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
     __DSB();
+    spi_dma_enable(BSP_ADS1278_CONFIG_SPI, SPI_DMA_RECEIVE);
     s_ads1278_dma_discard_frame = 0U;
     s_ads1278_dma_frame_invalid = 0U;
     s_ads1278_dma_busy = 0U;
@@ -651,9 +733,13 @@ bsp_ads1278_status_t bsp_ads1278_init(void)
     s_ads1278_hard_recover_pending = 0U;
     s_ads1278_dma_overrun = 0U;
     s_ads1278_dma_error = 0U;
+    s_ads1278_dma_fee_count = 0U;
+    s_ads1278_dma_sde_count = 0U;
+    s_ads1278_dma_tae_count = 0U;
     s_ads1278_overrun_rx_remaining = 0U;
     s_ads1278_overrun_tx_remaining = 0U;
     s_ads1278_overrun_spi_status = 0U;
+    s_ads1278_tae_snapshot_valid = 0U;
     s_ads1278_diag.phase = BSP_ADS1278_DIAG_PHASE_NONE;
     s_ads1278_diag.byte_index = 0U;
     s_ads1278_diag.spi_status = 0U;
@@ -804,10 +890,10 @@ void bsp_ads1278_drdy_irq_handler(void)
 void bsp_ads1278_dma_rx_irq_handler(void)
 {
     uint8_t completed_index;
-    uint8_t has_error = 0U;
+    uint8_t error_flags = 0U;
     uint8_t publish_frame;
 
-    /* 错误中断未使能；这里读取原始标志，用于处理与FTF同时出现的异常。 */
+    /* 读取原始错误标志，用于区分FEE/SDE/TAE并处理组合事件。 */
     if((RESET != dma_flag_get(BSP_ADS1278_CONFIG_DMA,
                               BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
                               DMA_FLAG_FEE)) ||
@@ -817,7 +903,24 @@ void bsp_ads1278_dma_rx_irq_handler(void)
        (RESET != dma_flag_get(BSP_ADS1278_CONFIG_DMA,
                               BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
                               DMA_FLAG_TAE))) {
-        has_error = 1U;
+        if(RESET != dma_flag_get(BSP_ADS1278_CONFIG_DMA,
+                                 BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
+                                 DMA_FLAG_FEE)) {
+            error_flags |= 0x01U;
+        }
+        if(RESET != dma_flag_get(BSP_ADS1278_CONFIG_DMA,
+                                 BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
+                                 DMA_FLAG_SDE)) {
+            error_flags |= 0x02U;
+        }
+        if(RESET != dma_flag_get(BSP_ADS1278_CONFIG_DMA,
+                                 BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
+                                 DMA_FLAG_TAE)) {
+            error_flags |= 0x04U;
+        }
+    }
+    if(0U != (error_flags & 0x04U)) {
+        bsp_ads1278_capture_first_tae();
     }
 
     if(RESET != dma_interrupt_flag_get(BSP_ADS1278_CONFIG_DMA,
@@ -832,7 +935,7 @@ void bsp_ads1278_dma_rx_irq_handler(void)
 
         spi_master_transfer_start(BSP_ADS1278_CONFIG_SPI, SPI_TRANS_IDLE);
         completed_index = s_ads1278_dma_write_index;
-        publish_frame = ((0U == has_error) &&
+        publish_frame = ((0U == error_flags) &&
                          (0U == s_ads1278_dma_discard_frame) &&
                          (0U == s_ads1278_dma_frame_invalid)) ? 1U : 0U;
 
@@ -844,21 +947,24 @@ void bsp_ads1278_dma_rx_irq_handler(void)
             s_ads1278_diag.phase = BSP_ADS1278_DIAG_PHASE_NONE;
             s_ads1278_diag.byte_index = BSP_ADS1278_FRAME_BYTES;
             s_ads1278_diag.spi_status = SPI_STAT(BSP_ADS1278_CONFIG_SPI);
-        } else if(0U != has_error) {
+        } else if(0U != error_flags) {
             s_ads1278_dma_error++;
+            bsp_ads1278_count_dma_error(error_flags);
         }
 
         if(0U != publish_frame) {
             /* 正常帧保持轻量乒乓重装，不影响52.7kSPS连续路径。 */
             bsp_ads1278_dma_arm_lite((uint8_t)(completed_index ^ 1U));
             bsp_ads1278_resume_armed(0U);
-        } else if(0U != has_error) {
+        } else if(0U != error_flags) {
             /*
              * DMA硬错误可能留下24位TX/RX FIFO残字，必须由任务执行完整
              * SPI/SYNC边界重建，防止通道发生永久循环移位。
              */
-            dma_channel_disable(BSP_ADS1278_CONFIG_DMA,
-                                BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+            bsp_ads1278_dma_rx_stop();
+            dma_flag_clear(BSP_ADS1278_CONFIG_DMA,
+                           BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
+                           DMA_FLAG_FEE | DMA_FLAG_SDE | DMA_FLAG_TAE);
             s_ads1278_dma_busy = 0U;
             s_ads1278_dma_armed = 0U;
             s_ads1278_hard_recover_pending = 1U;
@@ -871,11 +977,16 @@ void bsp_ads1278_dma_rx_irq_handler(void)
     }
 
     /* 异常中断没有完整帧可发布，结束SPI并重新准备当前缓冲等待下一次DRDY。 */
-    if(0U != has_error) {
+    if(0U != error_flags) {
         s_ads1278_dma_error++;
+        bsp_ads1278_count_dma_error(error_flags);
         exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
         exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
         spi_master_transfer_start(BSP_ADS1278_CONFIG_SPI, SPI_TRANS_IDLE);
+        bsp_ads1278_dma_rx_stop();
+        dma_flag_clear(BSP_ADS1278_CONFIG_DMA,
+                       BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
+                       DMA_FLAG_FEE | DMA_FLAG_SDE | DMA_FLAG_TAE);
         s_ads1278_dma_busy = 0U;
         s_ads1278_dma_armed = 0U;
         s_ads1278_hard_recover_pending = 1U;
@@ -1002,6 +1113,9 @@ bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame)
                                  DMA_FLAG_TAE)) {
             dma_error_flags |= 4U;
         }
+        if(0U != (dma_error_flags & 4U)) {
+            bsp_ads1278_capture_first_tae();
+        }
 
         /* Note 5: FTF中断丢失的兜底路径也必须先关闭DRDY EXTI。 */
         exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
@@ -1024,6 +1138,7 @@ bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame)
             bsp_ads1278_resume_armed(0U);
         } else if(0U != dma_error_flags) {
             s_ads1278_dma_error++;
+            bsp_ads1278_count_dma_error(dma_error_flags);
             s_ads1278_dma_busy = 0U;
             s_ads1278_dma_armed = 0U;
             s_ads1278_hard_recover_pending = 1U;
@@ -1142,6 +1257,20 @@ void bsp_ads1278_get_dma_diag(bsp_ads1278_dma_diag_t *diag)
     diag->overrun_rx_remaining = s_ads1278_overrun_rx_remaining;
     diag->overrun_tx_remaining = s_ads1278_overrun_tx_remaining;
     diag->overrun_spi_status = s_ads1278_overrun_spi_status;
+    diag->dma_fee_count = s_ads1278_dma_fee_count;
+    diag->dma_sde_count = s_ads1278_dma_sde_count;
+    diag->dma_tae_count = s_ads1278_dma_tae_count;
+    diag->tae_snapshot_valid = s_ads1278_tae_snapshot_valid;
+    diag->tae_chctl = s_ads1278_tae_chctl;
+    diag->tae_chcnt = s_ads1278_tae_chcnt;
+    diag->tae_paddr = s_ads1278_tae_paddr;
+    diag->tae_maddr = s_ads1278_tae_maddr;
+    diag->tae_chfctl = s_ads1278_tae_chfctl;
+    diag->tae_dmamux = s_ads1278_tae_dmamux;
+    diag->tae_spi_ctl0 = s_ads1278_tae_spi_ctl0;
+    diag->tae_spi_cfg0 = s_ads1278_tae_spi_cfg0;
+    diag->tae_spi_status = s_ads1278_tae_spi_status;
+    diag->tae_spi_cnum = s_ads1278_tae_spi_cnum;
 }
 
 /*!
@@ -1167,7 +1296,7 @@ void bsp_ads1278_recover_stalled(void)
 
     /* 停止可能仍在等待的DMA通道，并清除全部标志与挂起。 */
     dma_channel_disable(BSP_ADS1278_CONFIG_DMA, BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
-    dma_channel_disable(BSP_ADS1278_CONFIG_DMA, BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    bsp_ads1278_dma_rx_stop();
     dma_flag_clear(BSP_ADS1278_CONFIG_DMA,
                    BSP_ADS1278_CONFIG_DMA_TX_CHANNEL,
                    DMA_FLAG_FEE | DMA_FLAG_SDE | DMA_FLAG_TAE |

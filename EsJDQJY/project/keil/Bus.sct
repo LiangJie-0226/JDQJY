@@ -10,10 +10,18 @@ LR_IROM1 0x08000000 0x003C0000  {    ; load region size_region
    .ANY (+RO)
    .ANY (+XO)
   }
-  ENET_DMA 0x30000000 UNINIT 0x00008000  {  ; AXI SRAM - ENET DMA desc + buffers
-   gd32h7xx_enet_ext.o (+RW +ZI)
-   *(.enet0_*)
-   *(.enet1_*)
+  ENET_DMA 0x30000000 0x00007F00  {  ; only fixed-address ENET DMA sections
+   *(.ARM.__at_0x30000000)
+   *(.ARM.__at_0x30000160)
+   *(.ARM.__at_0x30000300)
+   *(.ARM.__at_0x30002100)
+   *(.ARM.__at_0x30004000)
+   *(.ARM.__at_0x30004160)
+   *(.ARM.__at_0x30004300)
+   *(.ARM.__at_0x30006100)
+  }
+  ADS1278_DMA 0x30007F00 UNINIT 0x00000100  { ; ADS1278 DMA A/B test buffers
+   *(.ads1278_dma)
   }
   RW_IRAM1 0x24000000 0x000D0000  {  ; AHB SRAM - main RAM
    .ANY (+RW +ZI)

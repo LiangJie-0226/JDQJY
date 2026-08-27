@@ -1,6 +1,7 @@
 ; *************************************************************
 ; *** Scatter-Loading Description File for GD32H759         ***
-; *** AXI SRAM 0x30000000 used for ENET DMA descriptors     ***
+; *** AHB SRAM0 0x30000000 used for ENET0 DMA              ***
+; *** Fixed AXI SRAM tail reserved for ADS1278 DMA         ***
 ; *************************************************************
 
 LR_IROM1 0x08000000 0x003C0000  {    ; load region size_region
@@ -20,10 +21,13 @@ LR_IROM1 0x08000000 0x003C0000  {    ; load region size_region
    *(.ARM.__at_0x30004300)
    *(.ARM.__at_0x30006100)
   }
-  ADS1278_DMA 0x30007F00 UNINIT 0x00000100  { ; ADS1278 DMA A/B test buffers
+  ADS1278_DMA 0x2407FF00 UNINIT 0x00000100  { ; A/B test B: fixed AXI SRAM, 256 bytes reserved
    *(.ads1278_dma)
   }
-  RW_IRAM1 0x24000000 0x000D0000  {  ; AHB SRAM - main RAM
+  RW_IRAM1 0x24000000 0x0007FF00  {  ; fixed AXI SRAM, excludes ADS1278_DMA
+   .ANY (+RW +ZI)
+  }
+  RW_SHARED 0x24080000 0x00050000  { ; retain the original shared-RAM allocation range
    .ANY (+RW +ZI)
   }
   RW_IRAM2 0x00000000 0x00010000  {  ; ITCM/DTCM

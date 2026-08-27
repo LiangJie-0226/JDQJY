@@ -42,6 +42,29 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_FREE_RUN_ENABLE       1U
 
 /*
+ * 跳帧读取：每N个DRDY帧只执行一次384bit DMA读取，降低MCU侧事务率。
+ * ADC转换率由板上晶振和电阻绑死为52.734kSPS，软件只稀释读取密度。
+ * 依据：应用以1ms消费帧，时序指标走边沿捕获硬件；N=8时有效交付
+ * 6.59kSPS仍为消费率的6.6倍。N=1恢复逐帧读取。
+ * 非目标边沿在DRDY ISR内直接返回，armed状态不变；armed空闲期间
+ * 目标边沿最迟N×18.96us内必然到来，不会死锁。
+ */
+#define BSP_ADS1278_CONFIG_FRAME_SKIP_INTERVAL   8U
+
+/** @brief 临时空窗诊断：只记录首次长读帧启动间隔；联调结束后置0关闭。 */
+#define BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE       1U
+/*
+ * 距上次软件启动超过此值才锁存现场，单位us，不是恢复超时。
+ * 跳帧模式下正常启动间隔为N×18.96us，阈值需随N放大避免误报。
+ */
+#if (BSP_ADS1278_CONFIG_FRAME_SKIP_INTERVAL > 4U)
+#define BSP_ADS1278_CONFIG_GAP_DIAG_US           \
+    ((BSP_ADS1278_CONFIG_FRAME_SKIP_INTERVAL * 25U) + 100U)
+#else
+#define BSP_ADS1278_CONFIG_GAP_DIAG_US           200U
+#endif
+
+/*
  * GD32H7主机接收采样时钟延迟：MRXD=N表示N+1个延迟单元。
  * 用户手册给出的常温典型值约为0.5ns/单元。
  * 补偿目标：27MHz下ADS1278的DOUT最长传播约26ns，而半个SCLK周期
@@ -119,7 +142,11 @@ extern "C" {                                  /* 允许本C接口被C++工程直
 #define BSP_ADS1278_CONFIG_PLL2_Q               5U
 #define BSP_ADS1278_CONFIG_PLL2_R               5U
 
-/* 外部27MHz主时钟在高分辨率模式下按512分频，约52.734kSPS/通道。 */
+/*
+ * 外部27MHz主时钟在高分辨率模式下按512分频，约52.734kSPS/通道。
+ * 跳帧读取只降低MCU读取密度，ADC转换率不变；有效交付速率为
+ * 52.734kSPS除以BSP_ADS1278_CONFIG_FRAME_SKIP_INTERVAL。
+ */
 #define BSP_ADS1278_CONFIG_MCLK_HZ              27000000U
 #define BSP_ADS1278_CONFIG_DATA_RATE_DIVIDER    512U
 
@@ -198,6 +225,51 @@ typedef struct
     uint32_t tae_spi_status;                   /* TAE时SPI STAT。 */
     uint32_t tae_spi_cnum;                     /* TAE时SPI会话剩余计数。 */
 } bsp_ads1278_dma_diag_t;
+
+/** @brief 首次长启动间隔的观察入口；不是故障原因分类。 */
+typedef enum
+{
+    BSP_ADS1278_GAP_TASK = 1,   /* 任务service补救前。 */
+    BSP_ADS1278_GAP_DRDY = 2,   /* DRDY ISR清标志前。 */
+    BSP_ADS1278_GAP_DMA = 3,    /* RX DMA ISR清标志/重装前。 */
+    BSP_ADS1278_GAP_START = 4   /* 统一启动函数改变busy/MSTART前。 */
+} bsp_ads1278_gap_source_t;
+
+/** @brief 只读首次空窗现场；寄存器依次读取，并非硬件原子快照。 */
+typedef struct
+{
+    uint32_t source;
+    uint32_t since_start_cycles;
+    uint32_t since_rx_irq_cycles; /* rx_irq_count=0时此字段无效。 */
+    uint32_t cycles_per_us;
+    uint32_t start_count;
+    uint32_t sequence;
+    uint32_t rx_irq_count;
+    uint32_t overrun_count;
+    uint32_t busy;
+    uint32_t armed;
+    uint32_t invalid;
+    uint32_t discard;
+    uint32_t hard_pending;
+    uint32_t drdy_level;
+    uint32_t rx_remaining;
+    uint32_t tx_remaining;
+    uint32_t rx_ctl;
+    uint32_t tx_ctl;
+    uint32_t dma_intf0;           /* DMA0 CH2/CH3所在的原始标志寄存器。 */
+    uint32_t spi_status;
+    uint32_t spi_ctl0;
+    uint32_t spi_cnum;
+    uint32_t exti_enable;         /* EXTI15使能位，归一为0/1。 */
+    uint32_t exti_pending;        /* EXTI15挂起位，归一为0/1。 */
+    uint32_t nvic_enable;         /* bit0=RX DMA IRQ，bit1=DRDY IRQ。 */
+    uint32_t nvic_pending;        /* bit0=RX DMA IRQ，bit1=DRDY IRQ。 */
+    uint32_t nvic_active;         /* bit0=RX DMA IRQ，bit1=DRDY IRQ。 */
+    uint32_t primask;
+    uint32_t basepri;
+    uint32_t ipsr;
+    uint32_t changed;             /* 读取期间检测到ISR/启动/计数变化，1=非一致现场。 */
+} bsp_ads1278_gap_diag_t;
 
 /*
  * 菊花链输出顺序：
@@ -303,6 +375,9 @@ uint8_t bsp_ads1278_request_frame(void);
     \retval     1U 本次执行了恢复；0U 当前没有待处理恢复
 */
 uint8_t bsp_ads1278_service(void);
+
+/** @brief 任务读取冻结的首次空窗；1=已复制，0=未捕获/关闭/空指针；不清除现场。 */
+uint8_t bsp_ads1278_get_first_gap(bsp_ads1278_gap_diag_t *diag);
 
 /*! \brief 获取DRDY到来时上一帧仍未完成的累计次数。 */
 uint32_t bsp_ads1278_dma_overrun_count(void);

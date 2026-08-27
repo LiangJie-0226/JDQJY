@@ -85,8 +85,11 @@ static bsp_ads1278_diag_t s_ads1278_diag;
  * TX缓冲只含16个零值；RX使用乒乓缓冲，DMA永远不会覆盖最近正在复制的帧。
  */
 /*
- * Note 10: 临时放入Bus.sct的ADS1278_DMA(0x30007F00)做单变量A/B验证。
- * 只改变DMA目标RAM，SPI、DMAMUX、传输宽度和数据格式保持不变。
+ * Note 10: 总线隔离联调：缓冲地址由Bus.sct的ADS1278_DMA区域决定。
+ * A版使用0x30007F00，B版使用0x2407FF00；两版均从普通RW/ZI中
+ * 保留排除0x2407FF00~0x2407FFFF，避免普通变量布局随实验变化。
+ * 仅迁移TX/RX缓冲，保持现有Cache维护、SPI/DMA参数和ISR不变；
+ * 完成网络开启/关闭的同负载A/B验证后，再决定是否固化此布局。
  */
 __ALIGNED(32) static uint32_t s_ads1278_dma_tx[BSP_ADS1278_SPI_FRAME_COUNT]
     __attribute__((section(".ads1278_dma"), zero_init));
@@ -109,6 +112,8 @@ static volatile uint8_t s_ads1278_dma_transaction_error;
 static volatile uint8_t s_ads1278_hard_recover_pending;
 /* 统一启动函数累计执行次数，用于区分“未触发”和“启动后未搬运”。 */
 static volatile uint32_t s_ads1278_dma_start_count;
+/* DRDY下降沿模N游标，跳帧模式下判定目标边沿；只在armed空闲路径递增。 */
+static volatile uint32_t s_ads1278_drdy_edge_seq;
 static volatile uint32_t s_ads1278_dma_overrun;
 static volatile uint32_t s_ads1278_dma_error;
 static volatile uint32_t s_ads1278_dma_fee_count;
@@ -129,6 +134,116 @@ static volatile uint32_t s_ads1278_tae_spi_ctl0;
 static volatile uint32_t s_ads1278_tae_spi_cfg0;
 static volatile uint32_t s_ads1278_tae_spi_status;
 static volatile uint32_t s_ads1278_tae_spi_cnum;
+
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+/* Note 12: 0=待捕获，1=写入中，2=冻结。只在init复位，不随恢复覆盖。 */
+static volatile uint32_t s_ads1278_gap_state;
+static volatile uint32_t s_ads1278_gap_tracking;
+static volatile uint32_t s_ads1278_gap_last_start;
+static volatile uint32_t s_ads1278_gap_last_rx_irq;
+static volatile uint32_t s_ads1278_gap_rx_irq_count;
+static uint32_t s_ads1278_gap_cycles_per_us;
+static uint32_t s_ads1278_gap_threshold_cycles;
+static bsp_ads1278_gap_diag_t s_ads1278_first_gap;
+
+static void bsp_ads1278_gap_probe(bsp_ads1278_gap_source_t source)
+{
+    uint32_t now;
+    uint32_t last_start;
+    uint32_t start_count;
+    uint32_t primask;
+    uint32_t basepri;
+    uint32_t ipsr;
+
+    if((0U != s_ads1278_gap_state) || (0U == s_ads1278_gap_tracking)) {
+        return;
+    }
+    start_count = s_ads1278_dma_start_count;
+    last_start = s_ads1278_gap_last_start;
+    now = DWT->CYCCNT;
+    /* 无符号减法允许CYCCNT回绕；正常探测间隔须小于一个回绕周期。 */
+    if((uint32_t)(now - last_start) < s_ads1278_gap_threshold_cycles) {
+        return;
+    }
+    primask = __get_PRIMASK();
+    basepri = __get_BASEPRI();
+    ipsr = __get_IPSR();
+    /*
+     * Note 13: 任务和嵌套ISR只抢占一次写入权，不加全局关中断、不自旋。
+     * 抢占失败留给下一观察入口重试；写入期间其他入口跳过。
+     */
+    if(__LDREXW(&s_ads1278_gap_state) != 0U) {
+        __CLREX();
+        return;
+    }
+    if(__STREXW(1U, &s_ads1278_gap_state) != 0U) {
+        return;
+    }
+    __DMB();
+    /* 避免任务被正常新帧抢占后，把旧last_start误判为空窗。 */
+    if((start_count != s_ads1278_dma_start_count) ||
+       (last_start != s_ads1278_gap_last_start)) {
+        __DMB();
+        s_ads1278_gap_state = 0U;
+        return;
+    }
+
+    s_ads1278_first_gap.source = (uint32_t)source;
+    s_ads1278_first_gap.since_start_cycles = now - last_start;
+    s_ads1278_first_gap.cycles_per_us = s_ads1278_gap_cycles_per_us;
+    s_ads1278_first_gap.start_count = start_count;
+    s_ads1278_first_gap.sequence = s_ads1278_sequence;
+    s_ads1278_first_gap.rx_irq_count = s_ads1278_gap_rx_irq_count;
+    s_ads1278_first_gap.since_rx_irq_cycles = now - s_ads1278_gap_last_rx_irq;
+    s_ads1278_first_gap.overrun_count = s_ads1278_dma_overrun;
+    s_ads1278_first_gap.primask = primask;
+    s_ads1278_first_gap.basepri = basepri;
+    s_ads1278_first_gap.ipsr = ipsr;
+    s_ads1278_first_gap.busy = s_ads1278_dma_busy;
+    s_ads1278_first_gap.armed = s_ads1278_dma_armed;
+    s_ads1278_first_gap.invalid = s_ads1278_dma_frame_invalid;
+    s_ads1278_first_gap.discard = s_ads1278_dma_discard_frame;
+    s_ads1278_first_gap.hard_pending = s_ads1278_hard_recover_pending;
+    s_ads1278_first_gap.drdy_level =
+        (RESET != gpio_input_bit_get(BSP_ADS1278_CONFIG_DRDY_PORT,
+                                     BSP_ADS1278_CONFIG_DRDY_PIN)) ? 1U : 0U;
+    s_ads1278_first_gap.rx_remaining = DMA_CHCNT(BSP_ADS1278_CONFIG_DMA,
+                                                BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    s_ads1278_first_gap.tx_remaining = DMA_CHCNT(BSP_ADS1278_CONFIG_DMA,
+                                                BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
+    s_ads1278_first_gap.rx_ctl = DMA_CHCTL(BSP_ADS1278_CONFIG_DMA,
+                                         BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+    s_ads1278_first_gap.tx_ctl = DMA_CHCTL(BSP_ADS1278_CONFIG_DMA,
+                                         BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
+    s_ads1278_first_gap.dma_intf0 = DMA_INTF0(BSP_ADS1278_CONFIG_DMA);
+    s_ads1278_first_gap.spi_status = SPI_STAT(BSP_ADS1278_CONFIG_SPI);
+    s_ads1278_first_gap.spi_ctl0 = SPI_CTL0(BSP_ADS1278_CONFIG_SPI);
+    s_ads1278_first_gap.spi_cnum = SPI_CTL1(BSP_ADS1278_CONFIG_SPI) & 0xFFFFU;
+    s_ads1278_first_gap.exti_enable =
+        (EXTI_INTEN0 & BSP_ADS1278_CONFIG_DRDY_EXTI_LINE) ? 1U : 0U;
+    s_ads1278_first_gap.exti_pending =
+        (EXTI_PD0 & BSP_ADS1278_CONFIG_DRDY_EXTI_LINE) ? 1U : 0U;
+    s_ads1278_first_gap.nvic_enable =
+        NVIC_GetEnableIRQ(BSP_ADS1278_CONFIG_DMA_RX_IRQn) |
+        (NVIC_GetEnableIRQ(BSP_ADS1278_CONFIG_DRDY_EXTI_IRQn) << 1U);
+    s_ads1278_first_gap.nvic_pending =
+        NVIC_GetPendingIRQ(BSP_ADS1278_CONFIG_DMA_RX_IRQn) |
+        (NVIC_GetPendingIRQ(BSP_ADS1278_CONFIG_DRDY_EXTI_IRQn) << 1U);
+    s_ads1278_first_gap.nvic_active =
+        NVIC_GetActive(BSP_ADS1278_CONFIG_DMA_RX_IRQn) |
+        (NVIC_GetActive(BSP_ADS1278_CONFIG_DRDY_EXTI_IRQn) << 1U);
+    s_ads1278_first_gap.changed =
+        ((start_count != s_ads1278_dma_start_count) ||
+         (s_ads1278_first_gap.rx_irq_count != s_ads1278_gap_rx_irq_count) ||
+         (s_ads1278_first_gap.overrun_count != s_ads1278_dma_overrun) ||
+         (s_ads1278_first_gap.rx_remaining != DMA_CHCNT(BSP_ADS1278_CONFIG_DMA,
+                                                       BSP_ADS1278_CONFIG_DMA_RX_CHANNEL)) ||
+         (s_ads1278_first_gap.tx_remaining != DMA_CHCNT(BSP_ADS1278_CONFIG_DMA,
+                                                       BSP_ADS1278_CONFIG_DMA_TX_CHANNEL))) ? 1U : 0U;
+    __DMB();
+    s_ads1278_gap_state = 2U;
+}
+#endif
 
 /* 本文件内部辅助函数声明，不暴露给应用层。 */
 static bsp_ads1278_status_t bsp_ads1278_clock_init(void);
@@ -595,6 +710,9 @@ static void bsp_ads1278_start_armed_transfer(void)
         return;
     }
 
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+    bsp_ads1278_gap_probe(BSP_ADS1278_GAP_START);
+#endif
     s_ads1278_dma_busy = 1U;
     s_ads1278_dma_armed = 0U;
 
@@ -617,15 +735,36 @@ static void bsp_ads1278_start_armed_transfer(void)
                        BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
     __DSB();
     s_ads1278_dma_start_count++;
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+    if(2U != s_ads1278_gap_state) {
+        s_ads1278_gap_last_start = DWT->CYCCNT;
+        s_ads1278_gap_tracking = 1U;
+    }
+#endif
 }
 
 /*
  * 重装后恢复DRDY监测。若DRDY已经为低，就不会再产生新的下降沿：此时
  * 必须立即启动一笔读取。异常帧之后的低电平属于未知相位，只丢弃；正常
  * 完成后的低电平是重装窗口内刚到达的新边沿，可以作为有效帧起点。
+ * 正常路径(discard_if_low=0)保留交接窗口内已经挂起的有效边沿；异常
+ * 路径才清除未知相位挂起并按当前电平执行丢弃读取，见函数内Note 16。
  */
 static void bsp_ads1278_resume_armed(uint8_t discard_if_low)
 {
+    /*
+     * Note 16: 正常发布路径不得清除EXTI挂起位。若新的DRDY边沿恰好落在
+     * DMA完成与轻量重装之间，该挂起位就是下一帧的唯一启动依据；清除它
+     * 会留下armed=1、EXTI无挂起的空窗。正常路径只确保EXTI处于使能态，
+     * 并由已经挂起或后续目标边沿启动。异常丢弃路径才清除未知相位挂起，
+     * 再通过当前低电平立即启动丢弃读取。
+     */
+    if(0U == discard_if_low) {
+        exti_interrupt_enable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+        __DSB();
+        return;
+    }
+
     exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
     exti_interrupt_enable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
     __DSB();
@@ -790,10 +929,28 @@ bsp_ads1278_status_t bsp_ads1278_init(void)
     s_ads1278_overrun_rx_remaining = 0U;
     s_ads1278_overrun_tx_remaining = 0U;
     s_ads1278_overrun_spi_status = 0U;
+    s_ads1278_drdy_edge_seq = 0U;
     s_ads1278_tae_snapshot_valid = 0U;
     s_ads1278_diag.phase = BSP_ADS1278_DIAG_PHASE_NONE;
     s_ads1278_diag.byte_index = 0U;
     s_ads1278_diag.spi_status = 0U;
+
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+    s_ads1278_gap_state = 0U;
+    s_ads1278_gap_tracking = 0U;
+    s_ads1278_gap_last_start = 0U;
+    s_ads1278_gap_last_rx_irq = 0U;
+    s_ads1278_gap_rx_irq_count = 0U;
+    s_ads1278_gap_cycles_per_us = SystemCoreClock / 1000000U;
+    if(0U == s_ads1278_gap_cycles_per_us) {
+        s_ads1278_gap_cycles_per_us = 1U;
+    }
+    s_ads1278_gap_threshold_cycles =
+        s_ads1278_gap_cycles_per_us * BSP_ADS1278_CONFIG_GAP_DIAG_US;
+    /* Note 14: 只开启DWT计数，绝不清零CYCCNT，避免影响AMC既有时间基准。 */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+#endif
 
     status = bsp_ads1278_clock_init();
     if(BSP_ADS1278_OK != status) {
@@ -854,59 +1011,84 @@ uint8_t bsp_ads1278_data_ready(void)
 */
 void bsp_ads1278_drdy_irq_handler(void)
 {
+    uint32_t primask;
     uint32_t rx_remaining;
     uint32_t tx_remaining;
 
     if(RESET == exti_interrupt_flag_get(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE)) {
         return;
     }
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+    bsp_ads1278_gap_probe(BSP_ADS1278_GAP_DRDY);
+#endif
     exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
 
     if(0U != s_ads1278_dma_busy) {
-        rx_remaining = dma_transfer_number_get(
-            BSP_ADS1278_CONFIG_DMA,
-            BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
-        tx_remaining = dma_transfer_number_get(
-            BSP_ADS1278_CONFIG_DMA,
-            BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
-
         /*
-         * Note 1: RX计数归零而FTF ISR尚未进入时，DRDY不得代替DMA ISR
-         * 发布或重装。先屏蔽EXTI，再显式挂起CH3中断；CH3 ISR完成唯一
-         * 发布后会重新使能EXTI，并通过电平追读启动这一个新转换周期。
+         * Note 1: DMA IRQ优先级高于DRDY IRQ。若在读取busy/RX之后被DMA
+         * ISR抢占，DMA会完成重装并置armed=1；DRDY ISR恢复后若继续使用
+         * 旧快照写invalid并关闭EXTI，就会制造armed=1、EXTI_EN=0死锁。
+         * 这里用极短PRIMASK原子区重新确认busy/RX并提交跨帧状态，绝不在
+         * 其中做Cache、复制、打印或等待。若DMA已完成，退出后只补挂其
+         * 完成中断，不再写任何采集状态。
          */
-        if(0U == rx_remaining) {
-            exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
-            if(0U == bsp_ads1278_kick_completed_rx_irq()) {
-                /* FTF尚未可见时保留下一次DRDY重试机会，不能永久关闭EXTI。 */
-                exti_interrupt_enable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+        rx_remaining = 0U;
+        primask = __get_PRIMASK();
+        __disable_irq();
+        if(0U != s_ads1278_dma_busy) {
+            rx_remaining = dma_transfer_number_get(
+                BSP_ADS1278_CONFIG_DMA,
+                BSP_ADS1278_CONFIG_DMA_RX_CHANNEL);
+            if(0U != rx_remaining) {
+                tx_remaining = dma_transfer_number_get(
+                    BSP_ADS1278_CONFIG_DMA,
+                    BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
+                s_ads1278_dma_frame_invalid = 1U;
+                if(0U == s_ads1278_dma_discard_frame) {
+                    s_ads1278_overrun_rx_remaining = rx_remaining;
+                    s_ads1278_overrun_tx_remaining = tx_remaining;
+                    s_ads1278_overrun_spi_status = SPI_STAT(BSP_ADS1278_CONFIG_SPI);
+                    s_ads1278_dma_overrun++;
+                }
+                /* 真实跨帧才屏蔽EXTI，DMA完成ISR负责重装并恢复。 */
+                exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
             }
-            return;
+        }
+        if(0U == primask) {
+            __enable_irq();
         }
 
-        /*
-         * Note 2: DMA忙期间再次出现DRDY且RX仍有剩余，说明384位读取
-         * 确实跨越了下一帧边界。
-         * 只累计一次并关闭EXTI，禁止第二次启动MSTART覆盖正在接收的缓冲。
-        */
-        s_ads1278_dma_frame_invalid = 1U;
-        if(0U == s_ads1278_dma_discard_frame) {
-            s_ads1278_overrun_rx_remaining = rx_remaining;
-            s_ads1278_overrun_tx_remaining = tx_remaining;
-            s_ads1278_overrun_spi_status = SPI_STAT(BSP_ADS1278_CONFIG_SPI);
-            s_ads1278_dma_overrun++;
+        if(0U == rx_remaining) {
+            (void)bsp_ads1278_kick_completed_rx_irq();
         }
-        exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
         return;
     }
 
-    if((0U == s_ads1278_initialized) || (0U == s_ads1278_dma_armed)) {
-        /* 未装载DMA时出现的边沿不属于跨帧，直接忽略。 */
+    if(0U == s_ads1278_initialized) {
+        /* 初始化完成前保持DRDY屏蔽。 */
         exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+        return;
+    }
+    if(0U == s_ads1278_dma_armed) {
+        /*
+         * Note 18: DMA重装瞬态收到的边沿只清挂起并返回，不能永久关闭
+         * EXTI。重装完成后的正常路径会保留后续边沿并启动下一笔事务。
+         */
         return;
     }
 
     /* 真实下降沿只负责调用统一启动函数；完整传输期间继续监测下一DRDY。 */
+#if (BSP_ADS1278_CONFIG_FRAME_SKIP_INTERVAL > 1U)
+    /*
+     * Note 15: 跳帧判决。非目标边沿保持armed直接返回：ADC输出寄存器
+     * 在下一帧边界自动重装，跳过的帧无需任何处理，也不会在片内积累
+     * 状态。游标为自由运行模N计数，不要求与帧序号或恢复流程对齐。
+     */
+    if((++s_ads1278_drdy_edge_seq %
+        BSP_ADS1278_CONFIG_FRAME_SKIP_INTERVAL) != 0U) {
+        return;
+    }
+#endif
     bsp_ads1278_start_armed_transfer();
 }
 
@@ -920,6 +1102,14 @@ void bsp_ads1278_dma_rx_irq_handler(void)
     uint8_t completed_index;
     uint8_t error_flags = 0U;
     uint8_t publish_frame;
+
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+    bsp_ads1278_gap_probe(BSP_ADS1278_GAP_DMA);
+    if(2U != s_ads1278_gap_state) {
+        s_ads1278_gap_last_rx_irq = DWT->CYCCNT;
+        s_ads1278_gap_rx_irq_count++;
+    }
+#endif
 
     /* 读取原始错误标志，用于区分FEE/SDE/TAE并处理组合事件。 */
     if((RESET != dma_flag_get(BSP_ADS1278_CONFIG_DMA,
@@ -957,9 +1147,10 @@ void bsp_ads1278_dma_rx_irq_handler(void)
     if(RESET != dma_interrupt_flag_get(BSP_ADS1278_CONFIG_DMA,
                                        BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
                                        DMA_INT_FLAG_FTF)) {
-        /* 发布期间暂时屏蔽DRDY；下一边沿到来前立即完成轻量转装。 */
-        exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
-        exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+        /*
+         * Note 19: DMA IRQ优先级高于DRDY IRQ，正常发布期间无需屏蔽EXTI。
+         * 保留此窗口到来的DRDY挂起位，待轻量重装完成并退出本ISR后处理。
+         */
         dma_interrupt_flag_clear(BSP_ADS1278_CONFIG_DMA,
                                  BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
                                  DMA_INT_FLAG_FTF);
@@ -993,6 +1184,8 @@ void bsp_ads1278_dma_rx_irq_handler(void)
              * DMA硬错误可能留下24位TX/RX FIFO残字，必须由任务执行完整
              * SPI/SYNC边界重建，防止通道发生永久循环移位。
              */
+            exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+            exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
             bsp_ads1278_dma_tx_stop();
             bsp_ads1278_dma_rx_stop();
             dma_flag_clear(BSP_ADS1278_CONFIG_DMA,
@@ -1190,6 +1383,11 @@ uint8_t bsp_ads1278_service(void)
         return 0U;
     }
 
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+    /* 在补挂DMA中断或恢复硬件之前留存现场。 */
+    bsp_ads1278_gap_probe(BSP_ADS1278_GAP_TASK);
+#endif
+
     /*
      * 任务侧只补挂已经完成的RX DMA中断，不发布帧、不重装通道。即使DRDY
      * 交接中断没有进入，下一次任务轮询也能恢复，避免等待20ms硬恢复。
@@ -1198,12 +1396,46 @@ uint8_t bsp_ads1278_service(void)
         return bsp_ads1278_kick_completed_rx_irq();
     }
 
+    if(0U != s_ads1278_dma_armed) {
+        /*
+         * Note 17: 解锁armed态遗留死锁。空窗现场(2026-08-27，关网络
+         * 任务固件)证实错误路径可把armed=1与EXTI屏蔽遗留在同一时刻：
+         * DRDY硬件自由跑但边沿不再触发EXTI，armed将永久等待，LA表现
+         * 为SCLK全程为零。此处只重挂EXTI、不启动读取：EXTI使能+armed
+         * 时目标边沿最迟N×18.96us内必然到达，由ISR按跳帧判决正常启动。
+         * 跳帧模式下armed+DRDY低电平是正常等待态，禁止在此启动丢弃读，
+         * 否则每1ms一次的service会绕过跳帧判决持续制造读取。
+         */
+        if(0U == (EXTI_INTEN0 & BSP_ADS1278_CONFIG_DRDY_EXTI_LINE)) {
+            exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+            exti_interrupt_enable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+            return 1U;
+        }
+        return 0U;
+    }
+
     if(0U == s_ads1278_hard_recover_pending) {
         return 0U;
     }
 
     bsp_ads1278_recover_stalled();
     return 1U;
+}
+
+uint8_t bsp_ads1278_get_first_gap(bsp_ads1278_gap_diag_t *diag)
+{
+#if (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U)
+    if((NULL == diag) || (2U != s_ads1278_gap_state)) {
+        return 0U;
+    }
+    /* 发布后内容不再修改，任务复制无需关闭中断。 */
+    __DMB();
+    *diag = s_ads1278_first_gap;
+    return 1U;
+#else
+    (void)diag;
+    return 0U;
+#endif
 }
 
 void bsp_ads1278_get_dma_diag(bsp_ads1278_dma_diag_t *diag)

@@ -381,6 +381,84 @@ static void app_ads1278_log_channels(const bsp_ads1278_frame_t *frame)
  *
  * @param argument FreeRTOS任务参数，当前未使用。
  */
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U))
+/* Note 2: 仅任务输出冻结现场；每轮最多写一行，USB队列满时续传而不阻塞。 */
+static void app_ads1278_log_first_gap(void)
+{
+    static bsp_ads1278_gap_diag_t gap;
+    static char gap_line[288];
+    static uint8_t captured;
+    static uint8_t phase;
+    static uint16_t length;
+    static uint16_t offset;
+    int formatted;
+
+    if(phase >= 4U) {
+        return;
+    }
+    if(0U == captured) {
+        if(0U == bsp_ads1278_get_first_gap(&gap)) {
+            return;
+        }
+        captured = 1U;
+    }
+    if(0U == length) {
+        switch(phase) {
+        case 0U:
+            formatted = snprintf(gap_line, sizeof(gap_line),
+                "[ADS1278][空窗首现场] src=%lu gap=%luus rxirq_age=%luus "
+                "irq_n=%lu start=%lu seq=%lu cross=%lu changed=%lu\r\n",
+                (unsigned long)gap.source,
+                (unsigned long)(gap.since_start_cycles / gap.cycles_per_us),
+                (unsigned long)((0U != gap.rx_irq_count) ?
+                    gap.since_rx_irq_cycles / gap.cycles_per_us : 0U),
+                (unsigned long)gap.rx_irq_count,
+                (unsigned long)gap.start_count, (unsigned long)gap.sequence,
+                (unsigned long)gap.overrun_count, (unsigned long)gap.changed);
+            break;
+        case 1U:
+            formatted = snprintf(gap_line, sizeof(gap_line),
+                "[ADS1278][空窗状态] busy=%lu armed=%lu invalid=%lu discard=%lu "
+                "hard=%lu DRDY=%lu RX=%lu TX=%lu\r\n",
+                (unsigned long)gap.busy, (unsigned long)gap.armed,
+                (unsigned long)gap.invalid, (unsigned long)gap.discard,
+                (unsigned long)gap.hard_pending, (unsigned long)gap.drdy_level,
+                (unsigned long)gap.rx_remaining, (unsigned long)gap.tx_remaining);
+            break;
+        case 2U:
+            formatted = snprintf(gap_line, sizeof(gap_line),
+                "[ADS1278][空窗硬件] RXCTL=%08lX TXCTL=%08lX DMA0_INTF0=%08lX "
+                "SPI=%08lX CTL0=%08lX CNUM=%lu\r\n",
+                (unsigned long)gap.rx_ctl, (unsigned long)gap.tx_ctl,
+                (unsigned long)gap.dma_intf0, (unsigned long)gap.spi_status,
+                (unsigned long)gap.spi_ctl0, (unsigned long)gap.spi_cnum);
+            break;
+        default:
+            formatted = snprintf(gap_line, sizeof(gap_line),
+                "[ADS1278][空窗中断] EXTI15_EN=%lu PD=%lu NVIC_EN=%lX "
+                "PEND=%lX ACTIVE=%lX PRIMASK=%lu BASEPRI=%02lX IPSR=%lu\r\n",
+                (unsigned long)gap.exti_enable, (unsigned long)gap.exti_pending,
+                (unsigned long)gap.nvic_enable, (unsigned long)gap.nvic_pending,
+                (unsigned long)gap.nvic_active, (unsigned long)gap.primask,
+                (unsigned long)gap.basepri, (unsigned long)gap.ipsr);
+            break;
+        }
+        if(formatted <= 0) {
+            return;
+        }
+        length = ((uint32_t)formatted < sizeof(gap_line)) ?
+                 (uint16_t)formatted : (uint16_t)(sizeof(gap_line) - 1U);
+    }
+    offset += usb_debug_write((const uint8_t *)&gap_line[offset], length - offset);
+    if(offset == length) {
+        length = 0U;
+        offset = 0U;
+        phase++;
+    }
+}
+#endif
+
 static void app_ads1278_task(void *argument)
 {
     bsp_ads1278_frame_t frame;
@@ -452,6 +530,11 @@ static void app_ads1278_task(void *argument)
         /* 跨帧或DMA错误后的SPI/FIFO/SYNC边界重建只能在任务上下文执行。 */
         (void)bsp_ads1278_service();
         status = bsp_ads1278_get_latest_frame(&frame);
+
+#if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
+     (BSP_ADS1278_CONFIG_GAP_DIAG_ENABLE != 0U))
+        app_ads1278_log_first_gap();
+#endif
 
 #if (APP_TASK_ADS1278_LOG_ENABLE != 0U)
         if(0U == tae_snapshot_logged) {
@@ -563,8 +646,10 @@ static void app_ads1278_task(void *argument)
         /*
          * 连续采集健康诊断行，每5秒固定输出一次。字段构成采集漏斗：
          * DRDY(边沿总数)→启动(SPI会话启动数)→发布(帧号=成功发布数)→帧率。
-         * 差值判读：DRDY-启动=预装未就绪/EXTI关闭期间错过的边沿；
-         * 启动-发布=丢弃读取+跨帧作废；帧率与52.734k差值=总丢帧。
+         * 差值判读：DRDY-启动=预装未就绪/EXTI关闭期间错过的边沿+跳帧
+         * 忽略(每N-1个边沿丢弃1个属设计行为)；启动-发布=丢弃读取+
+         * 跨帧作废；跳帧模式下正常帧率≈52.734k/跳帧间隔N(当前N=8约
+         * 6.6k/s)，低于该值的部分才是异常丢帧。
          * 跨帧(+增量)每次代表一次读取跨越下一DRDY（FR3下代价1~2帧）；
          * 同步重建应≈0（仅DMA硬错误/静默自愈才增长）；一致性/拒绝/
          * 全零为三道撕帧过滤累计。缓冲区溢出：乒乓+最新帧语义无队列，

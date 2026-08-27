@@ -5,6 +5,8 @@
 #include "usbd_core.h"                                                                /* 引入 USB 设备核心接口。 */
 #include "usb_conf.h"                                                                 /* 引入 USB 端点与 FIFO 配置。 */
 #include "systick.h"                                                                  /* 引入系统节拍接口以提供延时能力。 */
+#include "FreeRTOS.h"                                                                 /* 使用BASEPRI临界区，允许高优先级采样中断继续运行。 */
+#include "task.h"                                                                     /* 引入taskENTER/EXIT_CRITICAL临界区接口。 */
 
 usb_core_driver g_usb_cdc_dev;                                                        /* 定义全局 USB CDC 设备驱动对象。 */
 static uint8_t g_usb_rx_armed = 0U;                                                   /* 定义 USB OUT 端点是否已重新武装的状态标志。 */
@@ -130,15 +132,18 @@ void usb_debug_poll(void)                                                       
 uint16_t usb_debug_write(const uint8_t *data, uint16_t length)                        /* 实现 USB 调试口发送函数。 */
 {                                                                                    /* 打开 USB 调试口发送函数体。 */
     usb_cdc_handler *cdc = (usb_cdc_handler *)g_usb_cdc_dev.dev.class_data[CDC_COM_INTERFACE]; /* 获取 CDC 类运行时控制块指针。 */
-    uint32_t saved_primask;                                                           /* 保存调用前中断状态，避免错误地提前开中断。 */
     if((g_usb_cdc_dev.dev.cur_status != USBD_CONFIGURED) || (cdc == NULL))            /* 如果 USB 尚未枚举成功则直接返回 0。 */
     {                                                                                /* 打开 USB 未就绪判断分支。 */
         return 0U;                                                                    /* 返回 0 表示本次发送没有真正发出。 */
     }                                                                                /* 结束 USB 未就绪判断分支。 */
 
     uint16_t written = 0U;                                                            /* 定义本次实际写入缓冲区的字节数。 */
-    saved_primask = __get_PRIMASK();                                                  /* 记录调用者进入函数前是否已经关闭中断。 */
-    __disable_irq();                                                                  /* 进入临界区保护多任务共享的环形缓冲区索引。 */
+    /*
+     * Note 1: USBHS0中断优先级为6，FreeRTOS临界区的BASEPRI阈值为5，
+     * 因而能保护tx_head/tx_tail且不会屏蔽优先级2/3的ADS1278 DMA/DRDY。
+     * 禁止在整段日志复制期间使用PRIMASK全局关中断，否则会形成毫秒级SCLK空洞。
+     */
+    taskENTER_CRITICAL();                                                             /* 屏蔽USB和任务切换，保留高优先级采样中断。 */
     while(written < length)                                                           /* 循环尝试将待发送数据全部拷贝到环形缓冲区。 */
     {                                                                                /* 打开拷贝循环体。 */
         uint16_t next = (tx_head + 1U) % USB_DEBUG_TX_BUF_SIZE;                      /* 计算写入后的下一个索引位置。 */
@@ -150,10 +155,7 @@ uint16_t usb_debug_write(const uint8_t *data, uint16_t length)                  
         tx_head = next;                                                               /* 更新写入索引。 */
         written++;                                                                    /* 增加已写入计数。 */
     }                                                                                /* 结束拷贝循环体。 */
-    if(0U == saved_primask)                                                           /* 只有调用前允许中断时才重新打开中断。 */
-    {                                                                                /* 打开中断状态恢复分支。 */
-        __enable_irq();                                                               /* 恢复调用前的中断使能状态。 */
-    }                                                                                /* 结束中断状态恢复分支。 */
+    taskEXIT_CRITICAL();                                                              /* 恢复BASEPRI，允许USB中断继续发送。 */
     return written;                                                                   /* 返回实际写入缓冲区的字节数。 */
 }                                                                                    /* 结束 USB 调试口发送函数体。 */
 

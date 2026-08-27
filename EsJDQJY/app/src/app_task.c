@@ -99,6 +99,7 @@ void app_tasks_create(void)
         bsp_led_error_on();
     }
 
+    /* ADS1278单任务联调：暂不创建LED任务，排除周期唤醒对采样时序的影响。 */
     create_status = xTaskCreate(app_led_task, "led_task", APP_TASK_LED_STACK_SIZE, NULL, APP_TASK_LED_PRIORITY, NULL);
     if(create_status != pdPASS) {
         s_task_create_error_mask |= APP_TASK_CREATE_ERROR_LED;
@@ -106,19 +107,20 @@ void app_tasks_create(void)
     }
 
     /* 三种继电器试验在独立任务执行，任何业务延时都不会阻塞网络和USB。 */
-    // if(relay_test_ready != 0U) {
-    //     create_status = xTaskCreate(app_relay_test_task,
-    //                                 "relay_test",
-    //                                 APP_TASK_RELAY_TEST_STACK_SIZE,
-    //                                 NULL,
-    //                                 APP_TASK_RELAY_TEST_PRIORITY,
-    //                                 NULL);
-    //     if(create_status != pdPASS) {
-    //         s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
-    //         bsp_led_error_on();
-    //     }
-    // }
+    if(relay_test_ready != 0U) {
+        create_status = xTaskCreate(app_relay_test_task,
+                                    "relay_test",
+                                    APP_TASK_RELAY_TEST_STACK_SIZE,
+                                    NULL,
+                                    APP_TASK_RELAY_TEST_PRIORITY,
+                                    NULL);
+        if(create_status != pdPASS) {
+            s_task_create_error_mask |= APP_TASK_CREATE_ERROR_RELAY_TEST;
+            bsp_led_error_on();
+        }
+    }
 
+    /* ADS1278单任务联调：暂不创建USB轮询任务，烧录后以逻辑分析仪为准。 */
     create_status = xTaskCreate(app_usb_task, "usb_task", APP_TASK_USB_STACK_SIZE, NULL, APP_TASK_USB_PRIORITY, NULL);
     if(create_status != pdPASS) {
         s_task_create_error_mask |= APP_TASK_CREATE_ERROR_USB;
@@ -126,11 +128,11 @@ void app_tasks_create(void)
     }
 
     /* ENET/lwIP轮询任务；TCP客户端由运行时开关独立控制。 */
-    // create_status = xTaskCreate(app_net_task, "net_task", APP_TASK_NET_STACK_SIZE, NULL, APP_TASK_NET_PRIORITY, NULL);
-    // if(create_status != pdPASS) {
-    //     s_task_create_error_mask |= APP_TASK_CREATE_ERROR_NET;
-    //     bsp_led_error_on();
-    // }
+    create_status = xTaskCreate(app_net_task, "net_task", APP_TASK_NET_STACK_SIZE, NULL, APP_TASK_NET_PRIORITY, NULL);
+    if(create_status != pdPASS) {
+        s_task_create_error_mask |= APP_TASK_CREATE_ERROR_NET;
+        bsp_led_error_on();
+    }
 
     /* ADS1278高速16通道采集任务。 */
     create_status = xTaskCreate(app_ads1278_task,
@@ -145,16 +147,16 @@ void app_tasks_create(void)
     }
 
     /* AMC131M02隔离双通道线圈监测任务。 */
-    // create_status = xTaskCreate(app_amc131m02_task,
-    //                             "amc131m02",
-    //                             APP_TASK_AMC131M02_STACK_SIZE,
-    //                             NULL,
-    //                             APP_TASK_AMC131M02_PRIORITY,
-    //                             NULL);
-    // if(create_status != pdPASS) {
-    //     s_task_create_error_mask |= APP_TASK_CREATE_ERROR_AMC131M02;
-    //     bsp_led_error_on();
-    // }
+    create_status = xTaskCreate(app_amc131m02_task,
+                                "amc131m02",
+                                APP_TASK_AMC131M02_STACK_SIZE,
+                                NULL,
+                                APP_TASK_AMC131M02_PRIORITY,
+                                NULL);
+    if(create_status != pdPASS) {
+        s_task_create_error_mask |= APP_TASK_CREATE_ERROR_AMC131M02;
+        bsp_led_error_on();
+    }
 
     /* 在调度器启动前保存剩余堆空间，供USB启动日志判断任务是否因内存不足失败。 */
     s_task_create_free_heap = xPortGetFreeHeapSize();

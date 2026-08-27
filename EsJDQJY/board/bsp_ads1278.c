@@ -142,6 +142,7 @@ static void bsp_ads1278_dma_tx_stop(void);
 static void bsp_ads1278_dma_rx_stop(void);
 static void bsp_ads1278_start_armed_transfer(void);
 static void bsp_ads1278_resume_armed(uint8_t discard_if_low);
+static uint8_t bsp_ads1278_kick_completed_rx_irq(void);
 static void bsp_ads1278_recover_after_invalid_frame(uint8_t buffer_index);
 static void bsp_ads1278_count_dma_error(uint8_t error_flags);
 static void bsp_ads1278_capture_first_tae(void);
@@ -358,8 +359,9 @@ static void bsp_ads1278_spi_init(void)
 /*!
     \brief      配置SPI1发送和接收DMA通道
     \details    RX使用DMA0_CH3从RDATA取回16个32bit容器，实际有效数据在
-                低24位；TX使用DMA0_CH2发送16个零值24bit帧产生384个SCLK。
-                RX通道在等待DRDY期间预先使能，TX通道只在SPI启动后使能。
+                低24位；首个零值24bit帧由CPU写入，TX DMA发送余下15帧，
+                合计产生384个SCLK。RX在等待DRDY期间预先使能，TX DMA只在
+                SPI启动且首字写入后使能。
 */
 static void bsp_ads1278_dma_init(void)
 {
@@ -374,10 +376,10 @@ static void bsp_ads1278_dma_init(void)
     dma_single_data_para_struct_init(&dma_init_struct);
     dma_init_struct.request = BSP_ADS1278_CONFIG_DMA_TX_REQUEST;
     dma_init_struct.direction = DMA_MEMORY_TO_PERIPH;
-    dma_init_struct.memory0_addr = (uint32_t)s_ads1278_dma_tx;
+    dma_init_struct.memory0_addr = (uint32_t)&s_ads1278_dma_tx[1U];
     dma_init_struct.memory_inc = DMA_MEMORY_INCREASE_ENABLE;
     dma_init_struct.periph_memory_width = DMA_PERIPH_WIDTH_32BIT;
-    dma_init_struct.number = BSP_ADS1278_SPI_FRAME_COUNT;
+    dma_init_struct.number = BSP_ADS1278_SPI_FRAME_COUNT - 1U;
     dma_init_struct.periph_addr = (uint32_t)&SPI_TDATA(BSP_ADS1278_CONFIG_SPI);
     dma_init_struct.periph_inc = DMA_PERIPH_INCREASE_DISABLE;
     dma_init_struct.priority = DMA_PRIORITY_HIGH;
@@ -388,6 +390,7 @@ static void bsp_ads1278_dma_init(void)
     dma_init_struct.request = BSP_ADS1278_CONFIG_DMA_RX_REQUEST;
     dma_init_struct.direction = DMA_PERIPH_TO_MEMORY;
     dma_init_struct.memory0_addr = (uint32_t)s_ads1278_dma_rx[0U];
+    dma_init_struct.number = BSP_ADS1278_SPI_FRAME_COUNT;
     dma_init_struct.periph_addr = (uint32_t)&SPI_RDATA(BSP_ADS1278_CONFIG_SPI);
     dma_init_struct.priority = DMA_PRIORITY_ULTRA_HIGH;
     dma_single_data_mode_init(BSP_ADS1278_CONFIG_DMA,
@@ -486,10 +489,10 @@ static void bsp_ads1278_dma_arm(uint8_t buffer_index)
     dma_memory_address_config(BSP_ADS1278_CONFIG_DMA,
                               BSP_ADS1278_CONFIG_DMA_TX_CHANNEL,
                               DMA_MEMORY_0,
-                              (uint32_t)s_ads1278_dma_tx);
+                              (uint32_t)&s_ads1278_dma_tx[1U]);
     dma_transfer_number_config(BSP_ADS1278_CONFIG_DMA,
                                BSP_ADS1278_CONFIG_DMA_TX_CHANNEL,
-                               BSP_ADS1278_SPI_FRAME_COUNT);
+                               BSP_ADS1278_SPI_FRAME_COUNT - 1U);
     s_ads1278_dma_transaction_error = 0U;
 
     /* RX目标Cache行在DMA写入期间不得保留CPU侧旧副本。 */
@@ -556,10 +559,10 @@ static void bsp_ads1278_dma_arm_lite(uint8_t buffer_index)
     dma_memory_address_config(BSP_ADS1278_CONFIG_DMA,
                               BSP_ADS1278_CONFIG_DMA_TX_CHANNEL,
                               DMA_MEMORY_0,
-                              (uint32_t)s_ads1278_dma_tx);
+                              (uint32_t)&s_ads1278_dma_tx[1U]);
     dma_transfer_number_config(BSP_ADS1278_CONFIG_DMA,
                                BSP_ADS1278_CONFIG_DMA_TX_CHANNEL,
-                               BSP_ADS1278_SPI_FRAME_COUNT);
+                               BSP_ADS1278_SPI_FRAME_COUNT - 1U);
     s_ads1278_dma_transaction_error = 0U;
     SCB_InvalidateDCache_by_Addr(
         s_ads1278_dma_rx[s_ads1278_dma_write_index],
@@ -603,11 +606,12 @@ static void bsp_ads1278_start_armed_transfer(void)
     }
 
     /*
-     * Note 5: RX已预先使能。先置MSTART、再使能TX DMA，避免等待DRDY时
-     * 预填TX FIFO造成无SCLK，同时消除CPU连续16次写FIFO的容量/时序风险。
-     * MASP保持关闭，16个零值24bit帧由DMA0_CH2连续供给。
+     * Note 5: RX已预先使能。置MSTART后由CPU立即写入首个零值24bit帧，
+     * 消除首个TX DMA请求的启动延迟；随后TX DMA连续发送余下15帧。
+     * SPI CNUM和RX DMA仍为16帧，菊花链总长度保持384bit不变。
      */
     spi_master_transfer_start(BSP_ADS1278_CONFIG_SPI, SPI_TRANS_START);
+    spi_i2s_data_transmit(BSP_ADS1278_CONFIG_SPI, 0U);
     __DSB();
     dma_channel_enable(BSP_ADS1278_CONFIG_DMA,
                        BSP_ADS1278_CONFIG_DMA_TX_CHANNEL);
@@ -633,6 +637,32 @@ static void bsp_ads1278_resume_armed(uint8_t discard_if_low)
         bsp_ads1278_start_armed_transfer();
         exti_interrupt_flag_clear(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
     }
+}
+
+/*
+ * Note 11: DMA计数归零与FTF中断进入之间存在很窄的交接窗口。实板曾出现
+ * FTF标志已经置位、但NVIC没有及时进入CH3中断，导致DRDY被屏蔽约2ms。
+ * 本函数只重新挂起RX DMA中断，完整帧发布和下一帧重装仍由CH3 ISR唯一
+ * 执行，避免重新引入DRDY与DMA两个发布入口的竞争。
+ */
+static uint8_t bsp_ads1278_kick_completed_rx_irq(void)
+{
+    if((0U == s_ads1278_dma_busy) ||
+       (0U != dma_transfer_number_get(BSP_ADS1278_CONFIG_DMA,
+                                      BSP_ADS1278_CONFIG_DMA_RX_CHANNEL))) {
+        return 0U;
+    }
+
+    __DSB();
+    if(RESET == dma_flag_get(BSP_ADS1278_CONFIG_DMA,
+                             BSP_ADS1278_CONFIG_DMA_RX_CHANNEL,
+                             DMA_FLAG_FTF)) {
+        return 0U;
+    }
+
+    NVIC_SetPendingIRQ(BSP_ADS1278_CONFIG_DMA_RX_IRQn);
+    __DSB();
+    return 1U;
 }
 
 /*!
@@ -842,11 +872,15 @@ void bsp_ads1278_drdy_irq_handler(void)
 
         /*
          * Note 1: RX计数归零而FTF ISR尚未进入时，DRDY不得代替DMA ISR
-         * 发布或重装。先屏蔽EXTI并保留DRDY低电平；DMA ISR完成唯一发布
-         * 后会重新使能EXTI，并通过电平追读启动这一个新转换周期。
+         * 发布或重装。先屏蔽EXTI，再显式挂起CH3中断；CH3 ISR完成唯一
+         * 发布后会重新使能EXTI，并通过电平追读启动这一个新转换周期。
          */
         if(0U == rx_remaining) {
             exti_interrupt_disable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+            if(0U == bsp_ads1278_kick_completed_rx_irq()) {
+                /* FTF尚未可见时保留下一次DRDY重试机会，不能永久关闭EXTI。 */
+                exti_interrupt_enable(BSP_ADS1278_CONFIG_DRDY_EXTI_LINE);
+            }
             return;
         }
 
@@ -1074,10 +1108,12 @@ uint8_t bsp_ads1278_request_frame(void)
 bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame)
 {
     uint32_t raw[BSP_ADS1278_SPI_FRAME_COUNT];
-    uint32_t primask;
     uint32_t channel;
     uint32_t sequence;
+    uint32_t sequence_after_copy;
     uint8_t buffer_index;
+    uint8_t buffer_index_after_copy;
+    uint8_t retry;
 
     if(NULL == frame) {
         return BSP_ADS1278_ERROR_ARGUMENT;
@@ -1091,27 +1127,38 @@ bsp_ads1278_status_t bsp_ads1278_get_latest_frame(bsp_ads1278_frame_t *frame)
     }
 
     /*
-     * 只在复制64字节期间屏蔽中断，防止高采样率下DMA ISR再次发布/复用缓冲。
-     * 保留调用前PRIMASK状态，避免在本来已关中断的上下文中错误开中断。
+     * Note 12: ADC任务每1ms读取一次最新帧。旧实现用PRIMASK包住Cache失效
+     * 和64字节复制，会周期性阻塞优先级2/3的DMA/DRDY并形成毫秒级SCLK
+     * 空洞。这里利用乒乓缓冲做无锁快照：复制前后序号和完成缓冲一致才
+     * 接受；若ISR在复制期间发布了新帧或开始复用该缓冲，就重新读取。
      */
-    primask = __get_PRIMASK();
-    __disable_irq();
-    buffer_index = s_ads1278_dma_complete_index;
-    sequence = s_ads1278_sequence;
-    if(sequence == s_ads1278_delivered_sequence) {
-        if(0U == primask) {
-            __enable_irq();
+    for(retry = 0U; retry < 3U; retry++) {
+        buffer_index = s_ads1278_dma_complete_index;
+        sequence = s_ads1278_sequence;
+        __DMB();
+
+        if(sequence == s_ads1278_delivered_sequence) {
+            return BSP_ADS1278_ERROR_NO_DATA;
         }
+
+        SCB_InvalidateDCache_by_Addr(s_ads1278_dma_rx[buffer_index],
+                                    BSP_ADS1278_DMA_BUFFER_BYTES);
+        __DSB();
+        for(channel = 0U; channel < BSP_ADS1278_SPI_FRAME_COUNT; channel++) {
+            raw[channel] = s_ads1278_dma_rx[buffer_index][channel] & 0x00FFFFFFUL;
+        }
+        __DMB();
+        sequence_after_copy = s_ads1278_sequence;
+        buffer_index_after_copy = s_ads1278_dma_complete_index;
+        if((sequence == sequence_after_copy) &&
+           (buffer_index == buffer_index_after_copy)) {
+            break;
+        }
+    }
+
+    if(retry >= 3U) {
+        /* 采样连续抢占复制窗口时留待下一次1ms任务周期读取，不返回半帧。 */
         return BSP_ADS1278_ERROR_NO_DATA;
-    }
-    SCB_InvalidateDCache_by_Addr(s_ads1278_dma_rx[buffer_index],
-                                BSP_ADS1278_DMA_BUFFER_BYTES);
-    __DSB();
-    for(channel = 0U; channel < BSP_ADS1278_SPI_FRAME_COUNT; channel++) {
-        raw[channel] = s_ads1278_dma_rx[buffer_index][channel] & 0x00FFFFFFUL;
-    }
-    if(0U == primask) {
-        __enable_irq();
     }
 
     for(channel = 0U; channel < BSP_ADS1278_CHANNEL_COUNT; channel++) {
@@ -1139,9 +1186,19 @@ uint32_t bsp_ads1278_dma_error_count(void)
 
 uint8_t bsp_ads1278_service(void)
 {
-    if((0U == s_ads1278_initialized) ||
-       (0U == s_ads1278_hard_recover_pending) ||
-       (0U != s_ads1278_dma_busy)) {
+    if(0U == s_ads1278_initialized) {
+        return 0U;
+    }
+
+    /*
+     * 任务侧只补挂已经完成的RX DMA中断，不发布帧、不重装通道。即使DRDY
+     * 交接中断没有进入，下一次任务轮询也能恢复，避免等待20ms硬恢复。
+     */
+    if(0U != s_ads1278_dma_busy) {
+        return bsp_ads1278_kick_completed_rx_irq();
+    }
+
+    if(0U == s_ads1278_hard_recover_pending) {
         return 0U;
     }
 

@@ -104,7 +104,7 @@ typedef enum
  * 高频比较器中断干扰ADS1278 DMA验证；1=恢复正式时间测量流程。
  * 【待确认】ADS1278 TAE与跨帧稳定归零后必须恢复为1并重新验收时间指标。
  */
-#define APP_RELAY_TEST_TIMING_CAPTURE_ENABLE  0U
+#define APP_RELAY_TEST_TIMING_CAPTURE_ENABLE  1U
 
 /** @brief 时间指标channel=0~3分别表示第1~4组触点。 */
 #define APP_RELAY_RESULT_CHANNEL_CONTACT_GROUP(group_index) ((uint8_t)(group_index))

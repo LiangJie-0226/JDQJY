@@ -54,6 +54,14 @@ static void bsp_core_board_mpu_config(void)
 
 void bsp_core_board_early_init(void)
 {
+    /*
+     * Note 1: FreeRTOS按4位抢占优先级解释BASEPRI阈值。若保持GD32库首次
+     * nvic_irq_enable()自动选择的PRE2_SUB2，ADS1278配置值2/3会被编码为
+     * 实际优先级8/12，随后被BASEPRI=5的任务临界区屏蔽，形成约1ms的
+     * DRDY正常但SCLK停顿。必须在SysTick、USB和所有外设IRQ配置前固定为
+     * 4位抢占、0位子优先级，使DMA=2、DRDY=3始终高于RTOS屏蔽阈值。
+     */
+    nvic_priority_group_set(NVIC_PRIGROUP_PRE4_SUB0);
     bsp_core_board_mpu_config();
     SCB_EnableICache();
     SCB_EnableDCache();

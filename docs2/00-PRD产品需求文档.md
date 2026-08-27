@@ -153,7 +153,7 @@
 | 2. 实际测试电流 | `Itest(µA) = abs(Vmonitor(µV)) / 4.7Ω`（恒流监测经前端衰减/放大后总增益≈1） |
 | 3. 接触电阻 | `Rcontact(µΩ) = Vcontact(µV) × 1,000,000 / Itest(µA)`，再 `Rcontact(mΩ) = round(Rcontact(µΩ) / 1000)` |
 | 有效条件（全满足） | ① ADS1278 有最新有效帧；② `Itest ≥ 1mA`（防恒流源未接通时错误除法）；③ 前端反算成功；④ 电阻非负；⑤ `abs(Vadc) < 2.475V`（未接近 ±2.5V 满量程） |
-| 通道映射 | 压降：NO1=CH1、NC1=CH2、NO2=CH3、NC2=CH4、NO3=CH5、NC3=CH6、NO4=CH7、NC4=CH8；恒流监测对应 ADC2-CH8/7/6/5 |
+| 通道映射 | 压降：NC1=CH1、NO1=CH2、NC2=CH3、NO2=CH4、NC3=CH5、NO3=CH6、NC4=CH7、NO4=CH8；恒流监测对应 ADC2-CH8/7/6/5 |
 | 输出 | 每轮 4 条 NC + 4 条 NO，业务通道 `NC1~NO4` |
 
 #### 3.3.6 时间类指标（bit6~11，额定/老化模式）

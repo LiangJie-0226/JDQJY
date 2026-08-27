@@ -23,8 +23,11 @@ extern "C" {
 #define BSP_EDGE_CAPTURE_CONFIG_TIMER_INPUT_HZ         300000000U
 /** @brief 捕获计数频率2MHz，每个计数为0.5us。 */
 #define BSP_EDGE_CAPTURE_CONFIG_COUNTER_HZ             2000000U
-/** @brief 15ms动作窗口，小于16位计数器32.768ms回绕周期。 */
-#define BSP_EDGE_CAPTURE_CONFIG_WINDOW_US              15000U
+/** @brief 25ms动作窗口，小于16位计数器32.768ms回绕周期。
+ *  2026-08-27由15ms加长：实测24V/605Ω大继电器吸合11.8ms+弹跳至约
+ *  14ms，叠加1ms稳定确认后15ms窗口贴边，导致稳定组被判0x20未稳定。
+ */
+#define BSP_EDGE_CAPTURE_CONFIG_WINDOW_US              25000U
 /** @brief 捕获中断优先级；捕获ISR不调用FreeRTOS接口。 */
 #define BSP_EDGE_CAPTURE_CONFIG_IRQ_PRIORITY           5U
 

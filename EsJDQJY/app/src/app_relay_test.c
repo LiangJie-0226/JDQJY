@@ -90,7 +90,7 @@
 #define APP_RELAY_TEST_ACTION_ON_MS               300U   /* NMOS闭合300ms后读取本阶段模拟量并计算指标。 */
 #define APP_RELAY_TEST_ACTION_OFF_MS              300U   /* NMOS断开后等待触点完成释放。 */
 #define APP_RELAY_TEST_CAPTURE_WINDOW_MS          \
-    (BSP_EDGE_CAPTURE_CONFIG_WINDOW_US / 1000U)          /* 硬件时间捕获窗口固定15ms。 */
+    (BSP_EDGE_CAPTURE_CONFIG_WINDOW_US / 1000U)          /* 硬件时间捕获窗口，随bsp_edge_capture.h配置为25ms。 */
 #define APP_RELAY_TEST_STEP_START_MV               0U     /* 步进测试起始目标电压。 */
 #define APP_RELAY_TEST_STEP_MAX_MV                 24000U /* 步进测试最高目标电压。 */
 #define APP_RELAY_TEST_STEP_MV                     1000U  /* 相邻两个目标点间隔1V。 */
@@ -708,6 +708,9 @@ static uint32_t app_relay_test_signal_mask(uint32_t group,
  * @param event 硬件捕获事件。
  * @param select_no 非0选择NO，0选择NC。
  * @return 1表示目标触点已确认闭合，0表示本事件不是目标闭合。
+ *
+ * 比较器为同相输出（实测稳态：闭合=0b00、断开=0b11），闭合方向
+ * 触点电压由高变低，确认闭合事件是L比较器下降沿。
  */
 static uint8_t app_relay_test_event_closes_target(
     const bsp_edge_capture_event_t *event,
@@ -719,7 +722,7 @@ static uint8_t app_relay_test_event_closes_target(
         uint32_t close_mask = app_relay_test_signal_mask(
             group, (select_no != 0U) ? 2U : 0U);
 
-        if((event->rising_mask & close_mask) != 0U) {
+        if((event->falling_mask & close_mask) != 0U) {
             return 1U;
         }
     }
@@ -733,8 +736,10 @@ static uint8_t app_relay_test_event_closes_target(
  *
  * Note A: 正式时间零点始终是T_CMD_ON/T_CMD_OFF，即NMOS GPIO命令时刻。
  *         PH13线圈比较器边沿只用于诊断线圈建压/退磁延迟，不改变指标零点。
- * Note B: 严格按方案使用固定单路边沿：H下降沿=OPEN、L上升沿=CLOSE。
- *         回跳终点只在目标H下降沿后再次出现目标L上升沿时推进。
+ * Note B: 固定单路边沿按比较器同相输出定义（2026-08-27实测修正，
+ *         原H下降=OPEN/L上升=CLOSE与硬件极性相反）：闭合方向触点电压
+ *         高→低，L下降沿=确认CLOSE；断开方向电压低→高，H上升沿=
+ *         确认OPEN。回跳终点只在目标H上升沿后再次出现目标L下降沿时推进。
  */
 static void app_relay_test_collect_capture(
     app_relay_test_timing_window_t *timing,
@@ -775,13 +780,13 @@ static void app_relay_test_collect_capture(
                 group, (is_pickup != 0U) ? 3U : 1U);
             app_relay_test_group_timing_t *group_timing = &timing->group[group];
 
-            if(((event.falling_mask & source_open_mask) != 0U) &&
+            if(((event.rising_mask & source_open_mask) != 0U) &&
                (group_timing->first_source_open_us == 0U)) {
-                /* H比较器下降沿就是源触点OPEN事件。 */
+                /* 源触点断开时电压低→高，H比较器上升沿即确认OPEN。 */
                 group_timing->first_source_open_us = event.timestamp_us;
             }
 
-            if((event.rising_mask & target_close_mask) != 0U) {
+            if((event.falling_mask & target_close_mask) != 0U) {
                 if(group_timing->first_target_us == 0U) {
                     group_timing->first_target_us = event.timestamp_us;
                     group_timing->final_target_us = event.timestamp_us;
@@ -790,7 +795,7 @@ static void app_relay_test_collect_capture(
                     group_timing->target_rebound_pending = 0U;
                 }
             }
-            if(((event.falling_mask & target_open_mask) != 0U) &&
+            if(((event.rising_mask & target_open_mask) != 0U) &&
                (group_timing->first_target_us != 0U)) {
                 group_timing->target_rebound_pending = 1U;
             }
@@ -1700,7 +1705,7 @@ static uint8_t app_relay_test_run_step_voltage(
         if(app_relay_test_wait_interruptible(s_test_config.stable_time_ms) == 0U) {
             return 0U;
         }
-        /* Note 199: 任一组NO_L上升沿即为方案定义的NO_CLOSE事件。 */
+        /* Note 199: 任一组NO_L下降沿即为方案定义的NO_CLOSE事件。 */
         while((capture_ready != 0U) && (pickup_valid == 0U) &&
               (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK)) {
             /* PH13诊断沿和其他非目标边沿不得误触发吸合电压。 */
@@ -1736,7 +1741,7 @@ static uint8_t app_relay_test_run_step_voltage(
     (void)bsp_relay_control_set_nmos(BSP_RELAY_OUTPUT_OPEN);
     /* Note 206: 最长按ACTION_OFF_MS逐毫秒等待释放边沿。 */
     for(target_mv = 0U; target_mv < APP_RELAY_TEST_ACTION_OFF_MS; target_mv++) {
-        /* Note 207: 任一组NC_L上升沿即为方案定义的NC_CLOSE事件。 */
+        /* Note 207: 任一组NC_L下降沿即为方案定义的NC_CLOSE事件。 */
         while((capture_ready != 0U) && (release_valid == 0U) &&
               (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK)) {
             if((app_relay_test_event_closes_target(&event, 0U) != 0U) &&

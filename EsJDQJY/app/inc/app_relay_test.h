@@ -86,8 +86,17 @@ typedef enum
  */
 #define APP_RELAY_TEST_AGING_CYCLE_DELAY_MS     5000U
 
-/** @brief 详细阶段定位日志开关；正常使用0，需要定位卡点时临时改为1。 */
+/** @brief 详细阶段定位日志开关：0保留六步流程、结果与异常；1额外输出
+ *  执行/计划明细和PH13诊断，用于定位卡点。仅控制日志，不改变执行流程。 */
 #define APP_RELAY_TEST_VERBOSE_DIAGNOSTIC_ENABLE 0U
+
+/*
+ * 指标简洁日志模式（沿用原时间调试宏名）：1=保留流程步骤、完整指标名称、
+ * 数值、单位、参与计算的通道电压/电流及异常；省略稳定标志和老化汇总行。
+ * 测量、发布与统计逻辑不变，仅控制打印。
+ * 0=额外打印接触/线圈采样明细和老化汇总，供联调核对。
+ */
+#define APP_RELAY_TEST_TIMING_DEBUG_LOG_ENABLE  1U
 
 /*
  * 接触电阻测量瞬间的ADS1278整帧16通道采样快照日志。

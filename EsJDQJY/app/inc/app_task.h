@@ -55,11 +55,11 @@
  * 采样任务仍按1ms周期处理新帧，串口只按下述周期抽取最新帧打印，避免日志阻塞采样。
  * 0=关闭16通道电压打印（采样与SDRAM缓冲、指标计算不受影响，试验指标日志仍输出）。
  */
-#define APP_TASK_ADS1278_CHANNEL_LOG_ENABLE     1U
+#define APP_TASK_ADS1278_CHANNEL_LOG_ENABLE     0U    /* 时间指标调试期间临时关闭。 */
 /* 上板联调时每1000ms输出一份最新的新帧；不得按52.7kSPS逐帧占满USB。 */
 #define APP_TASK_ADS1278_CHANNEL_LOG_PERIOD_MS  1000U
 /* 跨帧诊断日志：0关闭，1开启。关闭时驱动侧跨帧计数仍保留，只是不再输出串口汇总。 */
-#define APP_TASK_ADS1278_OVERRUN_LOG_ENABLE     1U
+#define APP_TASK_ADS1278_OVERRUN_LOG_ENABLE     0U    /* 时间指标调试期间临时关闭。 */
 /* 跨帧只每5秒汇总一次，避免诊断信息与16通道长日志交叉造成乱码。 */
 #define APP_TASK_ADS1278_OVERRUN_LOG_PERIOD_MS  5000U
 

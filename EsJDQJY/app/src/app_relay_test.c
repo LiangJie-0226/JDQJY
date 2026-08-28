@@ -1831,7 +1831,8 @@ static uint8_t app_relay_test_execute_plan(
     uint16_t *fault_code)
 {
     uint32_t index;
-    uint16_t cycle;
+    /* Note 275: XML允许65535轮；本地循环变量用32位，避免末轮自增回绕。 */
+    uint32_t cycle;
     uint8_t mode_executed = 0U;
     bsp_relay_control_status_t control_status;
 
@@ -1931,8 +1932,13 @@ static uint8_t app_relay_test_execute_plan(
                 *fault_code = BUS_RELAY_FAULT_PLAN;
                 return 0U;
             }
+            app_relay_test_log(
+                "[流程][任务%lu] 老化总轮次=%u 轮次间隔=%ums\r\n",
+                (unsigned long)request->task_id,
+                (unsigned int)s_test_plan.cycle_count,
+                (unsigned int)APP_RELAY_TEST_AGING_CYCLE_DELAY_MS);
             for(cycle = 1U; cycle <= s_test_plan.cycle_count; cycle++) {
-                if(app_relay_test_run_cycle(request, cycle, capture_ready,
+                if(app_relay_test_run_cycle(request, (uint16_t)cycle, capture_ready,
                                              statistics) == 0U) {
                     if((s_stop_requested == 0U)
                        && (*fault_code == BUS_RELAY_FAULT_NONE)) {
@@ -1940,10 +1946,10 @@ static uint8_t app_relay_test_execute_plan(
                     }
                     return 0U;
                 }
-                *completed_cycles = cycle;
+                *completed_cycles = (uint16_t)cycle;
                 /*
                  * Note 216: 每轮NMOS闭合、指标计算和NMOS断开全部结束后，
-                 * 相邻轮次等待5秒。最后一轮直接进入安全收尾，不增加无意义等待。
+                 * 相邻轮次等待500ms。最后一轮直接进入安全收尾，不增加无意义等待。
                  */
                 if(cycle < s_test_plan.cycle_count) {
                     app_relay_test_log(

@@ -168,6 +168,32 @@ bool testPlanEncoding()
                       && planCrc == crc32(payload.first(payload.size() - 4)),
                   QStringLiteral("计划CRC-32/ISO-HDLC覆盖范围"));
 
+    // XML解析后的轮次在配置与计划中必须一致，覆盖跨字节数值和uint16上限。
+    for (quint16 count : {quint16(1U), quint16(5U), quint16(256U), quint16(65535U)}) {
+        profile.caseRule.cycleCount = count;
+        BacpRelayTestCodec::TestConfig config;
+        config.taskId = 0x10203040U;
+        config.testMode = 3U;
+        config.contactGroups = 4U;
+        config.cycleCount = profile.caseRule.cycleCount;
+        const QByteArray configFrame = BacpRelayTestCodec::buildTestConfig(
+            config, 7U, nullptr);
+        const QByteArray cyclePlanFrame = BacpRelayTestPlanCodec::buildSetTestPlan(
+            config.taskId, profile, 7U, nullptr, &error);
+        if (!expect(configFrame.size() >= 18 + 62 + 2
+                        && cyclePlanFrame.size() >= 18 + 12 + 2,
+                    QStringLiteral("cycleCount=%1 配置/计划编码成功").arg(count)))
+            return false;
+        const auto readCount = [](const QByteArray &frame, qsizetype offset) {
+            return quint16(quint8(frame.at(18 + offset)))
+                | (quint16(quint8(frame.at(18 + offset + 1))) << 8U);
+        };
+        passed = expect(readCount(configFrame, 60) == count
+                            && readCount(cyclePlanFrame, 10) == count,
+                        QStringLiteral("cycleCount=%1 配置/计划均按LE16传递").arg(count))
+            && passed;
+    }
+
     /* 额定模式：验证显式安全收尾的九步计划能够独立编码。 */
     RelayTestProfile rated;
     rated.caseRule.mode = RelayCaseRule::Mode::Rated;

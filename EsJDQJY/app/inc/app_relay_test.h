@@ -81,10 +81,10 @@ typedef enum
 /**
  * @brief 老化试验相邻两轮之间的安全等待时间，单位ms。
  *
- * 当前上板联调固定为5000ms。该参数只影响一轮完成到下一轮开始的间隔，
+ * 当前固定为500ms。该参数只影响一轮完成到下一轮开始的间隔，
  * 不改变本轮内部NMOS闭合/断开和指标捕获时序；等待过程支持停止与断线打断。
  */
-#define APP_RELAY_TEST_AGING_CYCLE_DELAY_MS     5000U
+#define APP_RELAY_TEST_AGING_CYCLE_DELAY_MS     500U
 
 /** @brief 详细阶段定位日志开关：0保留六步流程、结果与异常；1额外输出
  *  执行/计划明细和PH13诊断，用于定位卡点。仅控制日志，不改变执行流程。 */

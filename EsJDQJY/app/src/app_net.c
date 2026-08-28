@@ -387,6 +387,15 @@ static uint8_t app_net_apply_test_config(const uint8_t *payload,
     config.step_voltage_mv = bus_relay_read_le_i32(&payload[28]);
     config.rated_voltage_mv = bus_relay_read_le_i32(&payload[32]);
     config.stable_time_ms = bus_relay_read_le32(&payload[40]);
+    /* 轮询间隔0表示沿用固件500ms缺省；上限1小时防误配置长时间挂起。 */
+    config.cycle_delay_ms = bus_relay_read_le32(
+        &payload[BUS_RELAY_CONFIG_CYCLE_DELAY_OFFSET]);
+    if(config.cycle_delay_ms > 3600000U) {
+        return 0U;
+    }
+    if(config.cycle_delay_ms == 0U) {
+        config.cycle_delay_ms = APP_RELAY_TEST_AGING_CYCLE_DELAY_MS;
+    }
     config.energize_time_ms = bus_relay_read_le32(&payload[48]);
     config.deenergize_time_ms = bus_relay_read_le32(&payload[52]);
     config.action_timeout_ms = bus_relay_read_le32(&payload[56]);

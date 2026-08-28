@@ -59,10 +59,9 @@ typedef struct
 /*
  * Note 1: 17路映射严格对应已确认文档。PH7、PB12、PD2原始信号分别通过
  *         飞线进入PH6、PH8、PG7；驱动不再读取原始三个无捕获能力的引脚。
- * Note 2: 16路比较器为同相输出（闭合=0b00、断开=0b11，2026-08-27实测
- *         修正）：确认CLOSE=触点L位下降沿、确认OPEN=触点H位上升沿，
- *         故每信号只捕获单一固定方向：L通道(NC_L/NO_L)采下降沿、
- *         H通道(NC_H/NO_H)采上升沿；PH13线圈诊断位保持双沿。
+ * Note 2: 按实板窗口末态和单沿现场确认，CLOSE使用触点L位下降沿，
+ *         OPEN使用触点H位上升沿；每路只捕获对应的固定方向。
+ *         PH13线圈比较器保持双沿：下降沿=COIL_ON，上升沿=COIL_OFF。
  */
 static const bsp_edge_channel_t s_capture_channels[] = {
     {TIMER41, TIMER_MCH_0, TIMER_INT_MCH0, TIMER_INT_FLAG_MCH0,
@@ -167,10 +166,20 @@ static void bsp_edge_capture_gpio_af(uint32_t gpio_periph,
 static void bsp_edge_capture_gpio_init(void)
 {
     rcu_periph_clock_enable(RCU_GPIOA);
+    rcu_periph_clock_enable(RCU_GPIOB);
     rcu_periph_clock_enable(RCU_GPIOC);
     rcu_periph_clock_enable(RCU_GPIOD);
     rcu_periph_clock_enable(RCU_GPIOG);
     rcu_periph_clock_enable(RCU_GPIOH);
+
+    /*
+     * Note 3: 三根原始信号线没有割断，而是分别并接到具备捕获能力的
+     * PH6、PH8、PG7。显式保持PH7、PB12、PD2为无上下拉高阻输入，
+     * 禁止原引脚输出级与比较器/飞线产生电气争用。
+     */
+    gpio_mode_set(GPIOH, GPIO_MODE_INPUT, GPIO_PUPD_NONE, GPIO_PIN_7);
+    gpio_mode_set(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_NONE, GPIO_PIN_12);
+    gpio_mode_set(GPIOD, GPIO_MODE_INPUT, GPIO_PUPD_NONE, GPIO_PIN_2);
 
     bsp_edge_capture_gpio_af(GPIOH, GPIO_PIN_6, GPIO_AF_7);
     bsp_edge_capture_gpio_af(GPIOH, GPIO_PIN_11, GPIO_AF_2);
@@ -269,6 +278,28 @@ static void bsp_edge_capture_channel_init(const bsp_edge_channel_t *channel)
 {
     timer_ic_parameter_struct input_parameter;
 
+    if(channel->channel >= TIMER_MCH_0) {
+        /* Note 5: CTL2复位为MCH互补模式；该模式只允许CHx作为输入。
+         * 必须先关闭MCH并切到独立模式，随后MCHxMS输入选择写入才会生效。 */
+        switch(channel->channel) {
+        case TIMER_MCH_0:
+            TIMER_CHCTL2(channel->timer_periph) &= ~TIMER_CHCTL2_MCH0EN;
+            break;
+        case TIMER_MCH_1:
+            TIMER_CHCTL2(channel->timer_periph) &= ~TIMER_CHCTL2_MCH1EN;
+            break;
+        case TIMER_MCH_2:
+            TIMER_CHCTL2(channel->timer_periph) &= ~TIMER_CHCTL2_MCH2EN;
+            break;
+        default:
+            break;
+        }
+        timer_multi_mode_channel_mode_config(
+            channel->timer_periph,
+            channel->channel,
+            TIMER_MCH_MODE_INDEPENDENTLY);
+    }
+
     timer_channel_input_struct_para_init(&input_parameter);
     input_parameter.icpolarity = bsp_edge_capture_polarity(channel->direction);
     input_parameter.icselection = TIMER_IC_SELECTION_DIRECTTI;
@@ -283,6 +314,66 @@ static void bsp_edge_capture_channel_init(const bsp_edge_channel_t *channel)
     timer_interrupt_flag_clear(channel->timer_periph, channel->interrupt_flag);
     timer_flag_clear(channel->timer_periph, channel->overcapture_flag);
     timer_interrupt_enable(channel->timer_periph, channel->interrupt_enable);
+}
+
+/**
+ * @brief 显式恢复MCH直接输入选择，规避标准库配置后MCHxMS读回为0。
+ * @param channel 多模式捕获通道静态描述；普通CH不会调用本函数。
+ * @return 1表示DIRECTTI读回正确，0表示硬件未接受配置。
+ */
+static uint8_t bsp_edge_capture_mch_direct_input_force(
+    const bsp_edge_channel_t *channel)
+{
+    volatile uint32_t *mode_register;
+    uint32_t mode_mask;
+    uint32_t mode_value;
+    uint32_t enable_mask;
+
+    switch(channel->channel) {
+    case TIMER_MCH_0:
+        mode_register = &TIMER_MCHCTL0(channel->timer_periph);
+        mode_mask = TIMER_MCHCTL0_MCH0MS;
+        mode_value = TIMER_IC_SELECTION_DIRECTTI;
+        enable_mask = TIMER_CHCTL2_MCH0EN;
+        break;
+    case TIMER_MCH_1:
+        mode_register = &TIMER_MCHCTL0(channel->timer_periph);
+        mode_mask = TIMER_MCHCTL0_MCH1MS;
+        mode_value = (uint32_t)TIMER_IC_SELECTION_DIRECTTI << 8U;
+        enable_mask = TIMER_CHCTL2_MCH1EN;
+        break;
+    case TIMER_MCH_2:
+        mode_register = &TIMER_MCHCTL1(channel->timer_periph);
+        mode_mask = TIMER_MCHCTL1_MCH2MS;
+        mode_value = TIMER_IC_SELECTION_DIRECTTI;
+        enable_mask = TIMER_CHCTL2_MCH2EN;
+        break;
+    default:
+        return 0U;
+    }
+
+    /* Note 6: MCHxMS仅允许在独立模式且对应捕获通道关闭时修改。 */
+    TIMER_CHCTL2(channel->timer_periph) &= ~enable_mask;
+    *mode_register = (*mode_register & ~mode_mask) | mode_value;
+    TIMER_CHCTL2(channel->timer_periph) |= enable_mask;
+    return ((*mode_register & mode_mask) == mode_value) ? 1U : 0U;
+}
+
+/** @brief 校验本设计实际使用的TIMER7/TIMER41四个MCH均为直接输入。 */
+static uint8_t bsp_edge_capture_mch_modes_valid(void)
+{
+    return (((TIMER_CTL2(TIMER7) &
+              (TIMER_CTL2_MCH0MSEL | TIMER_CTL2_MCH1MSEL |
+               TIMER_CTL2_MCH2MSEL)) == 0U) &&
+            ((TIMER_CTL2(TIMER41) & TIMER_CTL2_MCH0MSEL) == 0U) &&
+            (((TIMER_MCHCTL0(TIMER7) & TIMER_MCHCTL0_MCH0MS) ==
+              TIMER_IC_SELECTION_DIRECTTI) &&
+             ((TIMER_MCHCTL0(TIMER7) & TIMER_MCHCTL0_MCH1MS) ==
+              ((uint32_t)TIMER_IC_SELECTION_DIRECTTI << 8U)) &&
+             ((TIMER_MCHCTL1(TIMER7) & TIMER_MCHCTL1_MCH2MS) ==
+              TIMER_IC_SELECTION_DIRECTTI) &&
+             ((TIMER_MCHCTL0(TIMER41) & TIMER_MCHCTL0_MCH0MS) ==
+              TIMER_IC_SELECTION_DIRECTTI)) ? 1U : 0U);
 }
 
 /**
@@ -338,6 +429,7 @@ static void bsp_edge_capture_push_isr(uint32_t capture_count,
     }
     s_edge_events[head].timestamp_us =
         bsp_edge_capture_count_to_us(capture_count);
+    s_edge_events[head].timestamp_count = capture_count;
     s_edge_events[head].state_mask = s_capture_state;
     s_edge_events[head].changed_mask = signal_mask;
     s_edge_events[head].rising_mask = (rising != 0U) ? signal_mask : 0U;
@@ -373,6 +465,15 @@ bsp_edge_capture_status_t bsp_edge_capture_init(void)
     }
     for(index = 0U; index < bsp_edge_capture_channel_count(); index++) {
         bsp_edge_capture_channel_init(&s_capture_channels[index]);
+        if(s_capture_channels[index].channel >= TIMER_MCH_0) {
+            if(bsp_edge_capture_mch_direct_input_force(
+                   &s_capture_channels[index]) == 0U) {
+                return BSP_EDGE_CAPTURE_ERROR_MCH_CONFIG;
+            }
+        }
+    }
+    if(bsp_edge_capture_mch_modes_valid() == 0U) {
+        return BSP_EDGE_CAPTURE_ERROR_MCH_CONFIG;
     }
 
     s_event_head = 0U;
@@ -477,6 +578,7 @@ bsp_edge_capture_status_t bsp_edge_capture_pop(bsp_edge_capture_event_t *event)
     }
     __DMB();
     event->timestamp_us = s_edge_events[tail].timestamp_us;
+    event->timestamp_count = s_edge_events[tail].timestamp_count;
     event->state_mask = s_edge_events[tail].state_mask;
     event->changed_mask = s_edge_events[tail].changed_mask;
     event->rising_mask = s_edge_events[tail].rising_mask;

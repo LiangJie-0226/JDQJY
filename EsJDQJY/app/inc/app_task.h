@@ -21,7 +21,8 @@
  * StackType_t在实板出现过HardFault，预留1024个单元（GD32H7上约4KB）。
  */
 #define APP_TASK_AMC131M02_STACK_SIZE           1024U
-#define APP_TASK_RELAY_TEST_STACK_SIZE           1024U
+/* 试验任务包含多层指标计算及vsnprintf；预留6KB避免诊断/格式化峰值越界。 */
+#define APP_TASK_RELAY_TEST_STACK_SIZE           1536U
 
 /* 各任务优先级，数值越大优先级越高。 */
 #define APP_TASK_LED_PRIORITY                   2U

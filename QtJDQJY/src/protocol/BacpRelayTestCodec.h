@@ -45,7 +45,7 @@ public:
         qint32 ratedVoltageMv = 0;
         qint32 currentLimitUa = 0;
         quint32 stableTimeMs = 0U;
-        quint32 holdTimeMs = 0U;
+        quint32 cycleDelayMs = 0U;   ///< 老化轮询间隔（ms）；0表示MCU使用500ms缺省
         quint32 energizeTimeMs = 0U;
         quint32 deenergizeTimeMs = 0U;
         quint32 actionTimeoutMs = 0U;

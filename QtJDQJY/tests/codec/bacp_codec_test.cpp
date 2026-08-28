@@ -176,6 +176,7 @@ bool testPlanEncoding()
         config.testMode = 3U;
         config.contactGroups = 4U;
         config.cycleCount = profile.caseRule.cycleCount;
+        config.cycleDelayMs = quint32(500U + count);
         const QByteArray configFrame = BacpRelayTestCodec::buildTestConfig(
             config, 7U, nullptr);
         const QByteArray cyclePlanFrame = BacpRelayTestPlanCodec::buildSetTestPlan(
@@ -188,9 +189,15 @@ bool testPlanEncoding()
             return quint16(quint8(frame.at(18 + offset)))
                 | (quint16(quint8(frame.at(18 + offset + 1))) << 8U);
         };
+        const quint32 encodedDelay = quint32(quint8(configFrame.at(18 + 44)))
+            | (quint32(quint8(configFrame.at(18 + 45))) << 8U)
+            | (quint32(quint8(configFrame.at(18 + 46))) << 16U)
+            | (quint32(quint8(configFrame.at(18 + 47))) << 24U);
         passed = expect(readCount(configFrame, 60) == count
                             && readCount(cyclePlanFrame, 10) == count,
                         QStringLiteral("cycleCount=%1 配置/计划均按LE16传递").arg(count))
+            && expect(encodedDelay == config.cycleDelayMs,
+                      QStringLiteral("cycleCount=%1 轮询间隔按LE32@44传递").arg(count))
             && passed;
     }
 

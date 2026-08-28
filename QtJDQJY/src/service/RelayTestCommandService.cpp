@@ -82,7 +82,7 @@ bool RelayTestCommandService::startTest(int slot,
     config.ratedVoltageMv = profile.caseRule.ratedVoltageMv;
     config.currentLimitUa = profile.caseRule.currentLimitUa;
     config.stableTimeMs = profile.caseRule.stableTimeMs;
-    config.holdTimeMs = profile.caseRule.holdTimeMs;
+    config.cycleDelayMs = profile.caseRule.cycleDelayMs;
     config.energizeTimeMs = profile.caseRule.energizeTimeMs;
     config.deenergizeTimeMs = profile.caseRule.deenergizeTimeMs;
     config.actionTimeoutMs = profile.caseRule.actionTimeoutMs;

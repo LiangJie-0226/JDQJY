@@ -6,8 +6,9 @@
  * 模块名称：继电器比较器硬件时间捕获驱动
  * 版本：V2.0
  * 说明：使用TIMER5同步启动7个2MHz捕获定时器，硬件记录16路触点比较器
- *       和1路线圈比较器边沿。三根已确认飞线将PH7、PB12、PD2分别接至
- *       PH6、PH8、PG7，使原理图信号进入具备定时器输入捕获功能的引脚。
+ *       和1路线圈比较器边沿。三根已确认飞线将PH7、PB12、PD2分别并接至
+ *       PH6、PH8、PG7，使原理图信号进入具备定时器输入捕获功能的引脚；
+ *       原始三脚保持无上下拉高阻输入，避免输出争用。
  */
 
 #include "gd32h7xx.h"
@@ -30,7 +31,6 @@ extern "C" {
 #define BSP_EDGE_CAPTURE_CONFIG_WINDOW_US              25000U
 /** @brief 捕获中断优先级；捕获ISR不调用FreeRTOS接口。 */
 #define BSP_EDGE_CAPTURE_CONFIG_IRQ_PRIORITY           5U
-
 /** @brief 环形缓冲长度必须为2的整数次幂，实际最多保存255条事件。 */
 #define BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE             256U
 #define BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK             \
@@ -65,13 +65,15 @@ typedef enum
     BSP_EDGE_CAPTURE_ERROR_ACTIVE = -3,
     BSP_EDGE_CAPTURE_ERROR_EMPTY = -4,
     BSP_EDGE_CAPTURE_ERROR_INPUT_LEVEL = -5,
-    BSP_EDGE_CAPTURE_ERROR_CLOCK = -6
+    BSP_EDGE_CAPTURE_ERROR_CLOCK = -6,
+    BSP_EDGE_CAPTURE_ERROR_MCH_CONFIG = -7
 } bsp_edge_capture_status_t;
 
 /** @brief 单次硬件边沿事件，时间统一换算为整数微秒。 */
 typedef struct
 {
     uint32_t timestamp_us;                     /**< 同步窗口起点后的边沿时刻。 */
+    uint32_t timestamp_count;                  /**< CCR原始0.5us计数，用于跨Timer排序。 */
     uint32_t state_mask;                       /**< 边沿发生后的17路逻辑状态。 */
     uint32_t changed_mask;                     /**< 本事件对应的信号位。 */
     uint32_t rising_mask;                      /**< 低到高变化的信号位。 */

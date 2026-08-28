@@ -119,6 +119,21 @@ UPDATE template_item
 SET item_name = '吸合回跳时间', unit = 'ms', std_max = 2
 WHERE template_item_id = 9;
 
+-- 指标说明（幂等：仅当描述为空时补充，不覆盖用户自定义文案；
+-- 公式细节以 docs/协议/继电器测试指标计算说明.md 为准）。
+UPDATE template_item SET description = 'NMOS闭合稳定后由线圈电压×电流计算，MCU内部采样U/I' WHERE item_bit = 0 AND description IS NULL;
+UPDATE template_item SET description = '线圈电压÷电流；电流不足1mA时整轮判无效' WHERE item_bit = 1 AND description IS NULL;
+UPDATE template_item SET description = '步进升压中目标触点首次确认吸合瞬间的线圈电压' WHERE item_bit = 2 AND description IS NULL;
+UPDATE template_item SET description = '吸合/释放电压区间中值，非实测最低保持电压' WHERE item_bit = 3 AND description IS NULL;
+UPDATE template_item SET description = '线圈断电后目标触点首次确认复位瞬间的线圈电压' WHERE item_bit = 4 AND description IS NULL;
+UPDATE template_item SET description = '100mA恒流源下触点电压÷电流，按组×NC/NO分通道' WHERE item_bit = 5 AND description IS NULL;
+UPDATE template_item SET description = 'NO首次确认闭合时刻−NMOS闭合命令时刻，0.5µs硬件时基' WHERE item_bit = 6 AND description IS NULL;
+UPDATE template_item SET description = 'NC首次确认闭合时刻−NMOS断开命令时刻' WHERE item_bit = 7 AND description IS NULL;
+UPDATE template_item SET description = 'NO末次确认闭合−NO首次确认闭合（弹跳持续时间）' WHERE item_bit = 8 AND description IS NULL;
+UPDATE template_item SET description = 'NC首次确认断开时刻−NMOS闭合命令时刻（先断后合的断开段）' WHERE item_bit = 9 AND description IS NULL;
+UPDATE template_item SET description = 'NO首次确认断开时刻−NMOS断开命令时刻' WHERE item_bit = 10 AND description IS NULL;
+UPDATE template_item SET description = 'NC末次确认闭合−NC首次确认闭合（释放弹跳持续时间）' WHERE item_bit = 11 AND description IS NULL;
+
 -- ============================================================
 -- 4. 型号 ↔ 测试指标 关联配置（中间表 template_item_link）
 -- ============================================================
@@ -174,7 +189,7 @@ UPDATE test_case SET
     name = 'JZC32F-24DC老化测试',
     description = '24V额定电压下循环吸合释放并统计性能漂移',
     scope = 'JZC32F-24DC', status = 1,
-    xml_content = '<TCGL schemaVersion="1.0"><Header basic="继电器智能校验装置测试案例" name="JZC32F-24DC老化测试" desc="在24V额定电压下循环吸合与释放并统计性能漂移" scope="JZC32F-24DC" tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/><Preparation><step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/><step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/><step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/><step id="4" content="确认4组NC闭合且NO断开"/></Preparation><RelayTestRule mode="AGING" ratedVoltageMv="24000" cycleCount="1"/><Workflow mode="AGING"><Step order="1" code="SET_POWER" owner="Qt" targetSource="ratedVoltageMv" action="程控电源升到24V；回读电压到位并稳定后发送POWER_APPLIED"/><Step order="2" code="SET_K0" owner="MCU" state="1" action="收到电源到位确认后闭合K0，并在整个老化试验中保持"/><Cycle countSource="cycleCount"><Step order="3" code="SET_NMOS" owner="MCU" state="1" action="闭合NMOS，MCU内部记录线圈上电时刻"/><Step order="4" code="MEASURE_METRICS" owner="MCU" action="NMOS闭合后计算并上报本轮线圈、触点和动作时间指标"/><Step order="5" code="SET_NMOS" owner="MCU" state="0" action="断开NMOS，MCU内部完成释放事件捕获和本轮收尾；随后进入下一轮"/></Cycle></Workflow><Statistics items="successRate,min,max,average,outOfLimitCount,firstFaultCycle,lastFaultCycle"/><SafetyFinalize order="NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF"/></TCGL>',
+    xml_content = '<TCGL schemaVersion="1.0"><Header basic="继电器智能校验装置测试案例" name="JZC32F-24DC老化测试" desc="在24V额定电压下循环吸合与释放并统计性能漂移" scope="JZC32F-24DC" tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/><Preparation><step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/><step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/><step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/><step id="4" content="确认4组NC闭合且NO断开"/></Preparation><RelayTestRule mode="AGING" ratedVoltageMv="24000" cycleCount="5" cycleDelayMs="500"/><Workflow mode="AGING"><Step order="1" code="SET_POWER" owner="Qt" targetSource="ratedVoltageMv" action="程控电源升到24V；回读电压到位并稳定后发送POWER_APPLIED"/><Step order="2" code="SET_K0" owner="MCU" state="1" action="收到电源到位确认后闭合K0，并在整个老化试验中保持"/><Cycle countSource="cycleCount"><Step order="3" code="SET_NMOS" owner="MCU" state="1" action="闭合NMOS，MCU内部记录线圈上电时刻"/><Step order="4" code="MEASURE_METRICS" owner="MCU" action="NMOS闭合后计算并上报本轮线圈、触点和动作时间指标"/><Step order="5" code="SET_NMOS" owner="MCU" state="0" action="断开NMOS，MCU内部完成释放事件捕获和本轮收尾；随后进入下一轮"/></Cycle></Workflow><Statistics items="successRate,min,max,average,outOfLimitCount,firstFaultCycle,lastFaultCycle"/><SafetyFinalize order="NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF"/></TCGL>',
     file_name = 'JZC32F-24DC-aging.xml'
 WHERE test_case_id = 3 AND (xml_content IS NULL OR TRIM(xml_content) = '');
 

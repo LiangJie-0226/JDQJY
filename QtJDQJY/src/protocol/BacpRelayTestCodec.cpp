@@ -140,7 +140,7 @@ QByteArray BacpRelayTestCodec::buildTestConfig(const TestConfig &config,
     writeLe32(payload, 32, quint32(config.ratedVoltageMv));
     writeLe32(payload, 36, quint32(config.currentLimitUa));
     writeLe32(payload, 40, config.stableTimeMs);
-    writeLe32(payload, 44, config.holdTimeMs);
+    writeLe32(payload, 44, config.cycleDelayMs);
     writeLe32(payload, 48, config.energizeTimeMs);
     writeLe32(payload, 52, config.deenergizeTimeMs);
     writeLe32(payload, 56, config.actionTimeoutMs);

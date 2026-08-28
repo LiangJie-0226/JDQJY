@@ -18,7 +18,9 @@
 #define TASKEXECUTEVIEW_H
 
 #include <QWidget>
+#include <QHash>
 #include <QList>
+#include <QPointer>
 #include <QVector>
 #include <QString>
 
@@ -30,6 +32,7 @@ class QPushButton;
 class QGridLayout;
 class RelayWorkstationCard;
 class RelayTestProfileService;
+class TaskMetricDialog;
 
 class TaskExecuteView : public QWidget
 {
@@ -189,6 +192,7 @@ private:
     QLabel *m_currentSubtitle = nullptr;///< 电压、触点和样品摘要
     QPushButton *m_modeButton = nullptr;///< 单台/8工位切换按钮
     QPushButton *m_actionButton = nullptr; ///< 校验并开始任务按钮
+    QHash<int, QPointer<TaskMetricDialog>> m_metricDialogs; ///< 每工位常驻的任务详情弹框
 
 };
 

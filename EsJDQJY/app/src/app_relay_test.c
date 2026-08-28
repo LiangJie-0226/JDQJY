@@ -186,12 +186,10 @@ typedef struct
 {
     app_relay_test_group_timing_t group[APP_RELAY_TEST_CONTACT_GROUP_COUNT];
     uint32_t initial_state_mask;    /* NMOS动作前17路比较器的同步初始状态。 */
+    uint32_t final_state_mask;      /* 捕获窗口停止时17路比较器的同步状态。 */
     uint32_t command_us;            /* NMOS GPIO动作时刻，所有正式时间指标的统一零点。 */
-    uint32_t zero_us;               /* PH13线圈过阈边沿时刻，仅用于线圈延迟诊断。 */
     uint32_t end_us;                /* 捕获停止前的同源计数器时间。 */
     uint32_t overflow_count;        /* 环形缓冲丢失的边沿数量。 */
-    uint16_t event_count;           /* 窗口内实际记录的比较器状态变化事件数。 */
-    uint8_t zero_valid;             /* 1表示本窗口捕获到PH13诊断边沿。 */
 } app_relay_test_timing_window_t;
 
 /* Note 68: 老化统计只保留累计量和极值，不在片内RAM保存全部历史。 */
@@ -236,6 +234,9 @@ static volatile int32_t s_pending_power_target_mv;
 static volatile uint8_t s_power_response_ready;
 static volatile uint8_t s_power_response_applied;
 static volatile int32_t s_power_actual_mv;
+/* 捕获停止后在任务上下文按CCR原始计数排序，避免跨Timer的NVIC先后改变事件顺序。 */
+static bsp_edge_capture_event_t
+    s_timing_events[BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE];
 
 #define APP_RELAY_NOTIFY_STOP                       (1UL << 0)
 #define APP_RELAY_NOTIFY_POWER                      (1UL << 1)
@@ -674,8 +675,7 @@ static uint32_t app_relay_test_signal_mask(uint32_t group,
  * @param select_no 非0选择NO，0选择NC。
  * @return 1表示目标触点已确认闭合，0表示本事件不是目标闭合。
  *
- * 比较器为同相输出（实测稳态：闭合=0b00、断开=0b11），闭合方向
- * 触点电压由高变低，确认闭合事件是L比较器下降沿。
+ * 按实板末态确认，闭合事件为低有效L比较器下降沿。
  */
 static uint8_t app_relay_test_event_closes_target(
     const bsp_edge_capture_event_t *event,
@@ -701,10 +701,9 @@ static uint8_t app_relay_test_event_closes_target(
  *
  * Note A: 正式时间零点始终是T_CMD_ON/T_CMD_OFF，即NMOS GPIO命令时刻。
  *         PH13线圈比较器边沿只用于诊断线圈建压/退磁延迟，不改变指标零点。
- * Note B: 固定单路边沿按比较器同相输出定义（2026-08-27实测修正，
- *         原H下降=OPEN/L上升=CLOSE与硬件极性相反）：闭合方向触点电压
- *         高→低，L下降沿=确认CLOSE；断开方向电压低→高，H上升沿=
- *         确认OPEN。回跳终点只在目标H上升沿后再次出现目标L下降沿时推进。
+ * Note B: 按实板窗口末态使用固定单路边沿：
+ *         H上升沿=确认OPEN，L下降沿=确认CLOSE。
+ *         回跳终点只在目标H上升沿后再次出现目标L下降沿时推进。
  */
 static void app_relay_test_collect_capture(
     app_relay_test_timing_window_t *timing,
@@ -713,11 +712,14 @@ static void app_relay_test_collect_capture(
     bsp_edge_capture_event_t event;
     uint32_t zero_base_us;
     uint32_t group;
-
+    uint16_t event_index;
+    uint16_t sorted_event_count = 0U;
+    /* Note C: 在同一短临界区冻结时间和Timer，禁止结束边界后再插入事件。 */
+    taskENTER_CRITICAL();
     timing->end_us = bsp_edge_capture_timestamp_us();
-    /* 在pop消费事件前保存数量，区分“真实0us”与“窗口内根本没有边沿”。 */
-    timing->event_count = bsp_edge_capture_event_count();
     bsp_edge_capture_stop();
+    timing->final_state_mask = bsp_edge_capture_read_state();
+    taskEXIT_CRITICAL();
     timing->overflow_count = bsp_edge_capture_overflow_count();
 
     for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
@@ -726,15 +728,32 @@ static void app_relay_test_collect_capture(
         }
     }
 
-    while(bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK) {
+    while((sorted_event_count < BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE) &&
+          (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK)) {
+        s_timing_events[sorted_event_count] = event;
+        sorted_event_count++;
+    }
+    /*
+     * Note D: 不按ISR入队先后计算。不同Timer的IRQ服务顺序可能与真实边沿
+     * 顺序不同，使用CCR原始0.5us计数做稳定插入排序后再运行触点状态机。
+     */
+    for(event_index = 1U; event_index < sorted_event_count; event_index++) {
+        bsp_edge_capture_event_t ordered_event = s_timing_events[event_index];
+        uint16_t insert_index = event_index;
+
+        while((insert_index > 0U) &&
+              (s_timing_events[insert_index - 1U].timestamp_count >
+               ordered_event.timestamp_count)) {
+            s_timing_events[insert_index] = s_timing_events[insert_index - 1U];
+            insert_index--;
+        }
+        s_timing_events[insert_index] = ordered_event;
+    }
+
+    for(event_index = 0U; event_index < sorted_event_count; event_index++) {
+        event = s_timing_events[event_index];
         if(event.timestamp_us < timing->command_us) {
             continue;
-        }
-        /* Note A: 保存NMOS动作后的首个PH13变化沿，仅作线圈延迟诊断。 */
-        if((timing->zero_valid == 0U) &&
-           ((event.changed_mask & BSP_EDGE_CAPTURE_COIL_CMP_BIT) != 0U)) {
-            timing->zero_us = event.timestamp_us;
-            timing->zero_valid = 1U;
         }
         for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
             uint32_t source_open_mask = app_relay_test_signal_mask(
@@ -747,7 +766,7 @@ static void app_relay_test_collect_capture(
 
             if(((event.rising_mask & source_open_mask) != 0U) &&
                (group_timing->first_source_open_us == 0U)) {
-                /* 源触点断开时电压低→高，H比较器上升沿即确认OPEN。 */
+                /* 源触点H比较器上升沿即确认OPEN。 */
                 group_timing->first_source_open_us = event.timestamp_us;
             }
 
@@ -756,9 +775,10 @@ static void app_relay_test_collect_capture(
                     group_timing->first_target_us = event.timestamp_us;
                     group_timing->final_target_us = event.timestamp_us;
                 } else if(group_timing->target_rebound_pending != 0U) {
+                    /* 只有确认OPEN后的再次CLOSE才构成一次完整深回跳。 */
                     group_timing->final_target_us = event.timestamp_us;
-                    group_timing->target_rebound_pending = 0U;
                 }
+                group_timing->target_rebound_pending = 0U;
             }
             if(((event.rising_mask & target_open_mask) != 0U) &&
                (group_timing->first_target_us != 0U)) {
@@ -772,6 +792,8 @@ static void app_relay_test_collect_capture(
 
     for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
         app_relay_test_group_timing_t *group_timing = &timing->group[group];
+        uint32_t target_close_mask = app_relay_test_signal_mask(
+            group, (is_pickup != 0U) ? 2U : 0U);
 
         if((group_timing->first_source_open_us != 0U) &&
            (group_timing->first_source_open_us >= zero_base_us)) {
@@ -783,6 +805,7 @@ static void app_relay_test_collect_capture(
 
         if((group_timing->final_target_us != 0U) &&
            (group_timing->target_rebound_pending == 0U) &&
+           ((timing->final_state_mask & target_close_mask) == 0U) &&
            ((timing->end_us - group_timing->final_target_us) >=
             APP_RELAY_TEST_CONTACT_STABLE_US)) {
             /* 动作时间截止到目标触点首次闭合，不包含后续触点回跳。 */
@@ -1293,15 +1316,25 @@ static bsp_relay_control_status_t app_relay_test_set_nmos_timed(
     uint8_t capture_active)
 {
     bsp_relay_control_status_t status;
+    uint32_t before_us;
+    uint32_t after_us;
 
     if(capture_active == 0U) {
         return bsp_relay_control_set_nmos(state);
     }
 
     taskENTER_CRITICAL();
-    timing->command_us = bsp_edge_capture_timestamp_us();
+    before_us = bsp_edge_capture_timestamp_us();
     status = bsp_relay_control_set_nmos(state);
+    after_us = bsp_edge_capture_timestamp_us();
     taskEXIT_CRITICAL();
+
+    /*
+     * Note T1: GPIO写入位于两次同源计数器读取之间。取包围区间中点作为
+     * T_CMD，可消除固定使用写入前时间造成的正偏差，并把软件零点误差限制
+     * 在该短临界区的一半以内；边沿时间仍完全来自硬件CCR锁存。
+     */
+    timing->command_us = before_us + ((after_us - before_us + 1U) / 2U);
     return status;
 }
 
@@ -1446,20 +1479,6 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
             (unsigned long)request->task_id,
             (unsigned int)cycle);
     }
-    app_relay_test_log(
-        "[执行步骤][任务%lu][第%u轮][05.2] 吸合捕获结束："
-        "初态=0x%08X 终态=0x%08X 事件=%u 溢出=%u "
-        "命令=%luus PH13诊断=%luus PH13有效=%u\r\n",
-        (unsigned long)request->task_id,
-        (unsigned int)cycle,
-        (unsigned int)pickup.initial_state_mask,
-        (unsigned int)bsp_edge_capture_read_state(),
-        (unsigned int)pickup.event_count,
-        (unsigned int)pickup.overflow_count,
-        (unsigned long)pickup.command_us,
-        (unsigned long)pickup.zero_us,
-        (unsigned int)pickup.zero_valid);
-
     app_relay_test_log(
         "[执行步骤][任务%lu][第%u轮][06] 计算线圈及吸合时间指标\r\n",
         (unsigned long)request->task_id,
@@ -1650,19 +1669,6 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
             (long)measurement.coil_voltage_uv,
             (long)measurement.current_ua);
     }
-    app_relay_test_log(
-        "[执行步骤][任务%lu][第%u轮][09.2] 释放捕获结束："
-        "初态=0x%08X 终态=0x%08X 事件=%u 溢出=%u "
-        "命令=%luus PH13诊断=%luus PH13有效=%u\r\n",
-        (unsigned long)request->task_id,
-        (unsigned int)cycle,
-        (unsigned int)release.initial_state_mask,
-        (unsigned int)bsp_edge_capture_read_state(),
-        (unsigned int)release.event_count,
-        (unsigned int)release.overflow_count,
-        (unsigned long)release.command_us,
-        (unsigned long)release.zero_us,
-        (unsigned int)release.zero_valid);
     /* Note 185: 发布释放断开、释放时间和释放回跳三项时间。 */
     app_relay_test_log(
         "[执行步骤][任务%lu][第%u轮][10] 计算释放时间指标\r\n",
@@ -1734,7 +1740,7 @@ static uint8_t app_relay_test_run_step_voltage(
         if(app_relay_test_wait_interruptible(s_test_config.stable_time_ms) == 0U) {
             return 0U;
         }
-        /* Note 199: 任一组NO_L下降沿即为方案定义的NO_CLOSE事件。 */
+        /* Note 199: 任一组NO_L下降沿即为实板确认的NO_CLOSE事件。 */
         while((capture_ready != 0U) && (pickup_valid == 0U) &&
               (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK)) {
             /* PH13诊断沿和其他非目标边沿不得误触发吸合电压。 */
@@ -1770,7 +1776,7 @@ static uint8_t app_relay_test_run_step_voltage(
     (void)bsp_relay_control_set_nmos(BSP_RELAY_OUTPUT_OPEN);
     /* Note 206: 最长按ACTION_OFF_MS逐毫秒等待释放边沿。 */
     for(target_mv = 0U; target_mv < APP_RELAY_TEST_ACTION_OFF_MS; target_mv++) {
-        /* Note 207: 任一组NC_L下降沿即为方案定义的NC_CLOSE事件。 */
+        /* Note 207: 任一组NC_L下降沿即为实板确认的NC_CLOSE事件。 */
         while((capture_ready != 0U) && (release_valid == 0U) &&
               (bsp_edge_capture_pop(&event) == BSP_EDGE_CAPTURE_OK)) {
             if((app_relay_test_event_closes_target(&event, 0U) != 0U) &&
@@ -1833,6 +1839,7 @@ static uint8_t app_relay_test_execute_plan(
     uint32_t index;
     /* Note 275: XML允许65535轮；本地循环变量用32位，避免末轮自增回绕。 */
     uint32_t cycle;
+    uint32_t cycle_delay_ms;
     uint8_t mode_executed = 0U;
     bsp_relay_control_status_t control_status;
 
@@ -1932,11 +1939,16 @@ static uint8_t app_relay_test_execute_plan(
                 *fault_code = BUS_RELAY_FAULT_PLAN;
                 return 0U;
             }
+            /* 轮询间隔来自SET_TEST_CONFIG下发的cycle_delay_ms；0兜底为500ms缺省。 */
+            cycle_delay_ms = s_test_config.cycle_delay_ms;
+            if(cycle_delay_ms == 0U) {
+                cycle_delay_ms = APP_RELAY_TEST_AGING_CYCLE_DELAY_MS;
+            }
             app_relay_test_log(
                 "[流程][任务%lu] 老化总轮次=%u 轮次间隔=%ums\r\n",
                 (unsigned long)request->task_id,
                 (unsigned int)s_test_plan.cycle_count,
-                (unsigned int)APP_RELAY_TEST_AGING_CYCLE_DELAY_MS);
+                (unsigned int)cycle_delay_ms);
             for(cycle = 1U; cycle <= s_test_plan.cycle_count; cycle++) {
                 if(app_relay_test_run_cycle(request, (uint16_t)cycle, capture_ready,
                                              statistics) == 0U) {
@@ -1949,22 +1961,22 @@ static uint8_t app_relay_test_execute_plan(
                 *completed_cycles = (uint16_t)cycle;
                 /*
                  * Note 216: 每轮NMOS闭合、指标计算和NMOS断开全部结束后，
-                 * 相邻轮次等待500ms。最后一轮直接进入安全收尾，不增加无意义等待。
+                 * 按下发间隔等待。最后一轮直接进入安全收尾，不增加无意义等待。
                  */
                 if(cycle < s_test_plan.cycle_count) {
                     app_relay_test_log(
                         "[执行步骤][任务%lu][第%u轮] 本轮结束，等待%ums后开始第%u轮\r\n",
                         (unsigned long)request->task_id,
                         (unsigned int)cycle,
-                        (unsigned int)APP_RELAY_TEST_AGING_CYCLE_DELAY_MS,
+                        (unsigned int)cycle_delay_ms,
                         (unsigned int)(cycle + 1U));
                     app_relay_test_log(
                         "[流程][第%u轮] 等待%ums → 第%u轮\r\n",
                         (unsigned int)cycle,
-                        (unsigned int)APP_RELAY_TEST_AGING_CYCLE_DELAY_MS,
+                        (unsigned int)cycle_delay_ms,
                         (unsigned int)(cycle + 1U));
                     if(app_relay_test_wait_interruptible(
-                           APP_RELAY_TEST_AGING_CYCLE_DELAY_MS) == 0U) {
+                           cycle_delay_ms) == 0U) {
                         return 0U;
                     }
                 }

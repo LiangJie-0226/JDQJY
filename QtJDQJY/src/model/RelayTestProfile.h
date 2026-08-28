@@ -66,11 +66,11 @@ struct RelayCaseRule
     qint32 ratedVoltageMv = 24000;    ///< 额定电压（mV）
     qint32 currentLimitUa = 0;        ///< 保护电流上限（uA）；0表示本轮不由软件配置限流
     quint32 stableTimeMs = 500;       ///< 每步稳定等待时间（ms）
-    quint32 holdTimeMs = 1000;        ///< 保持时间（ms）
     quint32 energizeTimeMs = 1000;    ///< 线圈通电时间（ms）
     quint32 deenergizeTimeMs = 500;   ///< 线圈断电时间（ms）
     quint32 actionTimeoutMs = 3000;   ///< 单动作超时时间（ms）
     quint16 cycleCount = 1;           ///< 老化循环次数
+    quint32 cycleDelayMs = 500;       ///< 老化相邻两轮之间的延迟时间（ms）
     quint16 metricMask = 0xFFFFU; ///< 当前案例参与计算和判定的型号指标位图
 };
 

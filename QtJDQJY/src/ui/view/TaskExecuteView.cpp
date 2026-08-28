@@ -109,7 +109,7 @@ QString profileModeText(const RelayTestProfile &profile)
 }
 
 /**
- * @brief 按测试模式生成电压、步长和循环次数摘要。
+ * @brief 按测试模式生成电压、步长、循环次数和轮询间隔摘要。
  * @param profile 当前工位的完整执行快照。
  * @return 供工位卡片显示的参数摘要。
  */
@@ -121,6 +121,12 @@ QString profileParameterText(const RelayTestProfile &profile)
             .arg(rule.startVoltageMv / 1000.0, 0, 'f', 3)
             .arg(rule.maxVoltageMv / 1000.0, 0, 'f', 3)
             .arg(rule.stepVoltageMv / 1000.0, 0, 'f', 3);
+    }
+    if (rule.mode == RelayCaseRule::Mode::Aging) {
+        return QStringLiteral("%1V · %2轮 · 间隔%3ms")
+            .arg(rule.ratedVoltageMv / 1000.0, 0, 'f', 3)
+            .arg(rule.cycleCount)
+            .arg(rule.cycleDelayMs);
     }
     return QStringLiteral("%1V · %2轮")
         .arg(rule.ratedVoltageMv / 1000.0, 0, 'f', 3)
@@ -583,11 +589,12 @@ void TaskExecuteView::selectSlot(int slotIndex)
 }
 
 /**
- * @brief 打开工位当前任务的指标计算详情。
+ * @brief 打开有数据任务的工位详情窗口（未开始任务不展示）。
  * @param slotIndex 目标零基工位编号。
  *
- * 未启动时显示配置指标和阈值；执行中每500 ms刷新已落库结果；任务结束后
- * 显示该子任务的完整历史记录。弹框不解析协议，也不改变试验执行状态。
+ * 工位尚未开始任务（无子任务记录）时点击仅选中工位、不弹窗；任务开始后
+ * 每500 ms刷新已落库结果，结束后保留完整历史。弹框不解析协议，也不改变
+ * 试验执行状态。非模态常驻：不阻塞主界面，可同时观察卡片进度。
  */
 void TaskExecuteView::showTaskMetrics(int slotIndex)
 {
@@ -597,13 +604,27 @@ void TaskExecuteView::showTaskMetrics(int slotIndex)
     }
 
     const SlotExecutionContext &context = m_slotContexts.at(slotIndex);
+    /* 未开始任务时不弹窗（仅选中工位）；任务开始、有数据上传后再展示。 */
+    if (context.subTaskId.isEmpty())
+        return;
+
+    /* 同一工位重复点击只置顶既有窗口，避免叠出多个弹框。 */
+    if (TaskMetricDialog *existing = m_metricDialogs.value(slotIndex)) {
+        existing->raise();
+        existing->activateWindow();
+        return;
+    }
     auto *dialog = new TaskMetricDialog(slotIndex,
                                         context.protocolTaskId,
                                         context.subTaskId,
                                         context.profile,
                                         context.running,
                                         this);
-    dialog->open();
+    m_metricDialogs.insert(slotIndex, dialog);
+    connect(dialog, &QObject::destroyed, this, [this, slotIndex]() {
+        m_metricDialogs.remove(slotIndex);
+    });
+    dialog->show();
 }
 
 /*=============================================================================
@@ -807,6 +828,9 @@ void TaskExecuteView::onTestStarted(int slot,
     if (slot < 0 || slot >= m_cards.size())
         slot = m_currentSlot;
     SlotExecutionContext &context = m_slotContexts[slot];
+    /* 关闭上一任务遗留的详情弹窗，避免继续展示过期子任务数据。 */
+    if (TaskMetricDialog *stale = m_metricDialogs.value(slot))
+        stale->close();
     context.running = true;
     context.validated = false;
     context.startPending = false;
@@ -865,8 +889,16 @@ void TaskExecuteView::onTestFinished(int slot,
         return;
 
     SlotExecutionContext &context = m_slotContexts[slot];
-    Q_UNUSED(completedCycles);
-    Q_UNUSED(failMetricMask);
+
+    /* 由失败指标位掩码统计超限项并给出指标名提示，便于不打开弹框也能定位。 */
+    QStringList failNames;
+    for (const RelayMetricRule &rule : context.profile.metrics) {
+        if (rule.itemBit >= 0 && rule.itemBit < 16
+            && (failMetricMask & quint16(1U << rule.itemBit)) != 0U
+            && !failNames.contains(rule.name)) {
+            failNames.append(rule.name);
+        }
+    }
 
     context.running = false;
     context.validated = false;
@@ -875,8 +907,15 @@ void TaskExecuteView::onTestFinished(int slot,
     m_cards[slot]->setSelectionEnabled(true);
     m_cards[slot]->setState(passed ? RelayWorkstationCard::State::Validated
                                    : RelayWorkstationCard::State::Failed,
-                            passed ? QStringLiteral("已完成")
-                                   : QStringLiteral("不合格"));
+                            passed
+                                ? QStringLiteral("完成·%1轮·全部通过").arg(completedCycles)
+                                : QStringLiteral("完成·%1轮·%2项超限")
+                                      .arg(completedCycles)
+                                      .arg(failNames.size()));
+    m_cards[slot]->setToolTip(failNames.isEmpty()
+                                  ? QStringLiteral("本次任务无超限指标")
+                                  : QStringLiteral("超限指标：%1")
+                                        .arg(failNames.join(QStringLiteral("、"))));
     if (slot == m_currentSlot)
         refreshActionButton();
 }
@@ -887,10 +926,12 @@ void TaskExecuteView::onStateChanged(int slot,
                                      quint16 cycleIndex,
                                      quint16 progressPermille)
 {
-    Q_UNUSED(stepOrder);
-    Q_UNUSED(cycleIndex);
     if (slot < 0 || slot >= m_cards.size())
         return;
+
+    /* 已打开的任务详情窗口同步刷新执行流程页高亮与实时进度。 */
+    if (TaskMetricDialog *dialog = m_metricDialogs.value(slot))
+        dialog->updateLiveState(state, stepOrder, cycleIndex, progressPermille);
 
     SlotExecutionContext &context = m_slotContexts[slot];
     if (!context.running && state >= 1U && state <= 8U)

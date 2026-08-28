@@ -45,6 +45,8 @@
 
 /** @brief 配置快照固定头长度。 */
 #define BUS_RELAY_CONFIG_HEADER_SIZE               64U
+/** @brief 配置头内cycle_delay_ms字段偏移（u32 LE，0表示使用固件缺省500ms）。 */
+#define BUS_RELAY_CONFIG_CYCLE_DELAY_OFFSET        44U
 /** @brief 单条指标判定规则线路长度。 */
 #define BUS_RELAY_METRIC_RULE_SIZE                 16U
 /** @brief 固件当前最多保存的指标规则数量。 */

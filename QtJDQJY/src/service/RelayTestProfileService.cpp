@@ -613,7 +613,8 @@ bool RelayTestProfileService::parseCaseDefinition(
     } else if (mode == QStringLiteral("AGING")) {
         parsed.mode = RelayCaseRule::Mode::Aging;
         allowedRuleAttributes.unite({QStringLiteral("ratedVoltageMv"),
-                                     QStringLiteral("cycleCount")});
+                                     QStringLiteral("cycleCount"),
+                                     QStringLiteral("cycleDelayMs")});
         ruleSources.unite({QStringLiteral("ratedVoltageMv"),
                            QStringLiteral("cycleCount")});
     } else {
@@ -654,7 +655,7 @@ bool RelayTestProfileService::parseCaseDefinition(
         }
     }
 
-    // ===== 老化模式：cycleCount 必须为 1~65535 =====
+    // ===== 老化模式：cycleCount 必须为 1~65535，cycleDelayMs 可选（缺省500ms） =====
     if (parsed.mode == RelayCaseRule::Mode::Aging) {
         quint32 cycleCount = 0;
         if (!readUInt32(ruleElement, QStringLiteral("cycleCount"), &cycleCount, error)
@@ -664,6 +665,17 @@ bool RelayTestProfileService::parseCaseDefinition(
             return false;
         }
         parsed.cycleCount = static_cast<quint16>(cycleCount);
+        // cycleDelayMs 为兼容旧用例的可选项，未配置时沿用500ms缺省值。
+        if (ruleElement.hasAttribute(QStringLiteral("cycleDelayMs"))) {
+            quint32 cycleDelayMs = 0;
+            if (!readUInt32(ruleElement, QStringLiteral("cycleDelayMs"), &cycleDelayMs, error)
+                || cycleDelayMs > 3600000U) {
+                if (error && error->isEmpty())
+                    *error = QStringLiteral("老化测试cycleDelayMs必须在0至3600000之间");
+                return false;
+            }
+            parsed.cycleDelayMs = cycleDelayMs;
+        }
     }
 
     // ===== Workflow：mode 须与规则一致，逐步解析 Step/Cycle 执行计划 =====

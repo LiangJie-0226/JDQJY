@@ -79,10 +79,11 @@ typedef enum
 #define APP_RELAY_TEST_CONTACT_STABLE_US       1000U
 
 /**
- * @brief 老化试验相邻两轮之间的安全等待时间，单位ms。
+ * @brief 老化试验相邻两轮之间缺省安全等待时间，单位ms。
  *
- * 当前固定为500ms。该参数只影响一轮完成到下一轮开始的间隔，
- * 不改变本轮内部NMOS闭合/断开和指标捕获时序；等待过程支持停止与断线打断。
+ * Qt可在SET_TEST_CONFIG中下发cycle_delay_ms覆盖该缺省值（0视为缺省）。
+ * 该参数只影响一轮完成到下一轮开始的间隔，不改变本轮内部NMOS闭合/
+ * 断开和指标捕获时序；等待过程支持停止与断线打断。
  */
 #define APP_RELAY_TEST_AGING_CYCLE_DELAY_MS     500U
 
@@ -153,6 +154,7 @@ typedef struct
     uint16_t enabled_metric_mask; /**< 启用指标位图。 */
     uint16_t required_metric_mask;/**< 必测指标位图。 */
     uint16_t cycle_count;   /**< 老化循环次数。 */
+    uint32_t cycle_delay_ms;/**< 老化相邻两轮间隔，单位ms；0按500ms缺省。 */
     int32_t start_voltage_mv; /**< 步进测试起始电压，单位mV。 */
     int32_t max_voltage_mv;   /**< 步进测试最高电压，单位mV。 */
     int32_t step_voltage_mv;  /**< 步进间隔，单位mV。 */

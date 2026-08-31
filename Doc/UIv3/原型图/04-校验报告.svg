@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="Microsoft YaHei, sans-serif">
+  <rect width="1440" height="900" fill="#08111f"/>
+  <text x="24" y="26" fill="#55d8ff" font-size="13" font-weight="600">原型图 P4 · 校验报告（HistoryView：过滤 + 会话表 + 分页 + PDF导出）</text>
+
+  <!-- TopBar -->
+  <rect x="0" y="34" width="1440" height="56" fill="#0b131f" stroke="#548fff" stroke-opacity="0.18"/>
+  <rect x="20" y="46" width="32" height="32" rx="8" fill="#55d8ff" fill-opacity="0.18" stroke="#55d8ff" stroke-opacity="0.5"/>
+  <text x="36" y="68" fill="#55d8ff" font-size="15" font-weight="700" text-anchor="middle">R</text>
+  <text x="64" y="68" fill="#ebf3ff" font-size="15" font-weight="600">继电器智能校验装置</text>
+  <g font-size="13">
+    <text x="286" y="67" fill="#8ea6c7" text-anchor="middle">实验工作台</text>
+    <rect x="342" y="42" width="112" height="40" rx="10" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.18"/>
+    <text x="398" y="67" fill="#ebf3ff" font-weight="600" text-anchor="middle">校验报告</text>
+    <text x="510" y="67" fill="#8ea6c7" text-anchor="middle">型号管理</text>
+    <text x="622" y="67" fill="#8ea6c7" text-anchor="middle">测试案例</text>
+    <text x="734" y="67" fill="#8ea6c7" text-anchor="middle">系统设置</text>
+  </g>
+  <rect x="1288" y="46" width="132" height="34" rx="17" fill="#ffffff" fill-opacity="0.04" stroke="#548fff" stroke-opacity="0.2"/>
+  <text x="1354" y="67" fill="#ebf3ff" font-size="12" text-anchor="middle">admin ▾</text>
+
+  <!-- GlassPanel 会话列表 -->
+  <rect x="18" y="106" width="1404" height="770" rx="14" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+  <text x="40" y="140" fill="#ebf3ff" font-size="15" font-weight="600">会话列表</text>
+  <text x="1400" y="140" fill="#8ea6c7" font-size="12" text-anchor="end">全部 128 条 / 9 页</text>
+  <line x1="18" y1="156" x2="1422" y2="156" stroke="#548fff" stroke-opacity="0.14"/>
+
+  <!-- 过滤区 3列 -->
+  <g font-size="12">
+    <text x="40" y="190" fill="#8ea6c7">报告编号</text>
+    <rect x="100" y="174" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="112" y="193" fill="#5a7194" font-size="11">RPT-20260828-...</text>
+    <text x="420" y="190" fill="#8ea6c7">型号</text>
+    <rect x="460" y="174" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="472" y="193" fill="#5a7194" font-size="11">型号编码或名称</text>
+    <text x="780" y="190" fill="#8ea6c7">测试案例</text>
+    <rect x="846" y="174" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="858" y="193" fill="#5a7194" font-size="11">案例名称或版本</text>
+
+    <text x="40" y="234" fill="#8ea6c7">DUT 序列号</text>
+    <rect x="100" y="218" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="112" y="237" fill="#5a7194" font-size="11">如 DUT-AUTO</text>
+    <text x="420" y="234" fill="#8ea6c7">批次号</text>
+    <rect x="460" y="218" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="472" y="237" fill="#5a7194" font-size="11">如 LOT-20260426</text>
+    <text x="780" y="234" fill="#8ea6c7">结果</text>
+    <rect x="846" y="218" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="858" y="237" fill="#ebf3ff" font-size="12">全部 ▾</text>
+
+    <text x="40" y="278" fill="#8ea6c7">起始时间</text>
+    <rect x="100" y="262" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="112" y="281" fill="#ebf3ff" font-size="12">2026-07-29 00:00:00</text>
+    <text x="420" y="278" fill="#8ea6c7">结束时间</text>
+    <rect x="460" y="262" width="280" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="472" y="281" fill="#ebf3ff" font-size="12">2026-08-28 16:40:00</text>
+
+    <rect x="1160" y="262" width="72" height="28" rx="8" fill="#55d8ff" fill-opacity="0.9"/>
+    <text x="1196" y="281" fill="#062033" font-size="12" font-weight="700" text-anchor="middle">查询</text>
+    <rect x="1240" y="262" width="72" height="28" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1276" y="281" fill="#8ea6c7" font-size="12" text-anchor="middle">重置</text>
+    <rect x="1324" y="262" width="76" height="28" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1362" y="281" fill="#8ea6c7" font-size="12" text-anchor="middle">查看详情</text>
+    <rect x="1324" y="300" width="96" height="28" rx="8" fill="#46d69a" fill-opacity="0.16" stroke="#46d69a" stroke-opacity="0.5"/>
+    <text x="1372" y="319" fill="#46d69a" font-size="12" text-anchor="middle">导出选中 (PDF)</text>
+  </g>
+
+  <!-- 表格 -->
+  <g font-size="12">
+    <rect x="40" y="344" width="1380" height="34" fill="#ffffff" fill-opacity="0.06"/>
+    <g fill="#8ea6c7">
+      <text x="56" y="366">报告编号</text><text x="240" y="366">任务号</text><text x="360" y="366">型号</text>
+      <text x="600" y="366">测试案例</text><text x="860" y="366">DUT 序列号</text><text x="1010" y="366">轮次</text>
+      <text x="1090" y="366">结束时间</text><text x="1230" y="366">判定</text><text x="1330" y="366">槽位</text>
+    </g>
+    <line x1="40" y1="378" x2="1420" y2="378" stroke="#548fff" stroke-opacity="0.18"/>
+    <!-- 选中行 -->
+    <rect x="40" y="378" width="1380" height="36" fill="#55d8ff" fill-opacity="0.12"/>
+    <text x="56" y="401" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11.5">RPT-20260828-006</text>
+    <text x="240" y="401" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11.5">1195908723</text>
+    <text x="360" y="401" fill="#ebf3ff">55.34.9.024.0040</text>
+    <text x="600" y="401" fill="#ebf3ff">JZC32F-24DC老化测试 v1.0</text>
+    <text x="860" y="401" fill="#ebf3ff">DUT-AUTO-001</text>
+    <text x="1010" y="401" fill="#ebf3ff">5/5</text>
+    <text x="1090" y="401" fill="#ebf3ff">2026-08-28 14:52</text>
+    <text x="1230" y="401" fill="#46d69a" font-weight="700">PASS</text>
+    <text x="1330" y="401" fill="#ebf3ff">工位#2</text>
+    <text x="56" y="437" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11.5">RPT-20260828-005</text>
+    <text x="240" y="437" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11.5">1194948936</text>
+    <text x="360" y="437" fill="#ebf3ff">55.34.9.024.0040</text>
+    <text x="600" y="437" fill="#ebf3ff">JZC32F-24DC老化测试 v1.0</text>
+    <text x="860" y="437" fill="#ebf3ff">DUT-AUTO-001</text>
+    <text x="1010" y="437" fill="#ebf3ff">1/5</text>
+    <text x="1090" y="437" fill="#ebf3ff">2026-08-28 11:20</text>
+    <text x="1230" y="437" fill="#ff6474" font-weight="700">ABORTED</text>
+    <text x="1330" y="437" fill="#ebf3ff">工位#2</text>
+    <rect x="40" y="450" width="1380" height="36" fill="#ffffff" fill-opacity="0.02"/>
+    <text x="56" y="473" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11.5">RPT-20260828-004</text>
+    <text x="240" y="473" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11.5">1194307712</text>
+    <text x="360" y="473" fill="#ebf3ff">55.34.9.024.0040</text>
+    <text x="600" y="473" fill="#ebf3ff">JZC32F-24DC额定电压综合 v1.0</text>
+    <text x="860" y="473" fill="#ebf3ff">DUT-AUTO-002</text>
+    <text x="1010" y="473" fill="#ebf3ff">1/1</text>
+    <text x="1090" y="473" fill="#ebf3ff">2026-08-28 09:41</text>
+    <text x="1230" y="473" fill="#ff6474" font-weight="700">FAIL</text>
+    <text x="1330" y="473" fill="#ebf3ff">工位#1</text>
+  </g>
+
+  <!-- 分页 -->
+  <g font-size="12">
+    <text x="40" y="560" fill="#8ea6c7">共 128 条</text>
+    <rect x="1240" y="542" width="72" height="28" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1276" y="561" fill="#8ea6c7" text-anchor="middle">上一页</text>
+    <text x="1330" y="561" fill="#8ea6c7">第</text>
+    <rect x="1342" y="542" width="44" height="28" rx="6" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="1364" y="561" fill="#ebf3ff" text-anchor="middle">1</text>
+    <text x="1390" y="561" fill="#8ea6c7">/ 9 页</text>
+  </g>
+
+  <g font-size="11" fill="#8ea6c7">
+    <text x="40" y="640">交互：单击选中、双击/查看详情打开报告查看器（SubTaskDetailDialog，含整轮指标明细与判定汇总）；导出选中行生成 PDF；</text>
+    <text x="40" y="658">结果列 PASS 绿 / FAIL·ABORTED 红；轮次列“已完成/总轮数”；默认过滤最近30天</text>
+  </g>
+</svg>

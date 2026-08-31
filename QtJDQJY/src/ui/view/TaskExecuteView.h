@@ -6,7 +6,7 @@
  * 显示“未识别”。校验和任务执行过程统一显示在卡片顶部，不使用弹窗。
  *
  * 工作台启动一项试验的固定调用顺序：
- * 1. reloadCatalog()：读取数据库中的型号、关联案例和测试指标；
+ * 1. reloadCatalog()：读取数据库中的全部启用型号及其关联案例；
  * 2. resolveCurrentSelection()：生成当前工位不可变的执行快照；
  * 3. startValidation()：锁定配置并请求业务层执行MCU综合校验；
  * 4. startExecutionRequested()：请求MainWindow通过业务服务下发BACP开始命令；
@@ -55,7 +55,7 @@ public:
 
 public slots:
     /**
-     * @brief 重新读取数据库型号、案例关联和指标配置。
+     * @brief 重新读取数据库全部启用型号、案例关联和指标配置。
      *
      * 这是工作台准备试验配置的第一个入口。
      */
@@ -102,6 +102,8 @@ signals:
      * @param slotIndices 本次批次中已经完成校验的零基工位编号集合。
      */
     void startExecutionRequested(const QList<int> &slotIndices);
+    /** @brief 请求打开已经完成的固定子任务报告。 */
+    void reportRequested(const QString &subTaskId);
 
 private:
     /** @brief 一个工位独立持有的配置、校验、连接和执行状态。 */
@@ -110,6 +112,7 @@ private:
         TestPlan plan;                  ///< 当前工位测试计划。
         RelayTestProfile profile;       ///< 数据库与XML解析后的不可变执行快照。
         QString subTaskId;              ///< 当前运行子任务UUID。
+        QString lastReportSubTaskId;    ///< 最近完成任务的固定报告入口。
         quint32 protocolTaskId = 0U;    ///< 当前BACP任务流水号。
         int validationIndex = 0;        ///< 校验步骤索引，后续用于逐项硬件指令应答。
         bool profileLoaded = false;     ///< 配置快照是否解析成功。

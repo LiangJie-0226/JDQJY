@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="Microsoft YaHei, sans-serif">
+  <rect width="1440" height="900" fill="#08111f"/>
+  <text x="24" y="26" fill="#55d8ff" font-size="13" font-weight="600">原型图 P5 · 型号管理（TemplateView：搜索过滤 + 型号表 + 行内编辑/删除）</text>
+
+  <!-- TopBar -->
+  <rect x="0" y="34" width="1440" height="56" fill="#0b131f" stroke="#548fff" stroke-opacity="0.18"/>
+  <rect x="20" y="46" width="32" height="32" rx="8" fill="#55d8ff" fill-opacity="0.18" stroke="#55d8ff" stroke-opacity="0.5"/>
+  <text x="36" y="68" fill="#55d8ff" font-size="15" font-weight="700" text-anchor="middle">R</text>
+  <text x="64" y="68" fill="#ebf3ff" font-size="15" font-weight="600">继电器智能校验装置</text>
+  <g font-size="13">
+    <text x="286" y="67" fill="#8ea6c7" text-anchor="middle">实验工作台</text>
+    <text x="398" y="67" fill="#8ea6c7" text-anchor="middle">校验报告</text>
+    <rect x="454" y="42" width="112" height="40" rx="10" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.18"/>
+    <text x="510" y="67" fill="#ebf3ff" font-weight="600" text-anchor="middle">型号管理</text>
+    <text x="622" y="67" fill="#8ea6c7" text-anchor="middle">测试案例</text>
+    <text x="734" y="67" fill="#8ea6c7" text-anchor="middle">系统设置</text>
+  </g>
+  <rect x="1288" y="46" width="132" height="34" rx="17" fill="#ffffff" fill-opacity="0.04" stroke="#548fff" stroke-opacity="0.2"/>
+  <text x="1354" y="67" fill="#ebf3ff" font-size="12" text-anchor="middle">admin ▾</text>
+
+  <!-- GlassPanel -->
+  <rect x="18" y="106" width="1404" height="770" rx="14" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+  <text x="40" y="140" fill="#ebf3ff" font-size="15" font-weight="600">型号列表</text>
+  <text x="1400" y="140" fill="#8ea6c7" font-size="12" text-anchor="end">全部 12 条 / 1 页</text>
+  <line x1="18" y1="156" x2="1422" y2="156" stroke="#548fff" stroke-opacity="0.14"/>
+
+  <!-- 工具栏 -->
+  <g font-size="12">
+    <rect x="40" y="172" width="420" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="52" y="192" fill="#5a7194" font-size="11">搜索型号编码、名称或制造商（回车）</text>
+    <rect x="476" y="172" width="140" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="490" y="192" fill="#ebf3ff">全部电压 ▾</text>
+    <rect x="628" y="172" width="150" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="642" y="192" fill="#ebf3ff">全部触点 ▾</text>
+    <rect x="1216" y="172" width="110" height="30" rx="8" fill="#55d8ff" fill-opacity="0.9"/>
+    <text x="1271" y="192" fill="#062033" font-size="12" font-weight="700" text-anchor="middle">+ 新增类型</text>
+    <rect x="1338" y="172" width="66" height="30" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1371" y="192" fill="#8ea6c7" font-size="12" text-anchor="middle">刷新</text>
+  </g>
+
+  <!-- 表头 -->
+  <g font-size="12">
+    <rect x="40" y="220" width="1380" height="34" fill="#ffffff" fill-opacity="0.06"/>
+    <g fill="#8ea6c7">
+      <text x="56" y="242">序号</text><text x="110" y="242">型号编码 / 名称</text><text x="430" y="242">电压类型</text>
+      <text x="560" y="242">触点对数</text><text x="690" y="242">线圈参数</text><text x="880" y="242">测试项目</text>
+      <text x="1250" y="242">状态</text><text x="1350" y="242">操作</text>
+    </g>
+    <line x1="40" y1="254" x2="1420" y2="254" stroke="#548fff" stroke-opacity="0.18"/>
+
+    <!-- 行1 -->
+    <text x="56" y="300" fill="#8ea6c7">1</text>
+    <text x="110" y="292" fill="#ebf3ff" font-weight="600">55.34.9.024.0040</text>
+    <text x="110" y="310" fill="#8ea6c7" font-size="11">JZC-32F DC24V 中间继电器</text>
+    <rect x="430" y="278" width="66" height="24" rx="12" fill="#45d7ff" fill-opacity="0.14" stroke="#45d7ff" stroke-opacity="0.4"/>
+    <text x="463" y="295" fill="#45d7ff" font-size="11" text-anchor="middle">DC24V</text>
+    <g fill="#55d8ff"><circle cx="568" cy="290" r="6"/><circle cx="590" cy="290" r="6"/><circle cx="612" cy="290" r="6"/><circle cx="634" cy="290" r="6"/></g>
+    <text x="652" y="295" fill="#ebf3ff">4 对</text>
+    <text x="690" y="295" fill="#ebf3ff">540 ~ 660 Ω · 宏发</text>
+    <g font-size="11">
+      <rect x="880" y="272" width="52" height="22" rx="11" fill="#ffcf5a" fill-opacity="0.14" stroke="#ffcf5a" stroke-opacity="0.45"/>
+      <text x="906" y="287" fill="#ffcf5a" text-anchor="middle">功率</text>
+      <rect x="938" y="272" width="52" height="22" rx="11" fill="#ffcf5a" fill-opacity="0.14" stroke="#ffcf5a" stroke-opacity="0.45"/>
+      <text x="964" y="287" fill="#ffcf5a" text-anchor="middle">阻抗</text>
+      <rect x="996" y="272" width="52" height="22" rx="11" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.4"/>
+      <text x="1022" y="287" fill="#45d7ff" text-anchor="middle">接触</text>
+      <rect x="1054" y="272" width="52" height="22" rx="11" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.4"/>
+      <text x="1080" y="287" fill="#45d7ff" text-anchor="middle">吸时</text>
+      <text x="1114" y="288" fill="#8ea6c7">+4</text>
+      <text x="880" y="310" fill="#8ea6c7" font-size="10.5">10 项启用 / 必测 8</text>
+    </g>
+    <rect x="1250" y="276" width="52" height="24" rx="12" fill="#46d69a" fill-opacity="0.14" stroke="#46d69a" stroke-opacity="0.45"/>
+    <text x="1276" y="293" fill="#46d69a" font-size="11" text-anchor="middle">启用</text>
+    <g font-size="15">
+      <rect x="1340" y="272" width="32" height="32" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+      <text x="1356" y="294" fill="#8ea6c7" text-anchor="middle">✎</text>
+      <rect x="1380" y="272" width="32" height="32" rx="8" fill="none" stroke="#ff6474" stroke-opacity="0.4"/>
+      <text x="1396" y="294" fill="#ff6474" text-anchor="middle">✕</text>
+    </g>
+    <line x1="40" y1="330" x2="1420" y2="330" stroke="#ffffff" stroke-opacity="0.05"/>
+
+    <!-- 行2：禁用置灰 -->
+    <g opacity="0.45">
+      <text x="56" y="382" fill="#8ea6c7">2</text>
+      <text x="110" y="374" fill="#8ea6c7" font-weight="600">HF115F-048-1ZS</text>
+      <text x="110" y="392" fill="#8ea6c7" font-size="11">宏发 48V 五脚</text>
+      <rect x="430" y="360" width="66" height="24" rx="12" fill="#45d7ff" fill-opacity="0.1"/>
+      <text x="463" y="377" fill="#45d7ff" font-size="11" text-anchor="middle">DC48V</text>
+      <text x="690" y="377" fill="#8ea6c7">—</text>
+      <rect x="1250" y="358" width="52" height="24" rx="12" fill="#8ea6c7" fill-opacity="0.12"/>
+      <text x="1276" y="375" fill="#8ea6c7" font-size="11" text-anchor="middle">禁用</text>
+    </g>
+  </g>
+
+  <g font-size="11" fill="#8ea6c7">
+    <text x="40" y="470">交互：双击行=编辑（打开 P6 三页签编辑器）；✎ 编辑 / ✕ 删除（删除需确认，关联指标与案例绑定一并删除且不可撤销）；</text>
+    <text x="40" y="488">测试项目标签：琥珀=必测、青=启用、+N 溢出；触点对数用 ContactDots 点阵显示；禁用型号整行置灰且不可被工作台选择</text>
+  </g>
+</svg>

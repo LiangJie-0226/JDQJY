@@ -14,6 +14,9 @@
 struct HistoryQuery {
     QString dutSn;          ///< 被测继电器 SN（匹配 sub_task.relay_sn）。
     QString dutLot;         ///< 批次/任务号（匹配 calib_task.task_no）。
+    QString reportNo;       ///< 固定报告编号。
+    QString modelKeyword;   ///< 型号编码或名称。
+    QString testCaseKeyword;///< 案例名称或版本。
     QDateTime from;         ///< 开始时间下限。
     QDateTime to;           ///< 开始时间上限。
     QString result;         ///< PASS / FAIL / ABORTED / 空 = 全部。
@@ -26,11 +29,26 @@ struct HistoryRecord {
     QString subTaskId;      ///< sub_task UUID。
     QString calibTaskId;    ///< calib_task UUID。
     QString taskNo;         ///< 批次任务号。
+    QString reportNo;       ///< 固定报告编号。
     QString relayModel;     ///< 型号快照。
+    int relayTemplateId = -1;
+    QString modelCode;
+    QString modelName;
+    QString modelCodeSnapshot;
+    QString modelNameSnapshot;
+    int testCaseId = -1;
+    QString testCaseName;
+    QString testCaseVersion;
+    QString testCaseNameSnapshot;
+    QString testCaseVersionSnapshot;
     QString operatorName;   ///< 操作员。
     QString relaySn;        ///< 被测继电器 SN。
     int slot = -1;          ///< 0 基槽位。
     QString result;         ///< PENDING / PASS / FAIL / ABORTED。
+    int plannedCycleCount = 1;
+    int completedCycleCount = 0;
+    int passCount = 0;
+    int failCount = 0;
     QDateTime startedAt;
     QDateTime finishedAt;
 };

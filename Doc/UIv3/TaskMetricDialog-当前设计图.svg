@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="780" viewBox="0 0 1280 780" font-family="Microsoft YaHei, sans-serif">
+  <!-- ============ 窗口底色 #08111f（dark_industrial.qss QDialog） ============ -->
+  <rect x="0" y="0" width="1280" height="780" fill="#08111f"/>
+  <rect x="0.5" y="0.5" width="1279" height="779" fill="none" stroke="#548fff" stroke-opacity="0.18"/>
+
+  <!-- ============ 标题行（DialogTitle）============ -->
+  <text x="18" y="42" fill="#ebf3ff" font-size="16" font-weight="600">工位 #2 · JZC32F-24DC · JZC32F-24DC老化测试</text>
+  <!-- 右上实时进度（MutedText） -->
+  <text x="1262" y="42" fill="#8ea6c7" font-size="12" text-anchor="end">执行中 · 第3轮 · 62.5%</text>
+
+  <!-- ==================== 滚动区 ==================== -->
+  <clipPath id="scrollClip"><rect x="18" y="58" width="1244" height="668"/></clipPath>
+  <g clip-path="url(#scrollClip)">
+
+    <!-- ======== 第1轮卡片（QGroupBox#MetricRoundCard）======== -->
+    <g>
+      <rect x="18" y="66" width="1244" height="292" rx="14" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+      <text x="44" y="92" fill="#55d8ff" font-size="13" font-weight="600">第1轮</text>
+
+      <!-- 卡片内线圈指标标签行（颜色=判定，绿通过/红不通过） -->
+      <text x="44" y="120" font-size="12"><tspan fill="#46d69a">线圈功率：0.952 W</tspan><tspan fill="#ebf3ff">　　</tspan><tspan fill="#ff6474">线圈阻抗：603.219 Ω</tspan></text>
+
+      <!-- 触点指标表（等宽字体） -->
+      <g font-family="Consolas, JetBrains Mono, monospace" font-size="11.5">
+        <!-- 表头 -->
+        <rect x="30" y="134" width="1220" height="34" fill="#ffffff" fill-opacity="0.06"/>
+        <g fill="#8ea6c7" font-family="Microsoft YaHei, sans-serif" font-size="12">
+          <text x="46" y="156">触点组</text>
+          <text x="180" y="156">NC(mΩ)</text>
+          <text x="290" y="156">NO(mΩ)</text>
+          <text x="400" y="156">吸合断开时间(ms)</text>
+          <text x="546" y="156">吸合时间(ms)</text>
+          <text x="688" y="156">吸合回跳时间(ms)</text>
+          <text x="834" y="156">释放断开时间(ms)</text>
+          <text x="982" y="156">释放时间(ms)</text>
+          <text x="1122" y="156">释放回跳时间(ms)</text>
+        </g>
+        <line x1="30" y1="168" x2="1250" y2="168" stroke="#548fff" stroke-opacity="0.18"/>
+
+        <!-- G1 行 -->
+        <text x="46" y="190" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G1</text>
+        <text x="180" y="190" fill="#46d69a">41.000</text>
+        <text x="290" y="190" fill="#46d69a">40.000</text>
+        <text x="400" y="190" fill="#f0b84b">无效</text>
+        <text x="546" y="190" fill="#f0b84b">无效</text>
+        <text x="688" y="190" fill="#f0b84b">无效</text>
+        <text x="834" y="190" fill="#46d69a">3.940</text>
+        <text x="982" y="190" fill="#46d69a">4.847</text>
+        <text x="1122" y="190" fill="#ff6474">3.023</text>
+        <!-- G2 行 -->
+        <text x="46" y="224" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G2</text>
+        <text x="180" y="224" fill="#46d69a">41.000</text>
+        <text x="290" y="224" fill="#46d69a">44.000</text>
+        <text x="400" y="224" fill="#f0b84b">无效</text>
+        <text x="546" y="224" fill="#f0b84b">无效</text>
+        <text x="688" y="224" fill="#f0b84b">无效</text>
+        <text x="834" y="224" fill="#46d69a">3.897</text>
+        <text x="982" y="224" fill="#46d69a">4.837</text>
+        <text x="1122" y="224" fill="#ff6474">3.071</text>
+        <!-- G3 行 -->
+        <text x="46" y="258" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G3</text>
+        <text x="180" y="258" fill="#46d69a">41.000</text>
+        <text x="290" y="258" fill="#46d69a">41.000</text>
+        <text x="400" y="258" fill="#f0b84b">无效</text>
+        <text x="546" y="258" fill="#f0b84b">无效</text>
+        <text x="688" y="258" fill="#f0b84b">无效</text>
+        <text x="834" y="258" fill="#46d69a">3.946</text>
+        <text x="982" y="258" fill="#8ea6c7">—</text>
+        <text x="1122" y="258" fill="#8ea6c7">—</text>
+        <!-- G4 行 -->
+        <text x="46" y="292" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G4</text>
+        <text x="180" y="292" fill="#46d69a">43.000</text>
+        <text x="290" y="292" fill="#46d69a">42.000</text>
+        <text x="400" y="292" fill="#f0b84b">无效</text>
+        <text x="546" y="292" fill="#f0b84b">无效</text>
+        <text x="688" y="292" fill="#f0b84b">无效</text>
+        <text x="834" y="292" fill="#8ea6c7">—</text>
+        <text x="982" y="292" fill="#8ea6c7">—</text>
+        <text x="1122" y="292" fill="#8ea6c7">—</text>
+
+        <!-- 行分隔线与斑马纹 -->
+        <rect x="30" y="216" width="1220" height="34" fill="#ffffff" fill-opacity="0.02"/>
+        <rect x="30" y="284" width="1220" height="34" fill="#ffffff" fill-opacity="0.02"/>
+        <line x1="30" y1="202" x2="1250" y2="202" stroke="#ffffff" stroke-opacity="0.05"/>
+        <line x1="30" y1="236" x2="1250" y2="236" stroke="#ffffff" stroke-opacity="0.05"/>
+        <line x1="30" y1="270" x2="1250" y2="270" stroke="#ffffff" stroke-opacity="0.05"/>
+        <line x1="30" y1="304" x2="1250" y2="304" stroke="#ffffff" stroke-opacity="0.05"/>
+      </g>
+
+      <!-- tooltip 悬停示意（当前实现：悬停单元格在旁浮出详情） -->
+      <line x1="408" y1="196" x2="300" y2="312" stroke="#55d8ff" stroke-opacity="0.45" stroke-dasharray="3,3"/>
+      <g>
+        <rect x="44" y="310" width="520" height="42" rx="8" fill="#0d1828" stroke="#55d8ff" stroke-opacity="0.5"/>
+        <text x="56" y="327" fill="#ebf3ff" font-size="11">悬停「无效」单元格：判定：不通过（无效采样）</text>
+        <text x="56" y="343" fill="#f0b84b" font-size="11">故障：0x8（比较器边沿队列溢出）· 公式：NC首次确认断开 − NMOS闭合命令</text>
+      </g>
+    </g>
+
+    <!-- ======== 第2轮卡片（部分可见，表达纵向滚动）======== -->
+    <g>
+      <rect x="18" y="374" width="1244" height="292" rx="14" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+      <text x="44" y="400" fill="#55d8ff" font-size="13" font-weight="600">第2轮</text>
+      <text x="44" y="428" font-size="12"><tspan fill="#46d69a">线圈功率：0.948 W</tspan><tspan fill="#ebf3ff">　　</tspan><tspan fill="#ff6474">线圈阻抗：603.355 Ω</tspan></text>
+      <g font-family="Microsoft YaHei, sans-serif" font-size="12">
+        <rect x="30" y="442" width="1220" height="34" fill="#ffffff" fill-opacity="0.06"/>
+        <text x="46" y="464" fill="#8ea6c7">触点组</text>
+        <text x="180" y="464" fill="#8ea6c7">NC(mΩ)</text>
+        <text x="290" y="464" fill="#8ea6c7">NO(mΩ)</text>
+        <text x="400" y="464" fill="#8ea6c7">吸合断开时间(ms)</text>
+        <text x="546" y="464" fill="#8ea6c7">吸合时间(ms)</text>
+        <text x="688" y="464" fill="#8ea6c7">吸合回跳时间(ms)</text>
+        <text x="834" y="464" fill="#8ea6c7">释放断开时间(ms)</text>
+        <text x="982" y="464" fill="#8ea6c7">释放时间(ms)</text>
+        <text x="1122" y="464" fill="#8ea6c7">释放回跳时间(ms)</text>
+      </g>
+      <g font-family="Consolas, monospace" font-size="11.5">
+        <text x="46" y="498" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G1</text>
+        <text x="180" y="498" fill="#46d69a">40.000</text>
+        <text x="290" y="498" fill="#46d69a">40.000</text>
+        <text x="400" y="498" fill="#f0b84b">无效</text>
+        <text x="546" y="498" fill="#f0b84b">无效</text>
+        <text x="688" y="498" fill="#f0b84b">无效</text>
+        <text x="834" y="498" fill="#46d69a">3.928</text>
+        <text x="982" y="498" fill="#46d69a">4.839</text>
+        <text x="1122" y="498" fill="#ff6474">2.466</text>
+        <text x="46" y="532" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G2</text>
+        <text x="180" y="532" fill="#46d69a">41.000</text>
+        <text x="290" y="532" fill="#46d69a">44.000</text>
+        <text x="400" y="532" fill="#f0b84b">无效</text>
+        <text x="546" y="532" fill="#f0b84b">无效</text>
+        <text x="688" y="532" fill="#f0b84b">无效</text>
+        <text x="834" y="532" fill="#46d69a">3.926</text>
+        <text x="982" y="532" fill="#46d69a">4.827</text>
+        <text x="1122" y="532" fill="#ff6474">3.123</text>
+        <text x="46" y="566" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G3</text>
+        <text x="180" y="566" fill="#46d69a">41.000</text>
+        <text x="290" y="566" fill="#46d69a">41.000</text>
+        <text x="400" y="566" fill="#f0b84b">无效</text>
+        <text x="546" y="566" fill="#f0b84b">无效</text>
+        <text x="688" y="566" fill="#f0b84b">无效</text>
+        <text x="834" y="566" fill="#46d69a">3.925</text>
+        <text x="982" y="566" fill="#46d69a">4.853</text>
+        <text x="1122" y="566" fill="#ff6474">2.759</text>
+        <text x="46" y="600" fill="#ebf3ff" font-family="Microsoft YaHei" font-size="12">G4</text>
+        <text x="180" y="600" fill="#46d69a">43.000</text>
+        <text x="290" y="600" fill="#46d69a">42.000</text>
+        <text x="400" y="600" fill="#f0b84b">无效</text>
+        <text x="546" y="600" fill="#f0b84b">无效</text>
+        <text x="688" y="600" fill="#f0b84b">无效</text>
+        <text x="834" y="600" fill="#46d69a">3.903</text>
+        <text x="982" y="600" fill="#46d69a">4.850</text>
+        <text x="1122" y="600" fill="#ff6474">2.930</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- 滚动条示意 -->
+  <rect x="1266" y="58" width="6" height="668" rx="3" fill="#ffffff" fill-opacity="0.06"/>
+  <rect x="1266" y="58" width="6" height="240" rx="3" fill="#55d8ff" fill-opacity="0.35"/>
+
+  <!-- ============ 底部 Close 按钮（QDialogButtonBox）============ -->
+  <rect x="1156" y="736" width="106" height="30" rx="10" fill="#0d1828" stroke="#548fff" stroke-opacity="0.35"/>
+  <text x="1209" y="756" fill="#ebf3ff" font-size="12" text-anchor="middle">Close</text>
+
+  <!-- ============ 图例（说明配色语义，仅设计图标注，非界面元素）============ -->
+  <g font-size="11" font-family="Microsoft YaHei, sans-serif">
+    <rect x="18" y="736" width="520" height="30" rx="8" fill="#0d1828" fill-opacity="0.6"/>
+    <circle cx="36" cy="751" r="4" fill="#46d69a"/><text x="46" y="755" fill="#8ea6c7">通过</text>
+    <circle cx="96" cy="751" r="4" fill="#ff6474"/><text x="106" y="755" fill="#8ea6c7">不通过</text>
+    <circle cx="166" cy="751" r="4" fill="#f0b84b"/><text x="176" y="755" fill="#8ea6c7">无效(MCU故障位标记，悬停看原因)</text>
+    <circle cx="386" cy="751" r="4" fill="#8ea6c7"/><text x="396" y="755" fill="#8ea6c7">无记录(固件未上传)</text>
+  </g>
+</svg>

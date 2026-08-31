@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyle>
@@ -223,6 +224,10 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     selectors->addWidget(m_typeCombo, 1);
     selectors->addWidget(m_planCombo, 1);
     recognizedLayout->addLayout(selectors);
+    m_reportButton = new QPushButton(QStringLiteral("查看校验报告"), recognizedPage);
+    m_reportButton->setObjectName(QStringLiteral("GhostBtn"));
+    m_reportButton->setVisible(false);
+    recognizedLayout->addWidget(m_reportButton);
     m_bodyStack->addWidget(recognizedPage);
 
     root->addWidget(m_bodyStack, 1);
@@ -231,6 +236,8 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
             [this](const QString &text) { emit relayTypeChanged(m_slotIndex, text); });
     connect(m_planCombo, &QComboBox::currentTextChanged, this,
             [this](const QString &text) { emit testPlanChanged(m_slotIndex, text); });
+    connect(m_reportButton, &QPushButton::clicked, this,
+            [this]() { emit reportRequested(m_slotIndex); });
 
     setRecognized(false);
 }
@@ -365,6 +372,12 @@ void RelayWorkstationCard::setSelectionEnabled(bool enabled)
     m_planCombo->setEnabled(enabled);
 }
 
+void RelayWorkstationCard::setReportAvailable(bool available)
+{
+    m_reportButton->setVisible(available);
+    m_reportButton->setEnabled(available);
+}
+
 /**
  * @brief 透传吸合状态给内部示意图。
  * @param energized true 吸合，false 释放
@@ -378,6 +391,15 @@ void RelayWorkstationCard::setEnergized(bool energized)
 QString RelayWorkstationCard::selectedPlan() const
 {
     return m_planCombo->currentText();
+}
+
+void RelayWorkstationCard::setSelectedPlan(const QString &plan)
+{
+    const int index = m_planCombo->findText(plan);
+    if (index < 0)
+        return;
+    const QSignalBlocker blocker(m_planCombo);
+    m_planCombo->setCurrentIndex(index);
 }
 
 /** @brief 返回当前选中的继电器型号文本。 */

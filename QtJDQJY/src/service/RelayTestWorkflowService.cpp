@@ -12,6 +12,7 @@
 #include "persist/Repository/CalibTaskRepo.h"
 #include "persist/Repository/MeasureRecordRepo.h"
 #include "persist/Repository/SubTaskRepo.h"
+#include "persist/Repository/SubTaskMetricRuleRepo.h"
 #include "persist/TransactionGuard.h"
 #include "service/AuthService.h"
 #include "service/PowerSupplyService.h"
@@ -387,14 +388,22 @@ bool RelayTestWorkflowService::startBatch(
 
         SubTask subTask;
         subTask.setCalibTaskId(task.id());
+        subTask.setRelayTemplateId(item.profile.templateId);
         subTask.setTestCaseId(item.profile.testCaseId);
+        subTask.setModelCodeSnapshot(item.profile.templateCode);
+        subTask.setModelNameSnapshot(item.profile.templateName);
+        subTask.setTestCaseNameSnapshot(item.profile.testCaseName);
+        subTask.setTestCaseVersionSnapshot(item.profile.testCaseVersion);
+        subTask.setPlannedCycleCount(int(item.profile.caseRule.cycleCount));
         subTask.setProtocolTaskId(item.taskId);
         subTask.setSlot(item.slot);
         item.subTaskId = SubTaskRepo::insert(&subTask);
-        if (item.subTaskId.isEmpty()) {
+        if (item.subTaskId.isEmpty()
+            || !SubTaskMetricRuleRepo::insertRules(item.subTaskId,
+                                                   item.profile.metrics)) {
             transaction.rollback();
             for (int slot : slotIndices)
-                emit testStartFailed(slot, QStringLiteral("创建卡槽子任务数据库记录失败"));
+                emit testStartFailed(slot, QStringLiteral("创建卡槽子任务及判定规则快照失败"));
             return false;
         }
         pendingItems.append(item);

@@ -16,7 +16,8 @@ QList<HistoryRecord> HistoryService::search(const HistoryQuery &q) const
     const int page = q.page < 1 ? 1 : q.page;
     const int offset = (page - 1) * q.pageSize;
     const auto rows = SubTaskRepo::findHistoryPage(
-        q.dutSn, q.dutLot, q.from, q.to, q.result, offset, q.pageSize);
+        q.dutSn, q.dutLot, q.reportNo, q.modelKeyword, q.testCaseKeyword,
+        q.from, q.to, q.result, offset, q.pageSize);
 
     QList<HistoryRecord> records;
     records.reserve(rows.size());
@@ -25,11 +26,26 @@ QList<HistoryRecord> HistoryService::search(const HistoryQuery &q) const
         record.subTaskId = row.subTaskId;
         record.calibTaskId = row.calibTaskId;
         record.taskNo = row.taskNo;
+        record.reportNo = row.reportNo;
         record.relayModel = row.relayModel;
+        record.relayTemplateId = row.relayTemplateId;
+        record.modelCode = row.modelCode;
+        record.modelName = row.modelName;
+        record.modelCodeSnapshot = row.modelCodeSnapshot;
+        record.modelNameSnapshot = row.modelNameSnapshot;
+        record.testCaseId = row.testCaseId;
+        record.testCaseName = row.testCaseName;
+        record.testCaseVersion = row.testCaseVersion;
+        record.testCaseNameSnapshot = row.testCaseNameSnapshot;
+        record.testCaseVersionSnapshot = row.testCaseVersionSnapshot;
         record.operatorName = row.operatorName;
         record.relaySn = row.relaySn;
         record.slot = row.slot;
         record.result = row.result;
+        record.plannedCycleCount = row.plannedCycleCount;
+        record.completedCycleCount = row.completedCycleCount;
+        record.passCount = row.passCount;
+        record.failCount = row.failCount;
         record.startedAt = row.startedAt;
         record.finishedAt = row.finishedAt;
         records.append(record);
@@ -39,7 +55,9 @@ QList<HistoryRecord> HistoryService::search(const HistoryQuery &q) const
 
 int HistoryService::totalCount(const HistoryQuery &q) const
 {
-    return SubTaskRepo::countHistory(q.dutSn, q.dutLot, q.from, q.to, q.result);
+    return SubTaskRepo::countHistory(
+        q.dutSn, q.dutLot, q.reportNo, q.modelKeyword, q.testCaseKeyword,
+        q.from, q.to, q.result);
 }
 
 bool HistoryService::recordById(const QString &subTaskId,
@@ -53,11 +71,26 @@ bool HistoryService::recordById(const QString &subTaskId,
     out->subTaskId = row.subTaskId;
     out->calibTaskId = row.calibTaskId;
     out->taskNo = row.taskNo;
+    out->reportNo = row.reportNo;
     out->relayModel = row.relayModel;
+    out->relayTemplateId = row.relayTemplateId;
+    out->modelCode = row.modelCode;
+    out->modelName = row.modelName;
+    out->modelCodeSnapshot = row.modelCodeSnapshot;
+    out->modelNameSnapshot = row.modelNameSnapshot;
+    out->testCaseId = row.testCaseId;
+    out->testCaseName = row.testCaseName;
+    out->testCaseVersion = row.testCaseVersion;
+    out->testCaseNameSnapshot = row.testCaseNameSnapshot;
+    out->testCaseVersionSnapshot = row.testCaseVersionSnapshot;
     out->operatorName = row.operatorName;
     out->relaySn = row.relaySn;
     out->slot = row.slot;
     out->result = row.result;
+    out->plannedCycleCount = row.plannedCycleCount;
+    out->completedCycleCount = row.completedCycleCount;
+    out->passCount = row.passCount;
+    out->failCount = row.failCount;
     out->startedAt = row.startedAt;
     out->finishedAt = row.finishedAt;
     return true;

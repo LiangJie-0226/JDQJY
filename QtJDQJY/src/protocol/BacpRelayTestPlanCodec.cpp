@@ -17,6 +17,7 @@ constexpr qsizetype kPlanHeaderSize = 12;
 constexpr qsizetype kPlanStepSize = 16;
 constexpr qsizetype kPlanCrcSize = 4;
 constexpr qsizetype kMaximumStepCount = 32;
+constexpr qint32 kHoldFormulaLastStable = 2;
 
 void writeLe16(QByteArray &bytes, qsizetype offset, quint16 value)
 {
@@ -138,10 +139,10 @@ bool stepArguments(const RelayWorkflowStep &step,
     }
     if (code == QStringLiteral("CALCULATE_HOLD_VOLTAGE")) {
         if (step.parameters.value(QStringLiteral("formula"))
-            != QStringLiteral("(pickupVoltageMv+releaseVoltageMv)/2")) {
+            != QStringLiteral("lastStableBeforeRelease")) {
             return false;
         }
-        *argument0 = 1;
+        *argument0 = kHoldFormulaLastStable;
     } else if (code == QStringLiteral("SET_K0")
                || code == QStringLiteral("SET_NMOS")) {
         *argument0 = step.state;

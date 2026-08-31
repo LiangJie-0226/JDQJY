@@ -13,6 +13,7 @@
 
 class QLabel;
 class QComboBox;
+class QPushButton;
 class QStackedWidget;
 class RelayContactSketch;
 
@@ -89,12 +90,17 @@ public:
 
     /** @brief 返回当前卡片选中的测试方案。 */
     QString selectedPlan() const;
+    /** @brief 在刷新目录后恢复仍然存在的案例选择。 */
+    void setSelectedPlan(const QString &plan);
 
     /** @brief 返回当前卡片选择的继电器型号编码。 */
     QString selectedModel() const;
 
     /** @brief 返回样品编号。 */
     QString sampleCode() const { return m_sampleCode; }
+
+    /** @brief 控制任务完成后的“查看报告”入口。 */
+    void setReportAvailable(bool available);
 
 signals:
     /** @brief 用户点击已识别卡片时发出。 */
@@ -105,6 +111,8 @@ signals:
 
     /** @brief 用户修改该继电器关联测试方案时发出。 */
     void testPlanChanged(int slotIndex, const QString &plan);
+    /** @brief 用户点击本工位的固定报告入口。 */
+    void reportRequested(int slotIndex);
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
@@ -128,6 +136,7 @@ private:
     QLabel *m_placeholder = nullptr;  ///< 未识别占位内容
     QComboBox *m_typeCombo = nullptr; ///< 原型阶段的型号选择器
     QComboBox *m_planCombo = nullptr; ///< 测试方案选择器
+    QPushButton *m_reportButton = nullptr; ///< 完成后查看报告按钮
     QStackedWidget *m_bodyStack = nullptr; ///< 已识别/未识别内容切换
     RelayContactSketch *m_sketch = nullptr; ///< 紧凑继电器示意图
 };

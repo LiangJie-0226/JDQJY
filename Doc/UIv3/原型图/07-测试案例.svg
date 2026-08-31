@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="Microsoft YaHei, sans-serif">
+  <rect width="1440" height="900" fill="#08111f"/>
+  <text x="24" y="26" fill="#55d8ff" font-size="13" font-weight="600">原型图 P7 · 测试案例（TestCaseView：搜索 + 状态过滤 + XML 上传/下载）</text>
+
+  <!-- TopBar -->
+  <rect x="0" y="34" width="1440" height="56" fill="#0b131f" stroke="#548fff" stroke-opacity="0.18"/>
+  <rect x="20" y="46" width="32" height="32" rx="8" fill="#55d8ff" fill-opacity="0.18" stroke="#55d8ff" stroke-opacity="0.5"/>
+  <text x="36" y="68" fill="#55d8ff" font-size="15" font-weight="700" text-anchor="middle">R</text>
+  <text x="64" y="68" fill="#ebf3ff" font-size="15" font-weight="600">继电器智能校验装置</text>
+  <g font-size="13">
+    <text x="286" y="67" fill="#8ea6c7" text-anchor="middle">实验工作台</text>
+    <text x="398" y="67" fill="#8ea6c7" text-anchor="middle">校验报告</text>
+    <text x="510" y="67" fill="#8ea6c7" text-anchor="middle">型号管理</text>
+    <rect x="566" y="42" width="112" height="40" rx="10" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.18"/>
+    <text x="622" y="67" fill="#ebf3ff" font-weight="600" text-anchor="middle">测试案例</text>
+    <text x="734" y="67" fill="#8ea6c7" text-anchor="middle">系统设置</text>
+  </g>
+  <rect x="1288" y="46" width="132" height="34" rx="17" fill="#ffffff" fill-opacity="0.04" stroke="#548fff" stroke-opacity="0.2"/>
+  <text x="1354" y="67" fill="#ebf3ff" font-size="12" text-anchor="middle">admin ▾</text>
+
+  <!-- GlassPanel -->
+  <rect x="18" y="106" width="1404" height="770" rx="14" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+  <text x="40" y="140" fill="#ebf3ff" font-size="15" font-weight="600">案例列表</text>
+  <text x="1400" y="140" fill="#8ea6c7" font-size="12" text-anchor="end">全部 8 条 / 1 页</text>
+  <line x1="18" y1="156" x2="1422" y2="156" stroke="#548fff" stroke-opacity="0.14"/>
+
+  <!-- 工具栏 -->
+  <g font-size="12">
+    <rect x="40" y="172" width="380" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="52" y="192" fill="#5a7194" font-size="11">搜索案例名称、描述或适用范围（回车）</text>
+    <rect x="432" y="172" width="120" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="446" y="192" fill="#ebf3ff">全部状态 ▾</text>
+    <rect x="960" y="172" width="96" height="30" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1008" y="192" fill="#8ea6c7" text-anchor="middle">下载模板</text>
+    <rect x="1066" y="172" width="110" height="30" rx="8" fill="#55d8ff" fill-opacity="0.9"/>
+    <text x="1121" y="192" fill="#062033" font-size="12" font-weight="700" text-anchor="middle">+ 新增案例</text>
+    <rect x="1186" y="172" width="64" height="30" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1218" y="192" fill="#8ea6c7" text-anchor="middle">查看</text>
+    <rect x="1258" y="172" width="64" height="30" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1290" y="192" fill="#8ea6c7" text-anchor="middle">编辑</text>
+    <rect x="1330" y="172" width="64" height="30" rx="8" fill="none" stroke="#ff6474" stroke-opacity="0.45"/>
+    <text x="1362" y="192" fill="#ff6474" text-anchor="middle">删除</text>
+    <rect x="762" y="172" width="64" height="30" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="794" y="192" fill="#8ea6c7" text-anchor="middle">刷新</text>
+  </g>
+
+  <!-- 表头 -->
+  <g font-size="12">
+    <rect x="40" y="220" width="1380" height="34" fill="#ffffff" fill-opacity="0.06"/>
+    <g fill="#8ea6c7">
+      <text x="56" y="242">序号</text><text x="110" y="242">案例名称</text><text x="380" y="242">版本</text>
+      <text x="450" y="242">描述</text><text x="760" y="242">适用范围</text><text x="910" y="242">关联型号</text>
+      <text x="1090" y="242">创建时间</text><text x="1230" y="242">状态</text><text x="1300" y="242">XML 文件</text>
+    </g>
+    <line x1="40" y1="254" x2="1420" y2="254" stroke="#548fff" stroke-opacity="0.18"/>
+
+    <text x="56" y="292" fill="#8ea6c7">1</text>
+    <text x="110" y="292" fill="#ebf3ff">JZC32F-24DC额定电压综合测试</text>
+    <text x="380" y="292" fill="#8ea6c7">v1.0</text>
+    <text x="450" y="292" fill="#8ea6c7">24V额定电压下的线圈、触点、吸合和释放综合测试</text>
+    <text x="760" y="292" fill="#ebf3ff">JZC32F-24DC</text>
+    <text x="910" y="292" fill="#ebf3ff">55.34.9.024.0040</text>
+    <text x="1090" y="292" fill="#8ea6c7">2026-08-20 10:12</text>
+    <rect x="1230" y="274" width="52" height="24" rx="12" fill="#46d69a" fill-opacity="0.14" stroke="#46d69a" stroke-opacity="0.45"/>
+    <text x="1256" y="291" fill="#46d69a" font-size="11" text-anchor="middle">启用</text>
+    <text x="1300" y="292" fill="#45d7ff">JZC32F-24DC-rated.xml</text>
+    <line x1="40" y1="310" x2="1420" y2="310" stroke="#ffffff" stroke-opacity="0.05"/>
+
+    <text x="56" y="342" fill="#8ea6c7">2</text>
+    <text x="110" y="342" fill="#ebf3ff">JZC32F-24DC步进升压测试</text>
+    <text x="380" y="342" fill="#8ea6c7">v1.0</text>
+    <text x="450" y="342" fill="#8ea6c7">逐步升压测量吸合电压并验证保持能力</text>
+    <text x="760" y="342" fill="#ebf3ff">JZC32F-24DC</text>
+    <text x="910" y="342" fill="#ebf3ff">55.34.9.024.0040</text>
+    <text x="1090" y="342" fill="#8ea6c7">2026-08-20 10:12</text>
+    <rect x="1230" y="324" width="52" height="24" rx="12" fill="#46d69a" fill-opacity="0.14" stroke="#46d69a" stroke-opacity="0.45"/>
+    <text x="1256" y="341" fill="#46d69a" font-size="11" text-anchor="middle">启用</text>
+    <text x="1300" y="342" fill="#45d7ff">JZC32F-24DC-step-up.xml</text>
+    <line x1="40" y1="360" x2="1420" y2="360" stroke="#ffffff" stroke-opacity="0.05"/>
+
+    <rect x="40" y="360" width="1380" height="50" fill="#ffffff" fill-opacity="0.02"/>
+    <text x="56" y="392" fill="#8ea6c7">3</text>
+    <text x="110" y="392" fill="#ebf3ff">JZC32F-24DC老化测试</text>
+    <text x="380" y="392" fill="#8ea6c7">v1.0</text>
+    <text x="450" y="392" fill="#8ea6c7">24V额定电压下循环吸合释放并统计性能漂移</text>
+    <text x="760" y="392" fill="#ebf3ff">JZC32F-24DC</text>
+    <text x="910" y="392" fill="#ebf3ff">55.34.9.024.0040</text>
+    <text x="1090" y="392" fill="#8ea6c7">2026-08-27 17:02</text>
+    <rect x="1230" y="374" width="52" height="24" rx="12" fill="#46d69a" fill-opacity="0.14" stroke="#46d69a" stroke-opacity="0.45"/>
+    <text x="1256" y="391" fill="#46d69a" font-size="11" text-anchor="middle">启用</text>
+    <text x="1300" y="392" fill="#45d7ff">JZC32F-24DC-aging.xml</text>
+  </g>
+
+  <g font-size="11" fill="#8ea6c7">
+    <text x="40" y="460">交互：XML 单元格青色高亮——有文件点击=下载（保存对话框“下载案例”），无文件显示“上传”点击=选择并解析校验；</text>
+    <text x="40" y="478">双击行=编辑（TestCaseEditDialog：名称*/版本/描述/适用范围/启用勾选/XML上传+清除）；查看=只读详情；删除需确认</text>
+    <text x="40" y="508">说明：案例 XML 定义 RelayTestRule（模式/电压/轮询次数/轮询间隔）与 Workflow 步骤；判定阈值不存 XML，由「型号管理-关联案例」勾选的指标库规则决定</text>
+  </g>
+</svg>

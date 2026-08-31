@@ -4,6 +4,7 @@
  */
 #include "TestCaseService.h"
 #include "persist/Repository/TestCaseRepo.h"
+#include "persist/Repository/TemplateCaseLinkRepo.h"
 #include "model/TestCase.h"
 
 TestCaseService::TestCaseService(QObject *parent)
@@ -64,6 +65,11 @@ TestCase *TestCaseService::getTestCase(int id, QObject *parent)
 QString TestCaseService::getXmlContent(int id)
 {
     return TestCaseRepo::getXmlContent(id);
+}
+
+QStringList TestCaseService::linkedTemplateCodes(int id) const
+{
+    return TemplateCaseLinkRepo::findTemplateCodesForCase(id);
 }
 
 /**

@@ -93,8 +93,8 @@
 ## 5. 数据库规则
 
 - SQLite 启用 WAL、外键和 5 秒 busy timeout。
-- 数据库版本使用 `PRAGMA user_version`，当前为 5。
-- 初始化、迁移、建表、种子写入必须在同一 `TransactionGuard` 事务中。
+- 开发阶段不维护旧数据库升级脚本；SQL资源指纹变化或结构不兼容时直接覆盖重建开发库。
+- 当前结构标识使用 `PRAGMA user_version=6`；建表和种子写入位于同一 `TransactionGuard` 事务中。
 
 ## 6. 做事顺序
 
@@ -131,4 +131,3 @@
 2. 受影响标准文档。
 3. 是否存在 Qt / Embedded / Protocol 同步项。
 4. 验证结果或未验证原因。
-

@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 class TestCase;
 
@@ -40,6 +41,8 @@ public:
      * @return XML 配置字符串。
      */
     QString getXmlContent(int id);
+    /** @brief 查询案例当前关联的型号编码。 */
+    QStringList linkedTemplateCodes(int id) const;
 
     /**
      * @brief 带过滤器的分页查询。

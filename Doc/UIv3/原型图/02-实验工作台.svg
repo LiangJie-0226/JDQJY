@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="Microsoft YaHei, sans-serif">
+  <rect width="1440" height="900" fill="#08111f"/>
+  <text x="24" y="26" fill="#55d8ff" font-size="13" font-weight="600">原型图 P2 · 实验工作台（TaskExecuteView + 8×RelayWorkstationCard，4列×2行）</text>
+
+  <!-- ===== TopBar 56px ===== -->
+  <rect x="0" y="34" width="1440" height="56" fill="#0b131f" stroke="#548fff" stroke-opacity="0.18"/>
+  <rect x="20" y="46" width="32" height="32" rx="8" fill="#55d8ff" fill-opacity="0.18" stroke="#55d8ff" stroke-opacity="0.5"/>
+  <text x="36" y="68" fill="#55d8ff" font-size="15" font-weight="700" text-anchor="middle">R</text>
+  <text x="64" y="68" fill="#ebf3ff" font-size="15" font-weight="600">继电器智能校验装置</text>
+  <g font-size="13">
+    <rect x="230" y="42" width="112" height="40" rx="10" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.18"/>
+    <text x="286" y="67" fill="#ebf3ff" font-weight="600" text-anchor="middle">实验工作台</text>
+    <text x="398" y="67" fill="#8ea6c7" text-anchor="middle">校验报告</text>
+    <text x="510" y="67" fill="#8ea6c7" text-anchor="middle">型号管理</text>
+    <text x="622" y="67" fill="#8ea6c7" text-anchor="middle">测试案例</text>
+    <text x="734" y="67" fill="#8ea6c7" text-anchor="middle">系统设置</text>
+  </g>
+  <rect x="1288" y="46" width="132" height="34" rx="17" fill="#ffffff" fill-opacity="0.04" stroke="#548fff" stroke-opacity="0.2"/>
+  <circle cx="1310" cy="63" r="10" fill="#55d8ff" fill-opacity="0.25"/>
+  <text x="1310" y="67" fill="#ebf3ff" font-size="10" text-anchor="middle">A</text>
+  <text x="1352" y="67" fill="#ebf3ff" font-size="12">admin ▾</text>
+
+  <!-- ===== 标题区 WorkstationHeadline ===== -->
+  <rect x="18" y="102" width="1404" height="70" rx="12" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+  <rect x="36" y="118" width="38" height="38" rx="10" fill="#55d8ff" fill-opacity="0.14" stroke="#55d8ff" stroke-opacity="0.4"/>
+  <text x="55" y="143" fill="#55d8ff" font-size="14" font-weight="700" text-anchor="middle">R2</text>
+  <text x="90" y="132" fill="#ebf3ff" font-size="15" font-weight="600">55.34.9.024.0040</text>
+  <text x="90" y="154" fill="#8ea6c7" font-size="11">DC24V · 4组转换触点 · 样品编号 20260807-001</text>
+  <rect x="1128" y="118" width="120" height="38" rx="10" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+  <text x="1188" y="142" fill="#8ea6c7" font-size="13" text-anchor="middle">▣ 切换单台</text>
+  <rect x="1262" y="118" width="142" height="38" rx="10" fill="#55d8ff" fill-opacity="0.9"/>
+  <text x="1333" y="142" fill="#062033" font-size="14" font-weight="700" text-anchor="middle">▶ 开始任务</text>
+
+  <!-- ===== 卡片网格 4×2 ===== -->
+  <!-- 卡片1：选中+运行中 -->
+  <g>
+    <rect x="18" y="188" width="340" height="318" rx="14" fill="#0d1828" stroke="#55d8ff" stroke-opacity="0.7" stroke-width="1.6"/>
+    <circle cx="40" cy="212" r="4" fill="#46d69a"/><text x="52" y="216" fill="#ebf3ff" font-size="12">#2</text>
+    <text x="344" y="216" fill="#55d8ff" font-size="12" text-anchor="end">吸合时间检测 · 87.5%</text>
+    <rect x="32" y="232" width="312" height="30" rx="8" fill="#ffffff" fill-opacity="0.04"/>
+    <text x="44" y="252" fill="#ebf3ff" font-size="12" font-weight="600">55.34.9.024.0040</text>
+    <text x="332" y="252" fill="#8ea6c7" font-size="11" text-anchor="end">DC24V</text>
+    <!-- 触点示意图 -->
+    <rect x="32" y="270" width="312" height="96" rx="8" fill="#ffffff" fill-opacity="0.02"/>
+    <rect x="48" y="296" width="64" height="44" rx="8" fill="#ff8e3c" fill-opacity="0.12" stroke="#ff8e3c" stroke-opacity="0.5"/>
+    <text x="80" y="315" fill="#ff8e3c" font-size="11" text-anchor="middle">线圈</text>
+    <text x="80" y="331" fill="#ff8e3c" font-size="10" text-anchor="middle">604 Ω</text>
+    <g stroke="#67f7b1" fill="none" stroke-width="1.4">
+      <path d="M132 302 L146 294"/><path d="M226 302 L240 294"/><path d="M320 302 L334 294"/>
+    </g>
+    <g fill="#67f7b1">
+      <circle cx="150" cy="292" r="3.5"/><circle cx="244" cy="292" r="3.5"/><circle cx="338" cy="292" r="3.5"/>
+    </g>
+    <g stroke="#45d7ff" fill="none" stroke-width="1.4" stroke-dasharray="3,2">
+      <path d="M132 314 L150 322"/><path d="M226 314 L244 322"/><path d="M320 314 L338 322"/>
+    </g>
+    <g fill="none" stroke="#8ea6c7">
+      <circle cx="154" cy="324" r="3.5"/><circle cx="248" cy="324" r="3.5"/><circle cx="342" cy="324" r="3.5"/>
+    </g>
+    <g fill="#ebf3ff" font-size="10">
+      <circle cx="140" cy="312" r="3.5"/><circle cx="234" cy="312" r="3.5"/><circle cx="328" cy="312" r="3.5"/>
+      <text x="142" y="342">G1</text><text x="236" y="342">G2</text><text x="330" y="342">G3</text>
+    </g>
+    <!-- 快照面板 -->
+    <rect x="32" y="374" width="312" height="60" rx="8" fill="#ffffff" fill-opacity="0.03"/>
+    <text x="44" y="396" fill="#ebf3ff" font-size="12" font-weight="600">老化测试</text>
+    <text x="332" y="396" fill="#8ea6c7" font-size="11" text-anchor="end">24.000V · 5轮 · 间隔500ms</text>
+    <text x="44" y="418" fill="#8ea6c7" font-size="11">指标 10项/10条规则：功率、阻抗、接触、吸合断开…</text>
+    <!-- 下拉与报告按钮 -->
+    <rect x="32" y="442" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="44" y="460" fill="#ebf3ff" font-size="11">55.34.9.024.0040 ▾</text>
+    <rect x="192" y="442" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="204" y="460" fill="#ebf3ff" font-size="11">JZC32F-24DC老化测试 ▾</text>
+  </g>
+
+  <!-- 卡片2：已完成通过 -->
+  <g>
+    <rect x="374" y="188" width="340" height="318" rx="14" fill="#0d1828" stroke="#548fff" stroke-opacity="0.18"/>
+    <circle cx="396" cy="212" r="4" fill="#46d69a"/><text x="408" y="216" fill="#ebf3ff" font-size="12">#1</text>
+    <text x="700" y="216" fill="#46d69a" font-size="12" text-anchor="end">完成·5轮·全部通过</text>
+    <rect x="388" y="232" width="312" height="30" rx="8" fill="#ffffff" fill-opacity="0.04"/>
+    <text x="400" y="252" fill="#ebf3ff" font-size="12" font-weight="600">55.34.9.024.0040</text>
+    <text x="688" y="252" fill="#8ea6c7" font-size="11" text-anchor="end">DC24V</text>
+    <rect x="388" y="270" width="312" height="96" rx="8" fill="#ffffff" fill-opacity="0.02"/>
+    <rect x="404" y="296" width="64" height="44" rx="8" fill="#ff8e3c" fill-opacity="0.12" stroke="#ff8e3c" stroke-opacity="0.5"/>
+    <text x="436" y="315" fill="#ff8e3c" font-size="11" text-anchor="middle">线圈</text>
+    <text x="436" y="331" fill="#ff8e3c" font-size="10" text-anchor="middle">604 Ω</text>
+    <g fill="#ebf3ff" font-size="10">
+      <text x="500" y="330">G1</text><text x="594" y="330">G2</text><text x="688" y="330">G3</text>
+    </g>
+    <rect x="388" y="374" width="312" height="60" rx="8" fill="#ffffff" fill-opacity="0.03"/>
+    <text x="400" y="396" fill="#ebf3ff" font-size="12" font-weight="600">额定电压综合</text>
+    <text x="688" y="396" fill="#8ea6c7" font-size="11" text-anchor="end">24.000V · 1轮</text>
+    <text x="400" y="418" fill="#8ea6c7" font-size="11">指标 10项/10条规则：功率、阻抗、接触、吸合断开…</text>
+    <rect x="388" y="442" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="400" y="460" fill="#ebf3ff" font-size="11">55.34.9.024.0040 ▾</text>
+    <rect x="548" y="442" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="560" y="460" fill="#ebf3ff" font-size="11">JZC32F-24DC额定… ▾</text>
+    <rect x="388" y="476" width="312" height="26" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="544" y="494" fill="#8ea6c7" font-size="12" text-anchor="middle">查看校验报告</text>
+  </g>
+
+  <!-- 卡片3：不合格 -->
+  <g>
+    <rect x="730" y="188" width="340" height="318" rx="14" fill="#0d1828" stroke="#ff6474" stroke-opacity="0.55"/>
+    <circle cx="752" cy="212" r="4" fill="#46d69a"/><text x="764" y="216" fill="#ebf3ff" font-size="12">#3</text>
+    <text x="1056" y="216" fill="#ff6474" font-size="12" text-anchor="end">完成·5轮·2项超限</text>
+    <rect x="744" y="232" width="312" height="30" rx="8" fill="#ffffff" fill-opacity="0.04"/>
+    <text x="756" y="252" fill="#ebf3ff" font-size="12" font-weight="600">55.34.9.024.0040</text>
+    <rect x="744" y="270" width="312" height="96" rx="8" fill="#ffffff" fill-opacity="0.02"/>
+    <rect x="760" y="296" width="64" height="44" rx="8" fill="#ff8e3c" fill-opacity="0.12" stroke="#ff8e3c" stroke-opacity="0.5"/>
+    <text x="792" y="315" fill="#ff8e3c" font-size="11" text-anchor="middle">线圈</text>
+    <rect x="744" y="374" width="312" height="60" rx="8" fill="#ffffff" fill-opacity="0.03"/>
+    <text x="756" y="396" fill="#ebf3ff" font-size="12" font-weight="600">老化测试</text>
+    <text x="1044" y="396" fill="#8ea6c7" font-size="11" text-anchor="end">24.000V · 5轮 · 间隔500ms</text>
+    <text x="756" y="418" fill="#8ea6c7" font-size="11" text-anchor="start">超限指标：吸合时间、线圈阻抗</text>
+    <rect x="744" y="442" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <rect x="904" y="442" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+  </g>
+
+  <!-- 卡片4/8：未识别（复用形状） -->
+  <g>
+    <rect x="1082" y="188" width="340" height="318" rx="14" fill="#0d1828" fill-opacity="0.6" stroke="#548fff" stroke-opacity="0.1"/>
+    <circle cx="1104" cy="212" r="4" fill="#3a4a63"/><text x="1116" y="216" fill="#8ea6c7" font-size="12">#4</text>
+    <text x="1408" y="216" fill="#8ea6c7" font-size="12" text-anchor="end">未识别</text>
+    <text x="1252" y="352" fill="#3a4a63" font-size="30" text-anchor="middle">⌗</text>
+    <text x="1252" y="382" fill="#3a4a63" font-size="14" text-anchor="middle">未识别</text>
+  </g>
+  <g>
+    <rect x="18" y="522" width="340" height="318" rx="14" fill="#0d1828" fill-opacity="0.6" stroke="#548fff" stroke-opacity="0.1"/>
+    <circle cx="40" cy="546" r="4" fill="#3a4a63"/><text x="52" y="550" fill="#8ea6c7" font-size="12">#5</text>
+    <text x="344" y="550" fill="#8ea6c7" font-size="12" text-anchor="end">未识别</text>
+    <text x="188" y="690" fill="#3a4a63" font-size="30" text-anchor="middle">⌗</text>
+    <text x="188" y="718" fill="#3a4a63" font-size="14" text-anchor="middle">未识别</text>
+  </g>
+  <!-- 卡片6：待校验 -->
+  <g>
+    <rect x="374" y="522" width="340" height="318" rx="14" fill="#0d1828" stroke="#548fff" stroke-opacity="0.18"/>
+    <circle cx="396" cy="546" r="4" fill="#46d69a"/><text x="408" y="550" fill="#ebf3ff" font-size="12">#6</text>
+    <text x="700" y="550" fill="#f0b84b" font-size="12" text-anchor="end">待校验</text>
+    <rect x="388" y="566" width="312" height="30" rx="8" fill="#ffffff" fill-opacity="0.04"/>
+    <text x="400" y="586" fill="#ebf3ff" font-size="12" font-weight="600">55.34.9.024.0040</text>
+    <rect x="388" y="604" width="312" height="96" rx="8" fill="#ffffff" fill-opacity="0.02"/>
+    <rect x="404" y="630" width="64" height="44" rx="8" fill="#ff8e3c" fill-opacity="0.12" stroke="#ff8e3c" stroke-opacity="0.5"/>
+    <text x="436" y="649" fill="#ff8e3c" font-size="11" text-anchor="middle">线圈</text>
+    <rect x="388" y="708" width="312" height="60" rx="8" fill="#ffffff" fill-opacity="0.03"/>
+    <text x="400" y="730" fill="#ebf3ff" font-size="12" font-weight="600">步进升压</text>
+    <text x="688" y="730" fill="#8ea6c7" font-size="11" text-anchor="end">0.000→24.000V · 步长0.500V</text>
+    <text x="400" y="752" fill="#8ea6c7" font-size="11">指标 3项/3条规则：吸合电压、保持电压、释放电压</text>
+    <rect x="388" y="776" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <rect x="548" y="776" width="152" height="26" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+  </g>
+  <!-- 卡片7：未连接 -->
+  <g>
+    <rect x="730" y="522" width="340" height="318" rx="14" fill="#0d1828" stroke="#548fff" stroke-opacity="0.12"/>
+    <circle cx="752" cy="546" r="4" fill="#3a4a63"/><text x="764" y="550" fill="#ebf3ff" font-size="12">#7</text>
+    <text x="1056" y="550" fill="#8ea6c7" font-size="12" text-anchor="end">未连接</text>
+    <rect x="744" y="566" width="312" height="30" rx="8" fill="#ffffff" fill-opacity="0.04"/>
+    <text x="756" y="586" fill="#8ea6c7" font-size="12">55.34.9.024.0040</text>
+    <rect x="744" y="604" width="312" height="96" rx="8" fill="#ffffff" fill-opacity="0.02"/>
+    <rect x="760" y="630" width="64" height="44" rx="8" fill="#ff8e3c" fill-opacity="0.08" stroke="#ff8e3c" stroke-opacity="0.3"/>
+  </g>
+  <g>
+    <rect x="1082" y="522" width="340" height="318" rx="14" fill="#0d1828" fill-opacity="0.6" stroke="#548fff" stroke-opacity="0.1"/>
+    <circle cx="1104" cy="546" r="4" fill="#3a4a63"/><text x="1116" y="550" fill="#8ea6c7" font-size="12">#8</text>
+    <text x="1408" y="550" fill="#8ea6c7" font-size="12" text-anchor="end">未识别</text>
+    <text x="1252" y="686" fill="#3a4a63" font-size="30" text-anchor="middle">⌗</text>
+    <text x="1252" y="714" fill="#3a4a63" font-size="14" text-anchor="middle">未识别</text>
+  </g>
+
+  <!-- ===== 状态栏 ===== -->
+  <rect x="0" y="856" width="1440" height="24" fill="#0b131f"/>
+  <g fill="#8ea6c7" font-size="10" font-family="Consolas, monospace">
+    <text x="12" y="872">Session #1024</text>
+    <text x="120" y="872">型号 55.34.9.024.0040</text>
+    <text x="300" y="872">批次 LOT-20260426</text>
+    <text x="470" y="872">卡槽2电压 24.000 V</text>
+    <text x="640" y="872">轮次 3 · 62.5%</text>
+    <text x="1428" y="872" text-anchor="end">2026-08-28 15:51:32</text>
+  </g>
+  <g font-size="11" fill="#8ea6c7">
+    <text x="18" y="896">交互：单击已识别且已开始过任务的卡片=选中+打开「工位任务详情」非模态弹窗(P3)；型号/案例下拉在校验中与运行中锁定；非管理员无系统设置入口</text>
+  </g>
+</svg>

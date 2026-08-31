@@ -24,7 +24,7 @@ SubTaskDetailDialog::SubTaskDetailDialog(const HistoryRecord &record,
     , m_record(record)
     , m_rep(rep)
 {
-    setWindowTitle(QStringLiteral("测试报告详情 — %1").arg(m_record.taskNo));
+    setWindowTitle(QStringLiteral("测试报告详情 — %1").arg(m_record.reportNo));
     setModal(true);
     resize(880, 720);
     buildUi();
@@ -74,8 +74,8 @@ void SubTaskDetailDialog::exportHtml()
         return;
     const QString dut = m_record.relaySn.isEmpty()
         ? QStringLiteral("DUT") : m_record.relaySn;
-    const QString def = QStringLiteral("subtask_%1_%2.html")
-                            .arg(m_record.subTaskId.left(8), dut);
+    const QString def = QStringLiteral("%1_%2.html")
+                            .arg(m_record.reportNo, dut);
     const QString path = QFileDialog::getSaveFileName(
         this, QStringLiteral("导出报告 (HTML)"), def,
         QStringLiteral("HTML (*.html)"));
@@ -108,8 +108,8 @@ void SubTaskDetailDialog::exportPdf()
         return;
     const QString dut = m_record.relaySn.isEmpty()
         ? QStringLiteral("DUT") : m_record.relaySn;
-    const QString def = QStringLiteral("subtask_%1_%2.pdf")
-                            .arg(m_record.subTaskId.left(8), dut);
+    const QString def = QStringLiteral("%1_%2.pdf")
+                            .arg(m_record.reportNo, dut);
     const QString path = QFileDialog::getSaveFileName(
         this, QStringLiteral("导出报告 (PDF)"), def,
         QStringLiteral("PDF (*.pdf)"));

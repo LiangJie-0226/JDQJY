@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="Microsoft YaHei, sans-serif">
+  <rect width="1440" height="900" fill="#08111f"/>
+  <text x="24" y="26" fill="#55d8ff" font-size="13" font-weight="600">原型图 P8 · 系统设置（SettingsView：左侧导航 + 运行配置；仅管理员可见）</text>
+
+  <!-- TopBar -->
+  <rect x="0" y="34" width="1440" height="56" fill="#0b131f" stroke="#548fff" stroke-opacity="0.18"/>
+  <rect x="20" y="46" width="32" height="32" rx="8" fill="#55d8ff" fill-opacity="0.18" stroke="#55d8ff" stroke-opacity="0.5"/>
+  <text x="36" y="68" fill="#55d8ff" font-size="15" font-weight="700" text-anchor="middle">R</text>
+  <text x="64" y="68" fill="#ebf3ff" font-size="15" font-weight="600">继电器智能校验装置</text>
+  <g font-size="13">
+    <text x="286" y="67" fill="#8ea6c7" text-anchor="middle">实验工作台</text>
+    <text x="398" y="67" fill="#8ea6c7" text-anchor="middle">校验报告</text>
+    <text x="510" y="67" fill="#8ea6c7" text-anchor="middle">型号管理</text>
+    <text x="622" y="67" fill="#8ea6c7" text-anchor="middle">测试案例</text>
+    <rect x="678" y="42" width="112" height="40" rx="10" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.18"/>
+    <text x="734" y="67" fill="#ebf3ff" font-weight="600" text-anchor="middle">系统设置</text>
+  </g>
+  <rect x="1288" y="46" width="132" height="34" rx="17" fill="#ffffff" fill-opacity="0.04" stroke="#548fff" stroke-opacity="0.2"/>
+  <text x="1354" y="67" fill="#ebf3ff" font-size="12" text-anchor="middle">admin ▾</text>
+
+  <!-- 左侧导航 SettingsNavPanel 220px -->
+  <rect x="18" y="106" width="220" height="770" rx="14" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+  <g font-size="13">
+    <rect x="32" y="124" width="192" height="42" rx="10" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.2"/>
+    <text x="52" y="150" fill="#ebf3ff" font-weight="600">⚙ 系统设置</text>
+    <text x="52" y="208" fill="#8ea6c7">👤 用户管理</text>
+    <text x="52" y="262" fill="#8ea6c7">ⓘ 关于</text>
+  </g>
+
+  <!-- 右侧 运行配置 -->
+  <rect x="254" y="106" width="1168" height="770" rx="14" fill="#0d1828" fill-opacity="0.86" stroke="#548fff" stroke-opacity="0.18"/>
+  <text x="276" y="140" fill="#ebf3ff" font-size="15" font-weight="600">运行配置</text>
+  <line x1="254" y1="156" x2="1422" y2="156" stroke="#548fff" stroke-opacity="0.14"/>
+
+  <g font-size="12">
+    <text x="276" y="192" fill="#55d8ff" font-weight="600">数据存储</text>
+    <text x="276" y="220" fill="#8ea6c7">数据库文件路径</text>
+    <rect x="380" y="202" width="700" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="392" y="222" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11">D:\...\build\6.10.2\data\relay.db</text>
+    <rect x="1092" y="202" width="64" height="30" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+    <text x="1124" y="222" fill="#8ea6c7" text-anchor="middle">浏览</text>
+
+    <text x="276" y="262" fill="#55d8ff" font-weight="600">设备通信</text>
+    <text x="276" y="290" fill="#8ea6c7">TCP 监听端口</text>
+    <rect x="380" y="272" width="140" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="392" y="292" fill="#ebf3ff">9000</text>
+
+    <text x="276" y="330" fill="#55d8ff" font-weight="600">程控电源（8卡槽）</text>
+    <text x="276" y="358" fill="#8ea6c7">卡槽1电源串口</text>
+    <rect x="380" y="340" width="200" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="392" y="360" fill="#ebf3ff" font-family="Consolas, monospace" font-size="11">COM9</text>
+    <text x="600" y="358" fill="#8ea6c7">卡槽2电源串口</text>
+    <rect x="704" y="340" width="200" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="600" y="400" fill="#8ea6c7">…卡槽3~8 同行排列…</text>
+    <text x="276" y="400" fill="#8ea6c7">波特率</text>
+    <rect x="380" y="382" width="200" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="392" y="402" fill="#ebf3ff">115200 ▾</text>
+    <text x="276" y="442" fill="#8ea6c7">到压容差（V）</text>
+    <rect x="380" y="424" width="140" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="392" y="444" fill="#ebf3ff">0.050</text>
+    <text x="600" y="442" fill="#8ea6c7">到压超时（ms）</text>
+    <rect x="704" y="424" width="140" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="716" y="444" fill="#ebf3ff">8000</text>
+    <text x="900" y="442" fill="#8ea6c7">读压周期（ms）</text>
+    <rect x="1004" y="424" width="140" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="1016" y="444" fill="#ebf3ff">200</text>
+
+    <text x="276" y="484" fill="#55d8ff" font-weight="600">应用行为 / 窗口 / 历史记录</text>
+    <rect x="380" y="468" width="14" height="14" rx="3" fill="#55d8ff"/>
+    <path d="M383 475 l3.5 3.5 l6 -7" stroke="#08111f" stroke-width="2" fill="none"/>
+    <text x="402" y="480" fill="#ebf3ff">自动登录</text>
+    <text x="600" y="480" fill="#8ea6c7">无操作锁屏（秒）</text>
+    <rect x="704" y="466" width="120" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="716" y="485" fill="#ebf3ff">300</text>
+    <text x="900" y="480" fill="#8ea6c7">主题名称</text>
+    <rect x="1004" y="466" width="200" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="1016" y="485" fill="#ebf3ff">工业深蓝（Tech Dark）▾</text>
+    <text x="276" y="522" fill="#8ea6c7">历史记录每页条数</text>
+    <rect x="380" y="506" width="120" height="28" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="392" y="525" fill="#ebf3ff">15</text>
+  </g>
+
+  <rect x="1168" y="820" width="90" height="32" rx="10" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+  <text x="1213" y="841" fill="#8ea6c7" font-size="13" text-anchor="middle">重置</text>
+  <rect x="1272" y="820" width="110" height="32" rx="10" fill="#55d8ff" fill-opacity="0.9"/>
+  <text x="1327" y="841" fill="#062033" font-size="13" font-weight="700" text-anchor="middle">保存设置</text>
+
+  <g font-size="11" fill="#8ea6c7">
+    <text x="276" y="590">分组还包括：文件路径（测试案例 XML 模板路径、报告输出目录，均带“浏览”）、窗口显示（启动最大化/宽/高）、历史记录每页条数。</text>
+    <text x="276" y="608">主题切换即时预览（深蓝/浅色两套 QSS）；保存成功弹“设置已保存。”，重置从 settings.ini 重新加载。</text>
+    <text x="276" y="638">页签「用户管理」见 P9；页签「关于」显示版本 / 环境 / 本地路径等信息卡（InfoCard 两列网格）。</text>
+  </g>
+</svg>

@@ -28,9 +28,6 @@ public:
     /** @brief 生成 HTML 字符串；子任务不存在时返回空串。 */
     QString generateHtml(const QString &subTaskId);
 
-    /** @brief 生成报告编号，格式 RPT-yyyyMMdd-hhmmss-xxx。 */
-    static QString generateReportId();
-
 private:
     QString loadTemplate();
     QString renderTemplate(const QString &tmpl, const QVariantMap &data);

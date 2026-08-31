@@ -902,6 +902,8 @@ void MainWindow::setupConnections()
             profiles.append(m_taskExec->profileForSlot(slot));
         m_testWorkflow->startBatch(slotIndices, profiles);
     });
+    connect(m_taskExec, &TaskExecuteView::reportRequested,
+            m_history, &HistoryView::reloadAndOpenReport);
 
     // 嵌入式TCP客户端连接状态和网络错误 → 主窗口。
     connect(m_connection, &DeviceConnectionService::connectionStateChanged,
@@ -968,6 +970,8 @@ void MainWindow::setupConnections()
             QStringLiteral("卡槽%1启动失败：%2").arg(slot + 1).arg(reason),
             10000);
         m_taskExec->onTestStartFailed(slot, reason);
+        /* 启动失败的子任务仍有固定报告号，立即刷新报告列表供追溯。 */
+        m_history->reload();
     });
     connect(m_testWorkflow, &RelayTestWorkflowService::stateChanged,
             this, [this](int slot,
@@ -987,6 +991,7 @@ void MainWindow::setupConnections()
                                int completedCycles,
                                quint16 failMetricMask) {
         m_taskExec->onTestFinished(slot, passed, completedCycles, failMetricMask);
+        m_history->reload();
         m_sbRound->setText(QStringLiteral("轮次 %1 · 完成")
                                .arg(completedCycles));
     });

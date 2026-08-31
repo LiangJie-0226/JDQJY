@@ -2,12 +2,12 @@
 <TCGL schemaVersion="1.0">
     <!-- Header仅用于Qt界面显示、案例检索和版本管理，不直接下发MCU。 -->
     <Header basic="继电器智能校验装置测试案例"
-            name="JZC32F-24DC额定电压综合测试"
+            name="DC24V四组转换触点额定电压综合测试"
             desc="在24V额定电压下完成线圈、触点、吸合和释放动态测试"
-            scope="JZC32F-24DC"
+            scope="55.34.9.024.0040,MY4N-02-DC24"
             tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/>
     <Preparation>
-        <step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/>
+        <step id="1" content="匹配Finder或OMRON DC24V四组转换触点型号并读取各自指标"/>
         <step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/>
         <step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/>
         <step id="4" content="确认4组NC闭合且NO断开"/>

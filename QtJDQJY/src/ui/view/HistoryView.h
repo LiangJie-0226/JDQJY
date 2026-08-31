@@ -42,6 +42,8 @@ public:
 public slots:
     /** @brief 按当前筛选条件重新查询并刷新表格与分页栏。 */
     void reload();
+    /** @brief 刷新列表并直接打开指定子任务报告。 */
+    void reloadAndOpenReport(const QString &subTaskId);
 
 private slots:
     /** @brief 「查询」：回到第 1 页并刷新。 */
@@ -71,6 +73,9 @@ private:
     // ===== 筛选区 =====
     QLineEdit *m_dutSn = nullptr;     ///< DUT 序列号筛选框
     QLineEdit *m_dutLot = nullptr;    ///< 批次号筛选框
+    QLineEdit *m_reportNo = nullptr;  ///< 报告编号筛选框
+    QLineEdit *m_model = nullptr;     ///< 型号筛选框
+    QLineEdit *m_testCase = nullptr;  ///< 案例筛选框
     QDateTimeEdit *m_from = nullptr;  ///< 起始时间筛选
     QDateTimeEdit *m_to = nullptr;    ///< 结束时间筛选
     QComboBox *m_result = nullptr;    ///< 结果筛选（全部/PASS/FAIL）

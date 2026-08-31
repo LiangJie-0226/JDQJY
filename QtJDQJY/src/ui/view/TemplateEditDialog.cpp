@@ -232,7 +232,7 @@ void TemplateEditDialog::buildTabBasic(QWidget *tab, const RelayTemplate *initia
     grid->setColumnStretch(1, 1);
 
     m_code = new QLineEdit(tab);
-    m_code->setPlaceholderText("如 JZC32F-24DC");
+    m_code->setPlaceholderText("如 55.34.9.024.0040");
     addRow(grid, 0, "型号编码 *", m_code);
 
     m_modelName = new QLineEdit(tab);

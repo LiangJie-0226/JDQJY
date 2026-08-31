@@ -116,7 +116,7 @@ bool parseWorkflowStep(const QDomElement &element,
         {QStringLiteral("SET_K0"), QStringLiteral("MCU")},
         {QStringLiteral("SET_NMOS"), QStringLiteral("MCU")},
         {QStringLiteral("MEASURE_METRICS"), QStringLiteral("MCU")},
-        {QStringLiteral("LOOP_STEP_VOLTAGE"), QStringLiteral("Qt")},
+        {QStringLiteral("LOOP_STEP_VOLTAGE"), QStringLiteral("Qt+MCU")},
         {QStringLiteral("CAPTURE_PICKUP_VOLTAGE"), QStringLiteral("MCU")},
         {QStringLiteral("CAPTURE_RELEASE_VOLTAGE"), QStringLiteral("MCU")},
         {QStringLiteral("CALCULATE_HOLD_VOLTAGE"), QStringLiteral("MCU")},
@@ -222,9 +222,9 @@ bool parseWorkflowStep(const QDomElement &element,
     }
     if (parsed.code == QStringLiteral("CALCULATE_HOLD_VOLTAGE")
         && parsed.parameters.value(QStringLiteral("formula"))
-               != QStringLiteral("(pickupVoltageMv+releaseVoltageMv)/2")) {
+               != QStringLiteral("lastStableBeforeRelease")) {
         if (error)
-            *error = QStringLiteral("保持电压只允许使用已登记的中值公式");
+            *error = QStringLiteral("保持电压只允许使用已登记的降压末态公式");
         return false;
     }
 
@@ -240,7 +240,7 @@ RelayTestProfileService::RelayTestProfileService(QObject *parent)
 }
 
 /**
- * @brief 组装工作台型号目录：遍历启用型号，收集其已关联的启用案例；无可用型号时填写 error。
+ * @brief 组装工作台型号目录：遍历全部启用型号，并收集各型号已关联的启用案例。
  */
 QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
 {
@@ -275,13 +275,14 @@ QList<RelayModelOption> RelayTestProfileService::catalog(QString *error) const
             delete testCase;
         }
 
-        if (!option.cases.isEmpty())
-            result.append(option);
+        /* 型号选择必须以型号库为准。没有关联案例的型号仍需出现在工作台，
+         * 由配置解析阶段明确提示用户补充案例，同时禁止启动试验。 */
+        result.append(option);
     }
     qDeleteAll(relays);
 
     if (result.isEmpty() && error)
-        *error = QStringLiteral("型号库中没有同时启用且已关联测试案例的继电器型号");
+        *error = QStringLiteral("型号库中没有启用的继电器型号");
     return result;
 }
 
@@ -329,7 +330,7 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
 
-    // ===== 解析案例 XML（TCGL）并核对 scope 与型号编码一致 =====
+    // ===== 解析案例 XML（TCGL）并核对 scope 包含当前型号编码 =====
     QString caseScope;
     RelayCaseRule caseRule;
     RelayWorkflow workflow;
@@ -350,11 +351,17 @@ bool RelayTestProfileService::resolve(int templateId,
         caseRule.maxVoltageMv = RelayTestDebugConfig::kStepEndVoltageMv;
         caseRule.stepVoltageMv = RelayTestDebugConfig::kStepIncrementVoltageMv;
     }
-    if (caseScope != relay->code()) {
+    QStringList applicableModels;
+    for (const QString &scopeItem : caseScope.split(',', Qt::SkipEmptyParts)) {
+        const QString modelCode = scopeItem.trimmed();
+        if (!modelCode.isEmpty())
+            applicableModels.append(modelCode);
+    }
+    if (!applicableModels.contains(relay->code())) {
         delete testCase;
         delete relay;
         if (error)
-            *error = QStringLiteral("测试案例scope=%1与继电器型号%2不一致")
+            *error = QStringLiteral("测试案例scope=%1不包含继电器型号%2")
                          .arg(caseScope, relay->code());
         return false;
     }

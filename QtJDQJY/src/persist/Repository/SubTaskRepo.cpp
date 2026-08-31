@@ -30,8 +30,16 @@ using DaoHelper::nullIfInvalid;
 void hydrateSubTask(const QSqlQuery &q, SubTask *out)
 {
     out->setCalibTaskId(q.value("calib_task_id").toString());
+    out->setReportNo(q.value("report_no").toString());
+    out->setRelayTemplateId(q.value("relay_template_id").isNull()
+                                ? -1 : q.value("relay_template_id").toInt());
     out->setTestCaseId(q.value("test_case_id").isNull()
                            ? -1 : q.value("test_case_id").toInt());
+    out->setModelCodeSnapshot(q.value("model_code_snap").toString());
+    out->setModelNameSnapshot(q.value("model_name_snap").toString());
+    out->setTestCaseNameSnapshot(q.value("test_case_name_snap").toString());
+    out->setTestCaseVersionSnapshot(q.value("test_case_version_snap").toString());
+    out->setPlannedCycleCount(q.value("planned_cycle_count").toInt());
     out->setProtocolTaskId(q.value("protocol_task_id").toUInt());
     out->setRelaySn(q.value("relay_sn").toString());
     out->setSlot(q.value("slot").toInt());
@@ -52,12 +60,29 @@ void hydrateHistoryRow(const QSqlQuery &q, SubTaskHistoryRow *out)
         return;
     out->subTaskId = q.value("sub_task_id").toString();
     out->calibTaskId = q.value("calib_task_id").toString();
+    out->reportNo = q.value("report_no").toString();
     out->taskNo = q.value("task_no").toString();
     out->relayModel = q.value("relay_model").toString();
+    out->relayTemplateId = q.value("relay_template_id").isNull()
+        ? -1 : q.value("relay_template_id").toInt();
+    out->modelCode = q.value("model_code").toString();
+    out->modelName = q.value("model_name").toString();
+    out->modelCodeSnapshot = q.value("model_code_snap").toString();
+    out->modelNameSnapshot = q.value("model_name_snap").toString();
+    out->testCaseId = q.value("test_case_id").isNull()
+        ? -1 : q.value("test_case_id").toInt();
+    out->testCaseName = q.value("test_case_name").toString();
+    out->testCaseVersion = q.value("test_case_version").toString();
+    out->testCaseNameSnapshot = q.value("test_case_name_snap").toString();
+    out->testCaseVersionSnapshot = q.value("test_case_version_snap").toString();
     out->operatorName = q.value("operator_name").toString();
     out->relaySn = q.value("relay_sn").toString();
     out->slot = q.value("slot").toInt();
     out->result = q.value("result").toString();
+    out->plannedCycleCount = q.value("planned_cycle_count").toInt();
+    out->completedCycleCount = q.value("cycle_count").toInt();
+    out->passCount = q.value("pass_count").toInt();
+    out->failCount = q.value("fail_count").toInt();
     out->startedAt = q.value("started_at").toDateTime();
     out->finishedAt = q.value("finished_at").toDateTime();
 }
@@ -71,6 +96,9 @@ struct HistoryWhereClause
 
 HistoryWhereClause buildHistoryWhere(const QString &relaySn,
                                      const QString &taskNo,
+                                     const QString &reportNo,
+                                     const QString &modelKeyword,
+                                     const QString &testCaseKeyword,
                                      const QDateTime &from,
                                      const QDateTime &to,
                                      const QString &result)
@@ -84,12 +112,30 @@ HistoryWhereClause buildHistoryWhere(const QString &relaySn,
         clause.conds << QStringLiteral("ct.task_no LIKE ?");
         clause.binds << DaoHelper::likeOf(taskNo);
     }
+    if (!reportNo.isEmpty()) {
+        clause.conds << QStringLiteral("st.report_no LIKE ?");
+        clause.binds << DaoHelper::likeOf(reportNo);
+    }
+    if (!modelKeyword.isEmpty()) {
+        clause.conds << QStringLiteral(
+            "(COALESCE(NULLIF(rt.code,''),NULLIF(st.model_code_snap,''),ct.relay_model) LIKE ? OR "
+            " COALESCE(NULLIF(rt.model_name,''),NULLIF(st.model_name_snap,''),ct.relay_model) LIKE ?)");
+        clause.binds << DaoHelper::likeOf(modelKeyword)
+                     << DaoHelper::likeOf(modelKeyword);
+    }
+    if (!testCaseKeyword.isEmpty()) {
+        clause.conds << QStringLiteral(
+            "(COALESCE(NULLIF(tc.name,''),st.test_case_name_snap) LIKE ? OR "
+            " COALESCE(NULLIF(tc.version,''),st.test_case_version_snap) LIKE ?)");
+        clause.binds << DaoHelper::likeOf(testCaseKeyword)
+                     << DaoHelper::likeOf(testCaseKeyword);
+    }
     if (from.isValid()) {
-        clause.conds << QStringLiteral("st.started_at >= ?");
+        clause.conds << QStringLiteral("COALESCE(st.started_at,st.created_at) >= ?");
         clause.binds << from;
     }
     if (to.isValid()) {
-        clause.conds << QStringLiteral("st.started_at <= ?");
+        clause.conds << QStringLiteral("COALESCE(st.started_at,st.created_at) <= ?");
         clause.binds << to;
     }
     if (!result.isEmpty()) {
@@ -119,18 +165,32 @@ QString SubTaskRepo::insert(SubTask *task)
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     task->setId(id);
     if (!task->createdAt().isValid()) task->setCreatedAt(QDateTime::currentDateTime());
+    if (task->reportNo().isEmpty()) {
+        task->setReportNo(QStringLiteral("RPT-%1-%2")
+                              .arg(task->createdAt().toString(QStringLiteral("yyyyMMdd-HHmmss")),
+                                   id.left(8).toUpper()));
+    }
     // sub_task.calib_task_id 是已启用的强制外键，调用方必须先建立 calib_task。
 
     auto q = Database::instance()->prepare(R"(
         INSERT INTO sub_task
-        (sub_task_id, calib_task_id, test_case_id, protocol_task_id, relay_sn, slot,
+        (sub_task_id, calib_task_id, report_no, relay_template_id, test_case_id,
+         model_code_snap, model_name_snap, test_case_name_snap, test_case_version_snap,
+         planned_cycle_count, protocol_task_id, relay_sn, slot,
          cycle_count, pass_count, fail_count, result, fail_items,
          started_at, finished_at, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     )");
     q.addBindValue(id);
     q.addBindValue(task->calibTaskId());
+    q.addBindValue(task->reportNo());
+    q.addBindValue(nullIfNeg(task->relayTemplateId()));
     q.addBindValue(nullIfNeg(task->testCaseId()));
+    q.addBindValue(task->modelCodeSnapshot());
+    q.addBindValue(task->modelNameSnapshot());
+    q.addBindValue(task->testCaseNameSnapshot());
+    q.addBindValue(task->testCaseVersionSnapshot());
+    q.addBindValue(task->plannedCycleCount());
     q.addBindValue(task->protocolTaskId());
     q.addBindValue(task->relaySn());
     q.addBindValue(task->slot());
@@ -159,13 +219,23 @@ bool SubTaskRepo::update(SubTask *task)
     if (!task || task->id().isEmpty()) return false;
     auto q = Database::instance()->prepare(R"(
         UPDATE sub_task SET
-            calib_task_id = ?, test_case_id = ?, protocol_task_id = ?, relay_sn = ?, slot = ?,
+            calib_task_id = ?, report_no = ?, relay_template_id = ?, test_case_id = ?,
+            model_code_snap = ?, model_name_snap = ?, test_case_name_snap = ?,
+            test_case_version_snap = ?, planned_cycle_count = ?,
+            protocol_task_id = ?, relay_sn = ?, slot = ?,
             cycle_count = ?, pass_count = ?, fail_count = ?, result = ?,
             fail_items = ?, started_at = ?, finished_at = ?
         WHERE sub_task_id = ?
     )");
     q.addBindValue(task->calibTaskId());
+    q.addBindValue(task->reportNo());
+    q.addBindValue(nullIfNeg(task->relayTemplateId()));
     q.addBindValue(nullIfNeg(task->testCaseId()));
+    q.addBindValue(task->modelCodeSnapshot());
+    q.addBindValue(task->modelNameSnapshot());
+    q.addBindValue(task->testCaseNameSnapshot());
+    q.addBindValue(task->testCaseVersionSnapshot());
+    q.addBindValue(task->plannedCycleCount());
     q.addBindValue(task->protocolTaskId());
     q.addBindValue(task->relaySn());
     q.addBindValue(task->slot());
@@ -194,7 +264,9 @@ bool SubTaskRepo::findById(const QString &id, SubTask *out)
 {
     if (!out || id.isEmpty()) return false;
     auto q = Database::instance()->prepare(
-        "SELECT sub_task_id, calib_task_id, test_case_id, protocol_task_id, relay_sn, slot,"
+        "SELECT sub_task_id, calib_task_id, report_no, relay_template_id, test_case_id,"
+        " model_code_snap, model_name_snap, test_case_name_snap, test_case_version_snap,"
+        " planned_cycle_count, protocol_task_id, relay_sn, slot,"
         " cycle_count, pass_count, fail_count, result, fail_items,"
         " started_at, finished_at, created_at"
         " FROM sub_task WHERE sub_task_id = ?");
@@ -213,22 +285,38 @@ bool SubTaskRepo::findById(const QString &id, SubTask *out)
 QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
     const QString &relaySn,
     const QString &taskNo,
+    const QString &reportNo,
+    const QString &modelKeyword,
+    const QString &testCaseKeyword,
     const QDateTime &from,
     const QDateTime &to,
     const QString &result,
     int offset,
     int limit)
 {
-    const auto clause = buildHistoryWhere(relaySn, taskNo, from, to, result);
+    const auto clause = buildHistoryWhere(relaySn, taskNo, reportNo,
+                                          modelKeyword, testCaseKeyword,
+                                          from, to, result);
     QString sql = QStringLiteral(
-        "SELECT st.sub_task_id, st.calib_task_id, ct.task_no, ct.relay_model,"
-        " ct.operator AS operator_name, st.relay_sn, st.slot, st.result,"
-        " st.started_at, st.finished_at"
+        "SELECT st.sub_task_id,st.calib_task_id,st.report_no,ct.task_no,ct.relay_model,"
+        " st.relay_template_id,"
+        " COALESCE(NULLIF(rt.code,''),NULLIF(st.model_code_snap,''),ct.relay_model) AS model_code,"
+        " COALESCE(NULLIF(rt.model_name,''),NULLIF(st.model_name_snap,''),ct.relay_model) AS model_name,"
+        " st.model_code_snap,st.model_name_snap,st.test_case_id,"
+        " COALESCE(NULLIF(tc.name,''),st.test_case_name_snap) AS test_case_name,"
+        " COALESCE(NULLIF(tc.version,''),st.test_case_version_snap) AS test_case_version,"
+        " st.test_case_name_snap,st.test_case_version_snap,"
+        " ct.operator AS operator_name,st.relay_sn,st.slot,st.result,"
+        " st.planned_cycle_count,st.cycle_count,st.pass_count,st.fail_count,"
+        " st.started_at,st.finished_at"
         " FROM sub_task AS st"
-        " JOIN calib_task AS ct ON ct.calib_task_id = st.calib_task_id");
+        " JOIN calib_task AS ct ON ct.calib_task_id=st.calib_task_id"
+        " LEFT JOIN relay_template AS rt ON rt.relay_template_id=st.relay_template_id"
+        " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id");
     if (!clause.conds.isEmpty())
         sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
-    sql += QStringLiteral(" ORDER BY st.started_at DESC LIMIT ? OFFSET ?");
+    sql += QStringLiteral(
+        " ORDER BY COALESCE(st.started_at,st.created_at) DESC LIMIT ? OFFSET ?");
 
     auto q = Database::instance()->prepare(sql);
     for (const QVariant &value : clause.binds)
@@ -252,14 +340,21 @@ QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
 
 int SubTaskRepo::countHistory(const QString &relaySn,
                               const QString &taskNo,
+                              const QString &reportNo,
+                              const QString &modelKeyword,
+                              const QString &testCaseKeyword,
                               const QDateTime &from,
                               const QDateTime &to,
                               const QString &result)
 {
-    const auto clause = buildHistoryWhere(relaySn, taskNo, from, to, result);
+    const auto clause = buildHistoryWhere(relaySn, taskNo, reportNo,
+                                          modelKeyword, testCaseKeyword,
+                                          from, to, result);
     QString sql = QStringLiteral(
         "SELECT COUNT(*) FROM sub_task AS st"
-        " JOIN calib_task AS ct ON ct.calib_task_id = st.calib_task_id");
+        " JOIN calib_task AS ct ON ct.calib_task_id=st.calib_task_id"
+        " LEFT JOIN relay_template AS rt ON rt.relay_template_id=st.relay_template_id"
+        " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id");
     if (!clause.conds.isEmpty())
         sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
 
@@ -280,11 +375,21 @@ bool SubTaskRepo::findHistoryById(const QString &subTaskId,
     if (subTaskId.isEmpty() || !out)
         return false;
     auto q = Database::instance()->prepare(QStringLiteral(
-        "SELECT st.sub_task_id, st.calib_task_id, ct.task_no, ct.relay_model,"
-        " ct.operator AS operator_name, st.relay_sn, st.slot, st.result,"
-        " st.started_at, st.finished_at"
+        "SELECT st.sub_task_id,st.calib_task_id,st.report_no,ct.task_no,ct.relay_model,"
+        " st.relay_template_id,"
+        " COALESCE(NULLIF(rt.code,''),NULLIF(st.model_code_snap,''),ct.relay_model) AS model_code,"
+        " COALESCE(NULLIF(rt.model_name,''),NULLIF(st.model_name_snap,''),ct.relay_model) AS model_name,"
+        " st.model_code_snap,st.model_name_snap,st.test_case_id,"
+        " COALESCE(NULLIF(tc.name,''),st.test_case_name_snap) AS test_case_name,"
+        " COALESCE(NULLIF(tc.version,''),st.test_case_version_snap) AS test_case_version,"
+        " st.test_case_name_snap,st.test_case_version_snap,"
+        " ct.operator AS operator_name,st.relay_sn,st.slot,st.result,"
+        " st.planned_cycle_count,st.cycle_count,st.pass_count,st.fail_count,"
+        " st.started_at,st.finished_at"
         " FROM sub_task AS st"
-        " JOIN calib_task AS ct ON ct.calib_task_id = st.calib_task_id"
+        " JOIN calib_task AS ct ON ct.calib_task_id=st.calib_task_id"
+        " LEFT JOIN relay_template AS rt ON rt.relay_template_id=st.relay_template_id"
+        " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id"
         " WHERE st.sub_task_id = ?"));
     q.addBindValue(subTaskId);
     if (!q.exec()) {
@@ -315,10 +420,10 @@ bool SubTaskRepo::markFinished(const QString &id, const QString &result,
     if (id.isEmpty()) return false;
     return DaoHelper::execUpdate(Database::instance(), R"(
         UPDATE sub_task SET
-            result = ?, pass_count = ?, fail_count = ?, fail_items = ?,
+            result = ?, cycle_count = ?, pass_count = ?, fail_count = ?, fail_items = ?,
             finished_at = CURRENT_TIMESTAMP
         WHERE sub_task_id = ?
-    )", { result, passCount, failCount, failItems, id });
+    )", { result, passCount + failCount, passCount, failCount, failItems, id });
 }
 
 /** @brief 返回指定槽位所有 sub_task_id，按创建时间升序。 */

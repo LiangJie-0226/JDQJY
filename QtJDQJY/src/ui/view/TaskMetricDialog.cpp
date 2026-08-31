@@ -14,6 +14,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QScrollArea>
+#include <QSizePolicy>
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -213,16 +214,33 @@ QTableWidgetItem *headerItem(const RelayMetricRule &rule)
     return item;
 }
 
-/** @brief 为只读指标表统一设置交互与列宽策略。 */
-void configureTable(QTableWidget *table, int stretchColumn)
+/** @brief 为只读指标表统一设置交互与无滚动展示策略。 */
+void configureTable(QTableWidget *table)
 {
     table->setAlternatingRowColors(true);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->verticalHeader()->setVisible(false);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(stretchColumn, QHeaderView::Stretch);
-    table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(RoundContactColumn,
+                                                    QHeaderView::ResizeToContents);
+    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+/** @brief 按表头和全部数据行计算高度，禁止单轮表格内部滚动。 */
+void fitTableHeightToRows(QTableWidget *table)
+{
+    if (table == nullptr)
+        return;
+    table->resizeRowsToContents();
+    int height = table->horizontalHeader()->height()
+                 + table->frameWidth() * 2 + 2;
+    for (int row = 0; row < table->rowCount(); ++row)
+        height += table->rowHeight(row);
+    table->setFixedHeight(height);
+    table->scrollToTop();
 }
 
 } // namespace
@@ -303,6 +321,7 @@ void TaskMetricDialog::buildUi()
     auto *scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *page = new QWidget(scroll);
     auto *pageLayout = new QVBoxLayout(page);
     pageLayout->setContentsMargins(0, 0, 0, 0);
@@ -410,7 +429,7 @@ void TaskMetricDialog::refreshRoundCards()
             if (hasTable) {
                 round.table = new QTableWidget(round.card);
                 round.table->setColumnCount(RoundColumnCount);
-                configureTable(round.table, RoundReleaseBounceColumn);
+                configureTable(round.table);
                 round.table->setSortingEnabled(false);
                 cardLayout->addWidget(round.table);
             }
@@ -521,4 +540,5 @@ void TaskMetricDialog::fillRoundCard(RoundCard &round, int cycle)
                                             itemBit));
         }
     }
+    fitTableHeightToRows(round.table);
 }

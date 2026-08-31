@@ -42,8 +42,8 @@ typedef enum
     APP_RELAY_METRIC_COIL_POWER = 0,         /**< AMC131M02计算的线圈功率。 */
     APP_RELAY_METRIC_COIL_RESISTANCE = 1,    /**< 线圈电压除以线圈电流。 */
     APP_RELAY_METRIC_PICKUP_VOLTAGE = 2,     /**< 步进升压发生吸合时的线圈电压。 */
-    APP_RELAY_METRIC_HOLD_VOLTAGE = 3,       /**< 吸合与释放电压的区间中值。 */
-    APP_RELAY_METRIC_RELEASE_VOLTAGE = 4,    /**< 断开NMOS后触点释放时的线圈电压。 */
+    APP_RELAY_METRIC_HOLD_VOLTAGE = 3,       /**< 降压时四组仍全部保持吸合的最低线圈电压。 */
+    APP_RELAY_METRIC_RELEASE_VOLTAGE = 4,    /**< 带电降压时四组全部恢复NC的线圈电压。 */
     APP_RELAY_METRIC_CONTACT_RESISTANCE = 5, /**< 当前闭合NC或NO触点的接触电阻。 */
     APP_RELAY_METRIC_PICKUP_TIME = 6,        /**< NMOS闭合至NO首次确认闭合的时间。 */
     APP_RELAY_METRIC_RELEASE_TIME = 7,       /**< NMOS断开至NC首次确认闭合的时间。 */

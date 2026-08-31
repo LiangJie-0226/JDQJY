@@ -34,7 +34,7 @@
 // 表格列索引
 enum ColIndex {
     COL_SEQ = 0, COL_NAME, COL_VERSION, COL_DESC,
-    COL_SCOPE, COL_CREATED, COL_STATUS, COL_XML, COL_COUNT
+    COL_SCOPE, COL_LINKED_MODELS, COL_CREATED, COL_STATUS, COL_XML, COL_COUNT
 };
 
 TestCaseView::TestCaseView(TestCaseService *svc, QWidget *parent)
@@ -96,6 +96,7 @@ void TestCaseView::buildUi()
     const QStringList headers = {
         QStringLiteral("序号"), QStringLiteral("案例名称"), QStringLiteral("版本"),
         QStringLiteral("描述"), QStringLiteral("适用范围"),
+        QStringLiteral("关联型号"),
         QStringLiteral("创建时间"), QStringLiteral("状态"), QStringLiteral("XML 文件")
     };
     m_table->setColumnCount(COL_COUNT);
@@ -227,6 +228,10 @@ void TestCaseView::reload()
         put(COL_VERSION, QStringLiteral("v") + tc->version(), Qt::AlignCenter);
         put(COL_DESC,    tc->description().isEmpty() ? QStringLiteral("—") : tc->description());
         put(COL_SCOPE,   tc->scope().isEmpty() ? QStringLiteral("—") : tc->scope());
+        const QStringList linkedModels = m_svc->linkedTemplateCodes(tc->id());
+        put(COL_LINKED_MODELS, linkedModels.isEmpty()
+                                   ? QStringLiteral("未关联")
+                                   : linkedModels.join(QStringLiteral("、")));
         put(COL_CREATED, tc->createdAt().toString(QStringLiteral("yyyy-MM-dd hh:mm")));
         put(COL_STATUS, tc->status() == 1 ? QStringLiteral("启用") : QStringLiteral("禁用"), Qt::AlignCenter);
 
@@ -355,6 +360,9 @@ void TestCaseView::showCaseDetail(int id)
     root->addLayout(makeRow(QStringLiteral("版本"), QStringLiteral("v") + tc->version()));
     root->addLayout(makeRow(QStringLiteral("描述"), tc->description().isEmpty() ? QStringLiteral("—") : tc->description()));
     root->addLayout(makeRow(QStringLiteral("适用范围"), tc->scope().isEmpty() ? QStringLiteral("—") : tc->scope()));
+    const QStringList linkedModels = m_svc->linkedTemplateCodes(tc->id());
+    root->addLayout(makeRow(QStringLiteral("关联型号"), linkedModels.isEmpty()
+        ? QStringLiteral("未关联") : linkedModels.join(QStringLiteral("、"))));
     root->addLayout(makeRow(QStringLiteral("状态"), tc->status() == 1 ? QStringLiteral("启用") : QStringLiteral("禁用")));
     root->addLayout(makeRow(QStringLiteral("创建时间"), tc->createdAt().toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"))));
 

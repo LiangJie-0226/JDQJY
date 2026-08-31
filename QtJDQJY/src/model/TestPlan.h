@@ -20,7 +20,7 @@ struct TestPlan {
     QString calibTaskId;                         ///< 当前批次任务 UUID；首次执行时创建
     int     templateId    = -1;                  ///< 数据库继电器型号ID
     int     testCaseId    = -1;                  ///< 数据库测试案例ID
-    QString modelName     = "JZC32F-24DC";      ///< 数据库型号编码
+    QString modelName     = "55.34.9.024.0040"; ///< 数据库型号编码
     QString lotNumber     = "LOT-20260426";     ///< 生产批次号
     QString taskMode      = "标准检验";           ///< 数据库测试案例名称
 

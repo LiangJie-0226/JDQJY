@@ -107,10 +107,10 @@ Qt不得下发XML原文。只有`RelayTestProfileService`校验通过的动作�
 | `SET_K0` | 4 | state | 0 |
 | `SET_NMOS` | 5 | state | 0 |
 | `MEASURE_METRICS` | 6 | 0 | 0 |
-| `LOOP_STEP_VOLTAGE` | 7 | 起始电压mV | 步长mV；最高值取配置头 |
+| `LOOP_STEP_VOLTAGE` | 7 | 起始电压mV | 步长mV；最高值取配置头；先升压吸合、再保持NMOS闭合带电降压 |
 | `CAPTURE_PICKUP_VOLTAGE` | 8 | 0 | 0 |
 | `CAPTURE_RELEASE_VOLTAGE` | 9 | 0 | 0 |
-| `CALCULATE_HOLD_VOLTAGE` | 10 | 公式枚举；1为吸合/释放中值 | 0 |
+| `CALCULATE_HOLD_VOLTAGE` | 10 | 公式枚举；2为释放前最后一个四组稳定吸合电压点 | 0 |
 | `MEASURE_PICKUP` | 11 | 0 | 0 |
 | `MEASURE_RELEASE` | 12 | 0 | 0 |
 | `SAFE_FINISH` | 13 | 0 | 0 |

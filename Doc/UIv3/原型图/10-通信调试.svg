@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="Microsoft YaHei, sans-serif">
+  <rect width="1200" height="760" fill="#08111f"/>
+  <text x="24" y="28" fill="#55d8ff" font-size="13" font-weight="600">原型图 P10 · 通信日志·协议调试悬浮窗（CommunicationBinaryLogDialog，1120×680，Qt::Tool 非模态）</text>
+
+  <rect x="40" y="44" width="1120" height="680" rx="14" fill="#0d1828" stroke="#548fff" stroke-opacity="0.2"/>
+  <text x="64" y="76" fill="#ebf3ff" font-size="14" font-weight="600">通信日志 · 协议调试</text>
+
+  <!-- 心跳行 -->
+  <circle cx="330" cy="71" r="5" fill="#46d69a"/>
+  <text x="342" y="75" fill="#46d69a" font-size="12">心跳正常</text>
+  <rect x="1000" y="56" width="88" height="28" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+  <text x="1044" y="75" fill="#8ea6c7" font-size="12" text-anchor="middle">协议说明</text>
+  <rect x="1096" y="56" width="48" height="28" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.35"/>
+  <text x="1120" y="75" fill="#8ea6c7" font-size="12" text-anchor="middle">清空</text>
+
+  <!-- 页签 -->
+  <g font-size="13">
+    <rect x="64" y="94" width="100" height="32" rx="8" fill="#45d7ff" fill-opacity="0.12" stroke="#45d7ff" stroke-opacity="0.2"/>
+    <text x="114" y="115" fill="#ebf3ff" font-weight="600" text-anchor="middle">协议报文</text>
+    <rect x="172" y="94" width="100" height="32" rx="8" fill="none" stroke="#548fff" stroke-opacity="0.2"/>
+    <text x="222" y="115" fill="#8ea6c7" text-anchor="middle">连接日志</text>
+  </g>
+
+  <!-- 报文表 8列 -->
+  <g font-size="11.5">
+    <rect x="64" y="136" width="1072" height="30" fill="#ffffff" fill-opacity="0.06"/>
+    <g fill="#8ea6c7">
+      <text x="76" y="156">时间</text><text x="180" y="156">方向</text><text x="260" y="156">工位</text>
+      <text x="340" y="156">命令</text><text x="560" y="156">模式</text><text x="680" y="156">结果</text>
+      <text x="800" y="156">CRC</text><text x="920" y="156">长度</text>
+    </g>
+    <line x1="64" y1="166" x2="1136" y2="166" stroke="#548fff" stroke-opacity="0.18"/>
+    <text x="76" y="188" fill="#ebf3ff" font-family="Consolas, monospace">15:51:30.412</text>
+    <text x="180" y="188" fill="#55d8ff">Qt → MCU</text>
+    <text x="260" y="188" fill="#ebf3ff">#2</text>
+    <text x="340" y="188" fill="#ebf3ff">SET_TEST_CONFIG (0x20)</text>
+    <text x="560" y="188" fill="#ebf3ff">老化</text>
+    <text x="680" y="188" fill="#8ea6c7">—</text>
+    <text x="800" y="188" fill="#ebf3ff" font-family="Consolas, monospace">0x3A2B</text>
+    <text x="920" y="188" fill="#ebf3ff" font-family="Consolas, monospace">86 B</text>
+    <text x="76" y="214" fill="#ebf3ff" font-family="Consolas, monospace">15:51:30.487</text>
+    <text x="180" y="214" fill="#67f7b1">MCU → Qt</text>
+    <text x="260" y="214" fill="#ebf3ff">#2</text>
+    <text x="340" y="214" fill="#ebf3ff">START_TEST_ACK (0xA2)</text>
+    <text x="560" y="214" fill="#ebf3ff">老化</text>
+    <text x="680" y="214" fill="#46d69a">接受</text>
+    <text x="800" y="214" fill="#ebf3ff" font-family="Consolas, monospace">0x11C4</text>
+    <text x="920" y="214" fill="#ebf3ff" font-family="Consolas, monospace">26 B</text>
+    <text x="76" y="240" fill="#ebf3ff" font-family="Consolas, monospace">15:51:32.105</text>
+    <text x="180" y="240" fill="#67f7b1">MCU → Qt</text>
+    <text x="260" y="240" fill="#ebf3ff">#2</text>
+    <text x="340" y="240" fill="#ebf3ff">METRIC_RESULT (0x34)</text>
+    <text x="560" y="240" fill="#ebf3ff">第3轮</text>
+    <text x="680" y="240" fill="#8ea6c7">仅记录</text>
+    <text x="800" y="240" fill="#ebf3ff" font-family="Consolas, monospace">0x0F71</text>
+    <text x="920" y="240" fill="#ebf3ff" font-family="Consolas, monospace">42 B</text>
+    <line x1="64" y1="192" x2="1136" y2="192" stroke="#ffffff" stroke-opacity="0.04"/>
+    <line x1="64" y1="218" x2="1136" y2="218" stroke="#ffffff" stroke-opacity="0.04"/>
+  </g>
+
+  <!-- 字段详情 -->
+  <text x="64" y="272" fill="#55d8ff" font-size="12" font-weight="600">字段详情（选择上方报文查看）</text>
+  <g font-size="11.5">
+    <rect x="64" y="284" width="1072" height="28" fill="#ffffff" fill-opacity="0.06"/>
+    <g fill="#8ea6c7"><text x="76" y="303">偏移</text><text x="200" y="303">原始字节</text><text x="480" y="303">字段</text><text x="700" y="303">解析值</text></g>
+    <text x="76" y="328" fill="#ebf3ff" font-family="Consolas, monospace">0x00</text>
+    <text x="200" y="328" fill="#ebf3ff" font-family="Consolas, monospace">BA 02 20 00 00 FF 01 07</text>
+    <text x="480" y="328" fill="#ebf3ff">帧头 magic / version / cmd / …</text>
+    <text x="700" y="328" fill="#ebf3ff">magic=0xBA, cmd=0x20, seq=7</text>
+    <text x="76" y="352" fill="#ebf3ff" font-family="Consolas, monospace">0x3C</text>
+    <text x="200" y="352" fill="#ebf3ff" font-family="Consolas, monospace">05 00 00 00 F4 01 00 00</text>
+    <text x="480" y="352" fill="#ebf3ff">cycle_count (u16 @60)</text>
+    <text x="700" y="352" fill="#ebf3ff">5 轮 · cycle_delay_ms=500</text>
+  </g>
+
+  <!-- 原始HEX -->
+  <text x="64" y="392" fill="#55d8ff" font-size="12" font-weight="600">原始 HEX（可选择并复制）</text>
+  <rect x="64" y="404" width="1072" height="90" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+  <g fill="#8ea6c7" font-family="Consolas, monospace" font-size="11">
+    <text x="76" y="426">BA 02 20 00 00 FF 01 07 03 00 00 00 00 00 00 00 56 00 00 00 00 00 00 00</text>
+    <text x="76" y="444">…  F4 01 00 00 00 00 00 00 …  1B 00 00 00 05 00 0A 0F  2B 3A</text>
+    <text x="76" y="462" fill="#5a7194">（拖动选择任意字节段复制，便于离线回放与联调对帧）</text>
+  </g>
+
+  <!-- 底部调试发送行 -->
+  <line x1="64" y1="640" x2="1136" y2="640" stroke="#548fff" stroke-opacity="0.14"/>
+  <g font-size="12">
+    <text x="64" y="686" fill="#8ea6c7">槽位：</text>
+    <rect x="106" y="668" width="96" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="118" y="688" fill="#ebf3ff">工位#1 ▾</text>
+    <rect x="214" y="668" width="850" height="30" rx="8" fill="#08111f" stroke="#548fff" stroke-opacity="0.25"/>
+    <text x="226" y="688" fill="#5a7194" font-family="Consolas, monospace" font-size="11">HEX: BA 02 20 00 00 FF 01 07 …</text>
+    <rect x="1076" y="668" width="64" height="30" rx="8" fill="#55d8ff" fill-opacity="0.9"/>
+    <text x="1108" y="688" fill="#062033" font-size="12" font-weight="700" text-anchor="middle">发送</text>
+  </g>
+
+  <g font-size="11" fill="#8ea6c7">
+    <text x="64" y="730">页签「连接日志」：只读文本，记录服务端监听、嵌入式客户端接入/断开、心跳超时等事件（占位文本“等待服务端监听和嵌入式客户端连接……”）</text>
+  </g>
+</svg>

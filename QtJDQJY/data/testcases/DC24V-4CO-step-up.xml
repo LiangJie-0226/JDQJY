@@ -2,12 +2,12 @@
 <TCGL schemaVersion="1.0">
     <!-- Header仅用于Qt界面显示、案例检索和版本管理，不直接下发MCU。 -->
     <Header basic="继电器智能校验装置测试案例"
-            name="JZC32F-24DC步进升压测试"
-            desc="逐步提高程控电源电压，测量吸合、释放及保持电压"
-            scope="JZC32F-24DC"
+            name="DC24V四组转换触点步进升压测试"
+            desc="步进升压测量吸合电压，额定预励磁后带电降压测量保持及释放电压"
+            scope="55.34.9.024.0040,MY4N-02-DC24"
             tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/>
     <Preparation>
-        <step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/>
+        <step id="1" content="匹配Finder或OMRON DC24V四组转换触点型号并读取各自指标"/>
         <step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/>
         <step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/>
         <step id="4" content="确认4组NC闭合且NO断开"/>
@@ -30,17 +30,18 @@
         <Step order="3" code="ARM_ACQUISITION" owner="MCU" action="启动统一计时、ADC DMA和比较器边沿捕获"/>
         <Step order="4" code="SET_K0" owner="MCU" state="1" action="闭合K0"/>
         <Step order="5" code="SET_NMOS" owner="MCU" state="1" action="闭合NMOS"/>
-        <Step order="6" code="LOOP_STEP_VOLTAGE" owner="Qt" startSource="startVoltageMv" stepSource="stepVoltageMv" maxSource="maxVoltageMv" action="逐步升压直到触点稳定吸合或达到最大电压"/>
-        <Step order="7" code="CAPTURE_PICKUP_VOLTAGE" owner="MCU" action="触点由NC切换到NO时记录实际线圈电压"/>
-        <Step order="8" code="SET_NMOS" owner="MCU" state="0" action="断开NMOS，使线圈电压自然衰减"/>
-        <Step order="9" code="CAPTURE_RELEASE_VOLTAGE" owner="MCU" action="触点由NO复位到NC时记录实际线圈电压"/>
-        <Step order="10" code="CALCULATE_HOLD_VOLTAGE" owner="MCU" formula="(pickupVoltageMv+releaseVoltageMv)/2" action="计算吸合与释放电压区间中值"/>
+        <Step order="6" code="LOOP_STEP_VOLTAGE" owner="Qt+MCU" startSource="startVoltageMv" stepSource="stepVoltageMv" maxSource="maxVoltageMv" action="步进升压确认四组吸合，额定预励磁后保持NMOS闭合并步进降压"/>
+        <Step order="7" code="CAPTURE_PICKUP_VOLTAGE" owner="MCU" action="四组触点均由NC稳定切换到NO时记录实际线圈电压"/>
+        <Step order="8" code="SET_NMOS" owner="MCU" state="0" action="带电降压测量完成后断开NMOS"/>
+        <Step order="9" code="CAPTURE_RELEASE_VOLTAGE" owner="MCU" action="带电降压至四组均稳定恢复NC时记录实际线圈电压"/>
+        <Step order="10" code="CALCULATE_HOLD_VOLTAGE" owner="MCU" formula="lastStableBeforeRelease" action="记录四组触点释放前仍全部保持NO闭合的最低线圈电压"/>
         <Step order="11" code="SAFE_FINISH" owner="Qt+MCU" action="电源归零、断开K0并汇总结果"/>
     </Workflow>
     <!--
       itemBit=2、3、4分别对应吸合电压、保持电压和释放电压，也对应metricMask的bit2至bit4。
       name只供显示和数据库一致性检查；阈值及单位由Qt从数据库读取后写入0x20指标配置。
-      MCU捕获吸合和释放事件后通过METRIC_RESULT(0x34)上报，并按固定公式计算保持电压。
+      MCU确认四组吸合和释放稳态后通过METRIC_RESULT(0x34)上报；保持电压取带电降压
+      过程中四组仍全部保持NO闭合的最低实测线圈电压，不再使用区间中值。
     -->
     <!-- 正常完成、停止、超时或故障均执行：NMOS断开、程控电源归零、K0断开。 -->
     <SafetyFinalize order="NMOS_OFF,POWER_ZERO,K0_OFF"/>

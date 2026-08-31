@@ -7,6 +7,7 @@
 #include "model/MeasureRecord.h"
 #include "persist/Repository/MeasureRecordRepo.h"
 #include "persist/Repository/SubTaskRepo.h"
+#include "persist/Repository/SubTaskMetricRuleRepo.h"
 #include "util/Settings.h"
 
 #include <QDateTime>
@@ -61,6 +62,7 @@ th, td { border: 1px solid #ddd; padding: 6px; text-align: center; }
 th { background: #f2f2f2; font-weight: bold; }
 .pass { color: #27ae60; font-weight: bold; }
 .fail { color: #e74c3c; font-weight: bold; }
+.pending { color: #7f8c8d; font-weight: bold; }
 .sign { margin-top: 40px; }
 .sign-table { width: 100%; border: none; margin-top: 20px; }
 .sign-table td { border: none; text-align: left; padding: 8px 0; }
@@ -76,15 +78,27 @@ th { background: #f2f2f2; font-weight: bold; }
   <div class="section">
     <h2>一、基本信息</h2>
     <table>
-      <tr><td>任务号</td><td>{{taskNo}}</td><td>被测型号</td><td>{{modelName}}</td></tr>
+      <tr><td>任务号</td><td>{{taskNo}}</td><td>报告编号</td><td>{{reportId}}</td></tr>
+      <tr><td>当前型号</td><td>{{modelName}}</td><td>执行时型号</td><td>{{modelSnapshot}}</td></tr>
+      <tr><td>当前案例</td><td>{{testCase}}</td><td>执行时案例</td><td>{{testCaseSnapshot}}</td></tr>
       <tr><td>DUT SN</td><td>{{dutSn}}</td><td>槽位</td><td>{{slot}}</td></tr>
       <tr><td>操作员</td><td>{{operator}}</td><td>开始时间</td><td>{{startedAt}}</td></tr>
       <tr><td>结束时间</td><td>{{finishedAt}}</td><td>测试结论</td><td class="{{resultClass}}">{{overallResult}}</td></tr>
+      <tr><td>计划轮次</td><td>{{plannedCycles}}</td><td>完成轮次</td><td>{{completedCycles}}</td></tr>
+      <tr><td>合格轮次</td><td>{{passCycles}}</td><td>不合格轮次</td><td>{{failCycles}}</td></tr>
     </table>
   </div>
 
   <div class="section">
-    <h2>二、测量明细</h2>
+    <h2>二、执行时判定依据</h2>
+    <table>
+      <tr><th>指标</th><th>通道</th><th>单位</th><th>标准范围</th><th>属性</th></tr>
+      {{ruleRows}}
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>三、测量明细</h2>
     <table>
       <tr><th>指标</th><th>通道</th><th>轮次</th><th>实测值</th><th>标准范围</th><th>判定</th></tr>
       {{measureRows}}
@@ -92,7 +106,7 @@ th { background: #f2f2f2; font-weight: bold; }
   </div>
 
   <div class="section">
-    <h2>三、签章区</h2>
+    <h2>四、签章区</h2>
     <table class="sign-table">
       <tr><td>测试员：___________</td><td style="text-align:right;">日期：___________</td></tr>
       <tr><td>审核员：___________</td><td style="text-align:right;">日期：___________</td></tr>
@@ -105,14 +119,6 @@ th { background: #f2f2f2; font-weight: bold; }
 ReportService::ReportService(QObject *parent)
     : QObject(parent)
 {
-}
-
-QString ReportService::generateReportId()
-{
-    const QDateTime now = QDateTime::currentDateTime();
-    return QStringLiteral("RPT-%1-%2")
-        .arg(now.toString(QStringLiteral("yyyyMMdd-hhmmss")))
-        .arg(now.toMSecsSinceEpoch() % 1000, 3, 10, QLatin1Char('0'));
 }
 
 QString ReportService::loadTemplate()
@@ -141,6 +147,25 @@ QString ReportService::generateHtml(const QString &subTaskId)
 
     const QList<MeasureRecord> records =
         MeasureRecordRepo::findBySubTask(subTaskId);
+    const QList<SubTaskMetricRuleRow> rules =
+        SubTaskMetricRuleRepo::findBySubTask(subTaskId);
+
+    QString ruleRows;
+    if (rules.isEmpty()) {
+        ruleRows = QStringLiteral(
+            "<tr><td colspan=\"5\">旧任务未保存判定规则快照</td></tr>");
+    } else {
+        for (const SubTaskMetricRuleRow &rule : rules) {
+            ruleRows += QStringLiteral(
+                "<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td><td>%5</td></tr>")
+                            .arg(rule.itemName.toHtmlEscaped(),
+                                 rule.channel.isEmpty() ? dash() : rule.channel.toHtmlEscaped(),
+                                 rule.unit.isEmpty() ? dash() : rule.unit.toHtmlEscaped(),
+                                 rangeText(rule.minimum, rule.maximum).toHtmlEscaped(),
+                                 rule.required ? QStringLiteral("必测")
+                                               : QStringLiteral("选测"));
+        }
+    }
 
     QString measureRows;
     if (records.isEmpty()) {
@@ -177,17 +202,35 @@ QString ReportService::generateHtml(const QString &subTaskId)
         Settings::instance()->value(QStringLiteral("company/name"),
                                     QStringLiteral("某某科技有限公司"))
             .toString();
-    data[QStringLiteral("reportId")] = generateReportId();
+    data[QStringLiteral("reportId")] = row.reportNo.isEmpty()
+        ? dash() : row.reportNo.toHtmlEscaped();
     data[QStringLiteral("taskNo")] = row.taskNo.isEmpty()
-        ? dash() : row.taskNo;
-    data[QStringLiteral("modelName")] = row.relayModel.isEmpty()
-        ? dash() : row.relayModel;
+        ? dash() : row.taskNo.toHtmlEscaped();
+    const QString currentModel = QStringLiteral("%1 %2")
+        .arg(row.modelCode, row.modelName).trimmed();
+    QString executedModel = QStringLiteral("%1 %2")
+        .arg(row.modelCodeSnapshot, row.modelNameSnapshot).trimmed();
+    if (executedModel.isEmpty())
+        executedModel = row.relayModel;
+    data[QStringLiteral("modelName")] = currentModel.isEmpty()
+        ? dash() : currentModel.toHtmlEscaped();
+    data[QStringLiteral("modelSnapshot")] = executedModel.isEmpty()
+        ? dash() : executedModel.toHtmlEscaped();
+    const QString currentCase = row.testCaseName.isEmpty()
+        ? QString() : QStringLiteral("%1 v%2").arg(row.testCaseName, row.testCaseVersion);
+    const QString executedCase = row.testCaseNameSnapshot.isEmpty()
+        ? QString() : QStringLiteral("%1 v%2")
+                          .arg(row.testCaseNameSnapshot, row.testCaseVersionSnapshot);
+    data[QStringLiteral("testCase")] = currentCase.isEmpty()
+        ? dash() : currentCase.toHtmlEscaped();
+    data[QStringLiteral("testCaseSnapshot")] = executedCase.isEmpty()
+        ? dash() : executedCase.toHtmlEscaped();
     data[QStringLiteral("dutSn")] = row.relaySn.isEmpty()
-        ? dash() : row.relaySn;
+        ? dash() : row.relaySn.toHtmlEscaped();
     data[QStringLiteral("slot")] = row.slot >= 0
         ? QStringLiteral("工位#%1").arg(row.slot + 1) : dash();
     data[QStringLiteral("operator")] = row.operatorName.isEmpty()
-        ? dash() : row.operatorName;
+        ? dash() : row.operatorName.toHtmlEscaped();
     data[QStringLiteral("startedAt")] = row.startedAt.isValid()
         ? row.startedAt.toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"))
         : dash();
@@ -198,7 +241,14 @@ QString ReportService::generateHtml(const QString &subTaskId)
         ? QStringLiteral("PENDING") : row.result;
     data[QStringLiteral("resultClass")] =
         row.result == QStringLiteral("PASS")
-            ? QStringLiteral("pass") : QStringLiteral("fail");
+            ? QStringLiteral("pass")
+            : (row.result == QStringLiteral("PENDING") || row.result.isEmpty()
+                   ? QStringLiteral("pending") : QStringLiteral("fail"));
+    data[QStringLiteral("plannedCycles")] = QString::number(row.plannedCycleCount);
+    data[QStringLiteral("completedCycles")] = QString::number(row.completedCycleCount);
+    data[QStringLiteral("passCycles")] = QString::number(row.passCount);
+    data[QStringLiteral("failCycles")] = QString::number(row.failCount);
+    data[QStringLiteral("ruleRows")] = ruleRows;
     data[QStringLiteral("measureRows")] = measureRows;
 
     return renderTemplate(loadTemplate(), data);

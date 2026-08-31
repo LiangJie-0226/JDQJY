@@ -55,7 +55,7 @@ public:
     void setUpdatedAt(const QDateTime &v) { m_updatedAt = v; }
 
     // ===== 标识与分类 =====
-    /** 短型号编码，唯一业务键，如 "JZC32F-24DC" */
+    /** 短型号编码，唯一业务键，如 "55.34.9.024.0040" */
     const QString &code() const { return m_code; }
     void setCode(const QString &v) { m_code = v; }
 

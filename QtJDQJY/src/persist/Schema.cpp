@@ -1,25 +1,24 @@
 /**
  * @file Schema.cpp
- * @brief 数据库结构定义与迁移实现。
+ * @brief 数据库结构初始化实现。
  *
  * DDL 维护在 db/schema.sql（嵌入资源 :/db/schema.sql）。
  * 种子数据维护在 db/seed.sql（嵌入资源 :/db/seed.sql）。
- * 修改表结构/种子数据优先编辑对应 SQL 文件；所有建表语句使用 IF NOT EXISTS。
- * 对已有数据库无法由 IF NOT EXISTS 覆盖的列变更，由本文件按照 user_version
- * 执行显式迁移，并在同一事务中完成建表、迁移和种子数据初始化。
+ * 开发阶段不维护旧结构升级脚本：发现数据库结构不兼容时，直接删除开发库，
+ * 再由当前 schema.sql 与 seed.sql 完整重建。
  */
 #include "Schema.h"
 #include "Database.h"
 #include "TransactionGuard.h"
 #include "util/Logger.h"
+#include <QCryptographicHash>
 #include <QFile>
-#include <QPair>
 #include <QSqlError>
 #include <QSqlQuery>
 
 namespace {
 
-constexpr int kCurrentSchemaVersion = 5;
+constexpr int kCurrentSchemaVersion = 6;
 
 bool executeChecked(Database *db, const QString &sql, QString *error)
 {
@@ -79,6 +78,30 @@ int schemaVersion(Database *db, QString *error)
     return query.value(0).toInt();
 }
 
+QString currentDatabaseSignature()
+{
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    const QStringList resources {
+        QStringLiteral(":/db/schema.sql"),
+        QStringLiteral(":/db/seed.sql")
+    };
+    for (const QString &resource : resources) {
+        QFile file(resource);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        hash.addData(file.readAll());
+        hash.addData("\n--RESOURCE--\n");
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+QString storedDatabaseSignature(Database *db)
+{
+    QSqlQuery query = db->exec(
+        QStringLiteral("SELECT signature FROM dev_schema_meta WHERE id=1"));
+    return query.next() ? query.value(0).toString() : QString();
+}
+
 } // namespace
 
 /** @brief 从 Qt 资源文件加载 SQL 脚本：先去除 -- 注释，再按分号切分为独立语句。 */
@@ -133,12 +156,10 @@ QStringList Schema::seedStatements()
 }
 
 /**
- * @brief 打开数据库并依次执行：旧结构迁移 → 幂等建表 → 种子数据插入。
+ * @brief 打开数据库并保证当前开发结构就绪。
  *
- * 迁移规则：
- *   ① system_config 缺少 editable 列          → ALTER TABLE 追加并保留原数据
- *   ② template_item 仍含 relay_template_id 列 → 备份旧表后重建不兼容关系表
- *   ③ sub_task / measure_record 新增 slot 列  → ALTER TABLE 幂等追加
+ * 空数据库直接建表；已有数据库若版本或关键结构与当前代码不一致，则删除该
+ * 开发数据库及其 WAL/SHM 辅助文件，并按当前 SQL 资源重建，不迁移旧数据。
  *
  * @param dbPath 数据库文件完整路径。
  * @param error  输出参数，出错时填入错误信息（可为 nullptr）。
@@ -152,75 +173,65 @@ bool Schema::ensureInitialized(const QString &dbPath, QString *error)
         return false;
     }
 
+    const int storedMarker = schemaVersion(db, error);
+    if (storedMarker < 0) {
+        return false;
+    }
+
+    const QString currentSignature = currentDatabaseSignature();
+    if (currentSignature.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("无法读取当前数据库SQL资源，不能初始化开发库");
+        return false;
+    }
+
+    const bool hasApplicationSchema =
+        tableExists(db, QStringLiteral("sub_task"), error)
+        || tableExists(db, QStringLiteral("relay_template"), error);
+    const bool currentStructure = hasApplicationSchema
+        && tableExists(db, QStringLiteral("dev_schema_meta"), error)
+        && storedDatabaseSignature(db) == currentSignature
+        && tableExists(db, QStringLiteral("sub_task_metric_rule"), error)
+        && columnExists(db, QStringLiteral("sub_task"),
+                        QStringLiteral("report_no"), error)
+        && columnExists(db, QStringLiteral("sub_task"),
+                        QStringLiteral("relay_template_id"), error)
+        && columnExists(db, QStringLiteral("sub_task"),
+                        QStringLiteral("planned_cycle_count"), error);
+
+    bool rebuilt = false;
+    if (hasApplicationSchema && !currentStructure) {
+        if (dbPath.trimmed().isEmpty()) {
+            if (error)
+                *error = QStringLiteral("开发库结构不兼容，但数据库路径为空，无法重建");
+            return false;
+        }
+        db->close();
+        const QStringList filesToRemove {
+            dbPath,
+            dbPath + QStringLiteral("-wal"),
+            dbPath + QStringLiteral("-shm")
+        };
+        for (const QString &path : filesToRemove) {
+            if (QFile::exists(path) && !QFile::remove(path)) {
+                if (error)
+                    *error = QStringLiteral("无法覆盖开发数据库文件：%1").arg(path);
+                return false;
+            }
+        }
+        if (!db->open(dbPath)) {
+            if (error)
+                *error = db->lastError();
+            return false;
+        }
+        rebuilt = true;
+    }
+
     TransactionGuard transaction(db);
     if (!transaction) {
         if (error)
             *error = db->lastError();
         return false;
-    }
-
-    const int oldVersion = schemaVersion(db, error);
-    if (oldVersion < 0) {
-        transaction.rollback();
-        return false;
-    }
-
-    // 旧配置表只追加 editable 列，保留用户已有配置值。
-    if (tableExists(db, QStringLiteral("system_config"), error)
-        && !columnExists(db, QStringLiteral("system_config"),
-                         QStringLiteral("editable"), error)) {
-        if (!executeChecked(
-                db,
-                QStringLiteral(
-                    "ALTER TABLE system_config ADD COLUMN editable INTEGER DEFAULT 1"),
-                error)) {
-            transaction.rollback();
-            return false;
-        }
-        Logger::info("Schema", "system_config 已追加 editable 列");
-    }
-
-    // 旧指标表与当前结构不兼容时，先生成可恢复备份，再重建关系表。
-    if (tableExists(db, QStringLiteral("template_item"), error)
-        && columnExists(db, QStringLiteral("template_item"),
-                        QStringLiteral("relay_template_id"), error)) {
-        const QStringList backupAndResetStatements {
-            QStringLiteral("CREATE TABLE IF NOT EXISTS legacy_template_item_backup AS SELECT * FROM template_item"),
-            QStringLiteral("CREATE TABLE IF NOT EXISTS legacy_relay_template_backup AS SELECT * FROM relay_template"),
-            QStringLiteral("DROP TABLE IF EXISTS measure_record"),
-            QStringLiteral("DROP TABLE IF EXISTS template_case_item_link"),
-            QStringLiteral("DROP TABLE IF EXISTS template_case_link"),
-            QStringLiteral("DROP TABLE IF EXISTS template_item_link"),
-            QStringLiteral("DROP TABLE IF EXISTS template_item"),
-            QStringLiteral("DROP TABLE IF EXISTS relay_template")
-        };
-        for (const QString &sql : backupAndResetStatements) {
-            if (!executeChecked(db, sql, error)) {
-                transaction.rollback();
-                return false;
-            }
-        }
-        Logger::info("Schema", "旧指标结构已备份到 legacy_*_backup 表后重建");
-    }
-
-    // V5：历史/报告页迁移到 calib_task / sub_task / measure_record。
-    // 按产品决策直接重建数据库结构，不保留旧 test_session / test_result 数据。
-    const QStringList legacySessionTables {
-        QStringLiteral("test_result"),
-        QStringLiteral("test_session")
-    };
-    for (const QString &table : legacySessionTables) {
-        if (!tableExists(db, table, error))
-            continue;
-        if (!executeChecked(db,
-                            QStringLiteral("DROP TABLE IF EXISTS %1").arg(table),
-                            error)) {
-            transaction.rollback();
-            return false;
-        }
-        Logger::info("Schema",
-                     QStringLiteral("旧历史表 %1 已直接删除（不备份）")
-                         .arg(table));
     }
 
     for (const QString &sql : createStatements()) {
@@ -230,58 +241,22 @@ bool Schema::ensureInitialized(const QString &dbPath, QString *error)
         }
     }
 
-    // 新数据库建表完成后，再对已有旧表追加槽位列。
-    const QList<QPair<QString, QString>> slotMigrations {
-        {QStringLiteral("sub_task"),
-         QStringLiteral("ALTER TABLE sub_task ADD COLUMN slot INTEGER DEFAULT -1")},
-        {QStringLiteral("measure_record"),
-         QStringLiteral("ALTER TABLE measure_record ADD COLUMN slot INTEGER DEFAULT -1")}
-    };
-    for (const auto &migration : slotMigrations) {
-        if (!columnExists(db, migration.first, QStringLiteral("slot"), error)) {
-            if (!executeChecked(db, migration.second, error)) {
-                transaction.rollback();
-                return false;
-            }
-            Logger::info("Schema",
-                         QStringLiteral("%1 已追加 slot 列").arg(migration.first));
-        }
-    }
-
-    // V3：补充协议任务号以及异步指标结果关联字段。
-    const QList<QPair<QString, QString>> resultMigrations {
-        {QStringLiteral("sub_task.protocol_task_id"),
-         QStringLiteral("ALTER TABLE sub_task ADD COLUMN protocol_task_id INTEGER DEFAULT 0")},
-        {QStringLiteral("measure_record.item_bit"),
-         QStringLiteral("ALTER TABLE measure_record ADD COLUMN item_bit INTEGER DEFAULT -1")},
-        {QStringLiteral("measure_record.channel"),
-         QStringLiteral("ALTER TABLE measure_record ADD COLUMN channel TEXT NOT NULL DEFAULT ''")},
-        {QStringLiteral("measure_record.valid"),
-         QStringLiteral("ALTER TABLE measure_record ADD COLUMN valid INTEGER DEFAULT 1")},
-        {QStringLiteral("measure_record.timestamp_us"),
-         QStringLiteral("ALTER TABLE measure_record ADD COLUMN timestamp_us INTEGER DEFAULT 0")},
-        {QStringLiteral("measure_record.fault_flags"),
-         QStringLiteral("ALTER TABLE measure_record ADD COLUMN fault_flags INTEGER DEFAULT 0")}
-    };
-    for (const auto &migration : resultMigrations) {
-        const QStringList parts = migration.first.split(QLatin1Char('.'));
-        if (parts.size() != 2)
-            continue;
-        if (!columnExists(db, parts.at(0), parts.at(1), error)) {
-            if (!executeChecked(db, migration.second, error)) {
-                transaction.rollback();
-                return false;
-            }
-            Logger::info("Schema",
-                         QStringLiteral("%1 已追加").arg(migration.first));
-        }
-    }
-
     for (const QString &sql : seedStatements()) {
         if (!executeChecked(db, sql, error)) {
             transaction.rollback();
             return false;
         }
+    }
+
+    if (!executeChecked(
+            db,
+            QStringLiteral(
+                "INSERT INTO dev_schema_meta(id,signature) VALUES(1,'%1') "
+                "ON CONFLICT(id) DO UPDATE SET signature=excluded.signature")
+                .arg(currentSignature),
+            error)) {
+        transaction.rollback();
+        return false;
     }
 
     if (!executeChecked(
@@ -297,9 +272,9 @@ bool Schema::ensureInitialized(const QString &dbPath, QString *error)
         return false;
     }
 
-    Logger::info("Schema",
-                 QStringLiteral("数据库结构版本 %1 -> %2，初始化完成")
-                     .arg(oldVersion)
-                     .arg(kCurrentSchemaVersion));
+    Logger::info("Schema", rebuilt
+        ? QStringLiteral("检测到开发库结构变化，已覆盖重建当前数据库")
+        : QStringLiteral("数据库当前结构初始化完成（标识=%1）")
+              .arg(kCurrentSchemaVersion));
     return true;
 }

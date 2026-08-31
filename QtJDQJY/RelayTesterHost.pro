@@ -35,6 +35,7 @@ SOURCES += \
     src/persist/Repository/CalibTaskRepo.cpp \
     src/persist/Repository/MeasureRecordRepo.cpp \
     src/persist/Repository/SubTaskRepo.cpp \
+    src/persist/Repository/SubTaskMetricRuleRepo.cpp \
     src/persist/Repository/SystemConfigAuditRepo.cpp \
     src/persist/Repository/SystemConfigRepo.cpp \
     src/persist/Repository/TemplateRepo.cpp \
@@ -100,6 +101,7 @@ HEADERS += \
     src/persist/Repository/CalibTaskRepo.h \
     src/persist/Repository/MeasureRecordRepo.h \
     src/persist/Repository/SubTaskRepo.h \
+    src/persist/Repository/SubTaskMetricRuleRepo.h \
     src/persist/Repository/SystemConfigAuditRepo.h \
     src/persist/Repository/SystemConfigRepo.h \
     src/persist/Repository/TemplateRepo.h \

@@ -7,6 +7,7 @@
 
 #include "model/TemplateCaseMetricSelection.h"
 #include <QList>
+#include <QStringList>
 
 /** @brief 专门访问 template_case_link 与 template_case_item_link。 */
 class TemplateCaseLinkRepo final
@@ -14,6 +15,8 @@ class TemplateCaseLinkRepo final
 public:
     /** @brief 查询型号已经关联的测试案例主键。 */
     static QList<int> findCaseIds(int templateId);
+    /** @brief 查询当前关联指定案例的型号编码，供案例页只读展示。 */
+    static QStringList findTemplateCodesForCase(int caseId);
 
     /** @brief 在一个事务内全量替换型号与测试案例的关联。 */
     static bool replaceCaseIds(int templateId, const QList<int> &caseIds);

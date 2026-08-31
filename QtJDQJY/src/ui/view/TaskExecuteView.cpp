@@ -236,7 +236,7 @@ void TaskExecuteView::buildUi()
 
     auto *titleColumn = new QVBoxLayout();
     titleColumn->setSpacing(1);
-    m_currentTitle = new QLabel(QStringLiteral("JZC32F-24DC"), headline);
+    m_currentTitle = new QLabel(QStringLiteral("55.34.9.024.0040"), headline);
     m_currentTitle->setObjectName(QStringLiteral("WorkstationCurrentTitle"));
     m_currentSubtitle = new QLabel(QStringLiteral("DC24V · 4组转换触点 · 样品编号 20260807-001"), headline);
     m_currentSubtitle->setObjectName(QStringLiteral("WorkstationCurrentSub"));
@@ -293,6 +293,14 @@ void TaskExecuteView::buildCards()
                 this, &TaskExecuteView::handleRelayTypeChanged);
         connect(card, &RelayWorkstationCard::testPlanChanged,
                 this, &TaskExecuteView::handleTestPlanChanged);
+        connect(card, &RelayWorkstationCard::reportRequested,
+                this, [this](int slot) {
+            if (slot < 0 || slot >= m_slotContexts.size())
+                return;
+            const QString subTaskId = m_slotContexts.at(slot).lastReportSubTaskId;
+            if (!subTaskId.isEmpty())
+                emit reportRequested(subTaskId);
+        });
     }
 
     // 型号目录加载前全部显示未识别，数据库加载完成后只初始化第一个工位。
@@ -396,12 +404,22 @@ void TaskExecuteView::handleTestPlanChanged(int slot, const QString &caseName)
  *===========================================================================*/
 
 /**
- * @brief 从数据库重新加载所有可执行的继电器型号及其关联案例。
+ * @brief 从数据库重新加载所有启用的继电器型号及其关联案例。
  *
  * 加载完成后只自动识别第一个工位，其余工位保持“未识别”占位状态。
  */
 void TaskExecuteView::reloadCatalog()
 {
+    QStringList previousModels;
+    QStringList previousCases;
+    QList<bool> recognized;
+    for (RelayWorkstationCard *card : std::as_const(m_cards)) {
+        previousModels.append(card->selectedModel());
+        previousCases.append(card->selectedPlan());
+        recognized.append(card->isRecognized());
+    }
+    const int previousCurrentSlot = m_currentSlot;
+
     QString error;
     m_catalog = m_profileService ? m_profileService->catalog(&error)
                                  : QList<RelayModelOption>{};
@@ -419,15 +437,43 @@ void TaskExecuteView::reloadCatalog()
         m_cards[0]->setRecognized(false);
         m_currentTitle->setText(QStringLiteral("未配置"));
         m_currentSubtitle->setText(error.isEmpty()
-            ? QStringLiteral("型号库没有可执行配置") : error);
+            ? QStringLiteral("型号库中没有启用的继电器型号") : error);
         return;
     }
 
-    applyModelOption(m_catalog.first());
-    for (int index = 1; index < m_cards.size(); ++index)
-        m_cards[index]->setRecognized(false);
-    m_currentSlot = 0;
-    selectSlot(0);
+    const bool hadRecognizedCard = std::any_of(recognized.cbegin(), recognized.cend(),
+                                               [](bool value) { return value; });
+    if (!hadRecognizedCard) {
+        m_currentSlot = 0;
+        applyModelOption(m_catalog.first());
+        for (int index = 1; index < m_cards.size(); ++index)
+            m_cards[index]->setRecognized(false);
+        selectSlot(0);
+        return;
+    }
+
+    for (int index = 0; index < m_cards.size(); ++index) {
+        if (!recognized.value(index))
+            continue;
+        SlotExecutionContext &context = m_slotContexts[index];
+        if (context.running || context.startPending) {
+            continue;
+        }
+        context.subTaskId.clear();
+        m_currentSlot = index;
+        const QString preferredModel = previousModels.value(index);
+        auto modelIt = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
+            [&preferredModel](const RelayModelOption &option) {
+                return option.code == preferredModel;
+            });
+        if (modelIt == m_catalog.cend())
+            modelIt = m_catalog.cbegin();
+        applyModelOption(*modelIt);
+        m_cards[index]->setSelectedPlan(previousCases.value(index));
+        resolveCurrentSelection();
+    }
+    m_currentSlot = qBound(0, previousCurrentSlot, m_cards.size() - 1);
+    selectSlot(m_currentSlot);
 }
 
 /**
@@ -441,11 +487,12 @@ void TaskExecuteView::applyModelOption(const RelayModelOption &option)
         caseNames.append(testCase.name);
 
     RelayWorkstationCard *card = m_cards[m_currentSlot];
+    card->setReportAvailable(!currentContext().lastReportSubTaskId.isEmpty());
     const QString sample = card->sampleCode().isEmpty()
         ? QStringLiteral("20260807-001") : card->sampleCode();
     card->setRelay(option.code, option.voltageText, option.coilText, sample, caseNames);
     SlotExecutionContext &context = currentContext();
-    context.plan.calibTaskId.clear();
+    context.plan = TestPlan{};
     context.plan.templateId = option.id;
     context.plan.modelName = option.code;
     context.plan.endVoltage = option.ratedVoltage;
@@ -468,8 +515,24 @@ bool TaskExecuteView::resolveCurrentSelection()
             return option.code == m_cards[m_currentSlot]->selectedModel();
         });
     if (modelIt == m_catalog.cend()) {
+        m_cards[m_currentSlot]->setProfileSummary(
+            QStringLiteral("型号选择无效"),
+            QStringLiteral("请重新从型号库选择型号"),
+            QStringLiteral("指标：—"));
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
                                          QStringLiteral("配置失败"));
+        refreshActionButton();
+        return false;
+    }
+
+    if (modelIt->cases.isEmpty()) {
+        m_cards[m_currentSlot]->setProfileSummary(
+            QStringLiteral("未关联测试案例"),
+            QStringLiteral("请在型号管理中为该型号关联启用案例"),
+            QStringLiteral("指标：—"));
+        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
+                                         QStringLiteral("配置待完善"));
+        refreshActionButton();
         return false;
     }
 
@@ -479,8 +542,13 @@ bool TaskExecuteView::resolveCurrentSelection()
             return option.name == caseName;
         });
     if (caseIt == modelIt->cases.cend()) {
+        m_cards[m_currentSlot]->setProfileSummary(
+            QStringLiteral("案例选择无效"),
+            QStringLiteral("请重新选择该型号关联的测试案例"),
+            QStringLiteral("指标：—"));
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
                                          QStringLiteral("配置失败"));
+        refreshActionButton();
         return false;
     }
 
@@ -488,8 +556,12 @@ bool TaskExecuteView::resolveCurrentSelection()
     RelayTestProfile resolved;
     if (!m_profileService
         || !m_profileService->resolve(modelIt->id, caseIt->id, &resolved, &error)) {
+        const QString detail = error.trimmed().isEmpty()
+            ? QStringLiteral("配置解析失败，未返回详细原因") : error.trimmed();
+        qWarning().noquote() << QStringLiteral("[实验工作台] 型号=%1 案例=%2 配置无效：%3")
+                                   .arg(modelIt->code, caseIt->name, detail);
         m_cards[m_currentSlot]->setProfileSummary(
-            QStringLiteral("配置无效"), QStringLiteral("—"), QStringLiteral("指标：—"));
+            QStringLiteral("配置无效"), detail, QStringLiteral("指标：—"));
         m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
                                          QStringLiteral("配置失败"));
         m_actionButton->setEnabled(false);
@@ -837,6 +909,8 @@ void TaskExecuteView::onTestStarted(int slot,
     context.protocolTaskId = protocolTaskId;
     context.plan.calibTaskId = calibTaskId;
     context.subTaskId = subTaskId;
+    context.lastReportSubTaskId = subTaskId;
+    m_cards[slot]->setReportAvailable(false);
     m_cards[slot]->setSelectionEnabled(false);
     if (slot == m_currentSlot)
         refreshActionButton();
@@ -916,6 +990,7 @@ void TaskExecuteView::onTestFinished(int slot,
                                   ? QStringLiteral("本次任务无超限指标")
                                   : QStringLiteral("超限指标：%1")
                                         .arg(failNames.join(QStringLiteral("、"))));
+    m_cards[slot]->setReportAvailable(!context.lastReportSubTaskId.isEmpty());
     if (slot == m_currentSlot)
         refreshActionButton();
 }

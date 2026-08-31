@@ -23,6 +23,17 @@ QList<int> TemplateCaseLinkRepo::findCaseIds(int templateId)
         [](const QSqlQuery &query) { return query.value(0).toInt(); });
 }
 
+QStringList TemplateCaseLinkRepo::findTemplateCodesForCase(int caseId)
+{
+    return DaoHelper::queryRows(
+        Database::instance(),
+        "SELECT rt.code FROM template_case_link AS l"
+        " JOIN relay_template AS rt ON rt.relay_template_id=l.relay_template_id"
+        " WHERE l.test_case_id=? ORDER BY rt.code",
+        QVariantList{caseId},
+        [](const QSqlQuery &query) { return query.value(0).toString(); });
+}
+
 bool TemplateCaseLinkRepo::replaceCaseIds(
     int templateId, const QList<int> &caseIds)
 {

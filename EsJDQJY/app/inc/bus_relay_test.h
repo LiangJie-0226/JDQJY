@@ -84,6 +84,8 @@
 #define BUS_RELAY_PLAN_CRC_SIZE                    4U
 /** @brief 固件允许保存的最大计划步骤数。 */
 #define BUS_RELAY_PLAN_MAX_STEP_COUNT               32U
+/** @brief 保持电压公式枚举：带电降压释放前最后一个四组稳定吸合点。 */
+#define BUS_RELAY_HOLD_FORMULA_LAST_STABLE           2U
 /** @brief VALIDATE_CONFIG ACK固定负载长度。 */
 #define BUS_RELAY_VALIDATE_ACK_PAYLOAD_SIZE          16U
 

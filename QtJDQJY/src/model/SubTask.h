@@ -34,10 +34,31 @@ public:
     /** @brief 设置所属批次ID。 @param v 已落库的calib_task主键。 */
     void setCalibTaskId(const QString &v) { m_calibTaskId = v; }
 
+    /** @brief 固定报告编号。 */
+    const QString &reportNo() const { return m_reportNo; }
+    /** @brief 设置固定报告编号。 */
+    void setReportNo(const QString &v) { m_reportNo = v; }
+
+    /** @brief 本子任务实际使用的型号主键。 */
+    int relayTemplateId() const { return m_relayTemplateId; }
+    /** @brief 设置型号主键。 */
+    void setRelayTemplateId(int v) { m_relayTemplateId = v; }
+
     /** @brief 关联的测试案例主键。 */
     int testCaseId() const { return m_testCaseId; }
     /** @brief 设置关联测试案例主键。 @param v 案例主键。 */
     void setTestCaseId(int v) { m_testCaseId = v; }
+
+    const QString &modelCodeSnapshot() const { return m_modelCodeSnapshot; }
+    void setModelCodeSnapshot(const QString &v) { m_modelCodeSnapshot = v; }
+    const QString &modelNameSnapshot() const { return m_modelNameSnapshot; }
+    void setModelNameSnapshot(const QString &v) { m_modelNameSnapshot = v; }
+    const QString &testCaseNameSnapshot() const { return m_testCaseNameSnapshot; }
+    void setTestCaseNameSnapshot(const QString &v) { m_testCaseNameSnapshot = v; }
+    const QString &testCaseVersionSnapshot() const { return m_testCaseVersionSnapshot; }
+    void setTestCaseVersionSnapshot(const QString &v) { m_testCaseVersionSnapshot = v; }
+    int plannedCycleCount() const { return m_plannedCycleCount; }
+    void setPlannedCycleCount(int v) { m_plannedCycleCount = v; }
 
     /** @brief 当前任务使用的BACP 32位任务流水号。 */
     quint32 protocolTaskId() const { return m_protocolTaskId; }
@@ -107,7 +128,14 @@ public:
 private:
     QString  m_id;                  ///< 子任务 UUID（主键）。
     QString  m_calibTaskId;         ///< 关联的校准/批次任务 ID。
+    QString  m_reportNo;            ///< 创建后固定不变的报告编号。
+    int      m_relayTemplateId = -1;///< 本子任务实际型号主键。
     int      m_testCaseId = -1;     ///< 关联测试案例主键；-1 表示未关联。
+    QString  m_modelCodeSnapshot;    ///< 执行时型号编码。
+    QString  m_modelNameSnapshot;    ///< 执行时型号名称。
+    QString  m_testCaseNameSnapshot; ///< 执行时案例名称。
+    QString  m_testCaseVersionSnapshot; ///< 执行时案例版本。
+    int      m_plannedCycleCount = 1;///< 计划轮次数。
     quint32  m_protocolTaskId = 0U; ///< BACP任务流水号；0表示尚未下发。
     QString  m_relaySn;             ///< 被测继电器出厂序列号。
     int      m_slot = -1;           ///< 0 基槽位（对应板卡 ID-1）；-1 表示未分配。

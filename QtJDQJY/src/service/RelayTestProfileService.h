@@ -25,15 +25,15 @@ public:
 
     /**
      * @brief 查询所有启用型号及其已关联的启用案例。
-     * @param error 查询失败或配置不完整时的说明，可为空。
-     * @return 型号选项列表（仅含有关联启用案例的型号）
+     * @param error 型号库为空时的说明，可为空。
+     * @return 全部启用型号；尚未关联案例的型号其cases为空。
      */
     QList<RelayModelOption> catalog(QString *error = nullptr) const;
 
     /**
      * @brief 解析指定型号和案例，生成启动任务所需的完整配置快照。
      * @param templateId 继电器型号 ID
-     * @param testCaseId 测试案例 ID（必须已关联到该型号）
+     * @param testCaseId 测试案例 ID（必须已关联且案例scope包含该型号编码）
      * @param profile [out] 输出的任务配置快照
      * @param error [out] 失败原因说明，可为空
      * @return 配置合法返回true；失败时不会留下半完整快照。

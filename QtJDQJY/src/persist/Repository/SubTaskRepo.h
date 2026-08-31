@@ -20,12 +20,27 @@ struct SubTaskHistoryRow
 {
     QString subTaskId;          ///< sub_task UUID。
     QString calibTaskId;        ///< 所属批次 calib_task UUID。
+    QString reportNo;           ///< 固定报告编号。
     QString taskNo;             ///< calib_task 人读任务号。
     QString relayModel;         ///< calib_task 型号快照。
+    int relayTemplateId = -1;   ///< 当前型号主键。
+    QString modelCode;          ///< 当前型号编码，删除后回退快照。
+    QString modelName;          ///< 当前型号名称，删除后回退快照。
+    QString modelCodeSnapshot;  ///< 执行时型号编码。
+    QString modelNameSnapshot;  ///< 执行时型号名称。
+    int testCaseId = -1;        ///< 当前案例主键。
+    QString testCaseName;       ///< 当前案例名称，删除后回退快照。
+    QString testCaseVersion;    ///< 当前案例版本，删除后回退快照。
+    QString testCaseNameSnapshot;    ///< 执行时案例名称。
+    QString testCaseVersionSnapshot; ///< 执行时案例版本。
     QString operatorName;       ///< calib_task 操作员。
     QString relaySn;            ///< sub_task 被测继电器序列号。
     int slot = -1;              ///< 0 基槽位。
     QString result;             ///< PENDING / PASS / FAIL / ABORTED。
+    int plannedCycleCount = 1;  ///< 计划轮次数。
+    int completedCycleCount = 0;///< 实际完成轮次数。
+    int passCount = 0;          ///< 合格轮次数。
+    int failCount = 0;          ///< 不合格轮次数。
     QDateTime startedAt;
     QDateTime finishedAt;
 };
@@ -72,6 +87,9 @@ public:
     static QList<SubTaskHistoryRow> findHistoryPage(
         const QString &relaySn,
         const QString &taskNo,
+        const QString &reportNo,
+        const QString &modelKeyword,
+        const QString &testCaseKeyword,
         const QDateTime &from,
         const QDateTime &to,
         const QString &result,
@@ -82,6 +100,9 @@ public:
     static int countHistory(
         const QString &relaySn,
         const QString &taskNo,
+        const QString &reportNo,
+        const QString &modelKeyword,
+        const QString &testCaseKeyword,
         const QDateTime &from,
         const QDateTime &to,
         const QString &result);

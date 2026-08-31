@@ -10,6 +10,13 @@
 --   多态流转（PENDING/RUNNING/COMPLETED/ABORTED）→ TEXT
 -- ============================================================
 
+-- 开发库SQL资源指纹。Schema.cpp 比较 schema.sql + seed.sql 内容，
+-- 任一资源变化时直接覆盖重建开发数据库，不执行版本升级迁移。
+CREATE TABLE IF NOT EXISTS dev_schema_meta (
+    id        INTEGER PRIMARY KEY CHECK (id = 1),
+    signature TEXT NOT NULL
+);
+
 -- ============================================================
 -- 设备表（记录校验装置硬件信息）
 -- ============================================================
@@ -47,7 +54,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_user_username ON user(username);
 -- ============================================================
 CREATE TABLE IF NOT EXISTS relay_template (
     relay_template_id INTEGER  PRIMARY KEY AUTOINCREMENT,
-    code              TEXT     NOT NULL UNIQUE,        -- 型号编码，如 JZC32F-24DC
+    code              TEXT     NOT NULL UNIQUE,        -- 型号编码，如 55.34.9.024.0040
     model_name        TEXT     NOT NULL,               -- 型号全称
     voltage_type      TEXT     DEFAULT 'DC24V',        -- DC24V / DC110V / AC220V 等
     coil_voltage      TEXT     DEFAULT '',             -- 兼容旧字段的自由文本电压描述
@@ -208,7 +215,14 @@ CREATE INDEX IF NOT EXISTS idx_calib_task_template ON calib_task(relay_template_
 CREATE TABLE IF NOT EXISTS sub_task (
     sub_task_id   TEXT     PRIMARY KEY,                -- UUID
     calib_task_id TEXT     NOT NULL,                   -- 关联 calib_task.calib_task_id
+    report_no     TEXT     NOT NULL DEFAULT '',        -- 固定报告编号
+    relay_template_id INTEGER,                         -- 本只继电器实际采用的型号
     test_case_id  INTEGER,                             -- 覆盖父任务测试案例（NULL=沿用父任务）
+    model_code_snap TEXT NOT NULL DEFAULT '',          -- 执行时型号编码快照
+    model_name_snap TEXT NOT NULL DEFAULT '',          -- 执行时型号名称快照
+    test_case_name_snap TEXT NOT NULL DEFAULT '',      -- 执行时案例名称快照
+    test_case_version_snap TEXT NOT NULL DEFAULT '',   -- 执行时案例版本快照
+    planned_cycle_count INTEGER DEFAULT 1,             -- 计划执行轮次数
     protocol_task_id INTEGER DEFAULT 0,                -- BACP 32位任务流水号，用于结果关联
     relay_sn      TEXT,                                -- 继电器铭牌序号
     slot          INTEGER  DEFAULT -1,                 -- 槽位（0基，对应板卡ID-1；-1=未绑定）
@@ -222,6 +236,8 @@ CREATE TABLE IF NOT EXISTS sub_task (
     created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (calib_task_id)
         REFERENCES calib_task(calib_task_id)   ON DELETE CASCADE,
+    FOREIGN KEY (relay_template_id)
+        REFERENCES relay_template(relay_template_id) ON DELETE SET NULL,
     FOREIGN KEY (test_case_id)
         REFERENCES test_case(test_case_id)     ON DELETE SET NULL
 );
@@ -229,6 +245,33 @@ CREATE TABLE IF NOT EXISTS sub_task (
 CREATE INDEX IF NOT EXISTS idx_sub_task_task   ON sub_task(calib_task_id);
 CREATE INDEX IF NOT EXISTS idx_sub_task_result ON sub_task(result);
 CREATE INDEX IF NOT EXISTS idx_sub_task_slot   ON sub_task(slot);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sub_task_report_no ON sub_task(report_no);
+
+-- ============================================================
+-- 子任务判定规则快照
+--
+-- 保存任务创建时实际参与判定的规则。型号标准后续变更时，历史报告仍能
+-- 解释当时结论；当前型号/案例资料仍通过 sub_task 上的外键查询。
+-- ============================================================
+CREATE TABLE IF NOT EXISTS sub_task_metric_rule (
+    rule_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    sub_task_id   TEXT NOT NULL,
+    template_link_id INTEGER,
+    item_bit      INTEGER NOT NULL,
+    item_name     TEXT NOT NULL,
+    channel       TEXT NOT NULL DEFAULT '',
+    unit          TEXT NOT NULL DEFAULT '',
+    std_min_snap  REAL,
+    std_max_snap  REAL,
+    required      INTEGER NOT NULL DEFAULT 0,
+    created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (sub_task_id)
+        REFERENCES sub_task(sub_task_id) ON DELETE CASCADE,
+    UNIQUE (sub_task_id, item_bit, channel)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sub_task_metric_rule_sub
+    ON sub_task_metric_rule(sub_task_id);
 
 -- ============================================================
 -- 测量记录表（子任务每轮次每测试项的实测值）

@@ -61,11 +61,21 @@ int main(int argc, char *argv[])
     if (!expect(scalarInt(database, QStringLiteral("PRAGMA foreign_keys")) == 1,
                 QStringLiteral("外键约束未启用")))
         return 4;
-    if (!expect(scalarInt(database, QStringLiteral("PRAGMA user_version")) == 5,
-                QStringLiteral("数据库版本不是5")))
+    if (!expect(scalarInt(database, QStringLiteral("PRAGMA user_version")) == 6,
+                QStringLiteral("数据库版本不是6")))
         return 5;
     if (!expect(scalarInt(database, QStringLiteral("SELECT COUNT(*) FROM template_item")) == 12,
                 QStringLiteral("指标字典应包含bit0~bit11共12项")))
+        return 6;
+
+    const int relayTemplateId = scalarInt(
+        database,
+        QStringLiteral("SELECT relay_template_id FROM relay_template ORDER BY relay_template_id LIMIT 1"));
+    const int testCaseId = scalarInt(
+        database,
+        QStringLiteral("SELECT test_case_id FROM test_case ORDER BY test_case_id LIMIT 1"));
+    if (!expect(relayTemplateId > 0 && testCaseId > 0,
+                QStringLiteral("种子型号或测试案例不存在")))
         return 6;
 
     {
@@ -84,9 +94,9 @@ int main(int argc, char *argv[])
         return 9;
 
     CalibTask batchTask;
-    batchTask.setRelayTemplateId(1);
+    batchTask.setRelayTemplateId(relayTemplateId);
     batchTask.setRelayModel(QStringLiteral("JZC32F-24DC"));
-    batchTask.setTestCaseId(1);
+    batchTask.setTestCaseId(testCaseId);
     batchTask.setCycleCount(1);
     batchTask.setStartTime(QDateTime::currentDateTime());
     if (!expect(CalibTaskRepo::insert(&batchTask), QStringLiteral("批次任务写入失败")))
@@ -96,7 +106,9 @@ int main(int argc, char *argv[])
     SubTask subTasks[8];
     for (int slot = 0; slot < 8; ++slot) {
         subTasks[slot].setCalibTaskId(batchTask.id());
-        subTasks[slot].setTestCaseId(1);
+        subTasks[slot].setRelayTemplateId(relayTemplateId);
+        subTasks[slot].setTestCaseId(testCaseId);
+        subTasks[slot].setPlannedCycleCount(2);
         subTasks[slot].setProtocolTaskId(0x12345678U + static_cast<quint32>(slot));
         subTasks[slot].setRelaySn(QStringLiteral("SMOKE-%1").arg(slot + 1, 3, 10, QLatin1Char('0')));
         subTasks[slot].setSlot(slot);

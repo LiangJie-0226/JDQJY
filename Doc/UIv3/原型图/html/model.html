@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>型号管理 · 继电器智能校验装置</title>
+<link rel="stylesheet" href="assets/style.css"></head>
+<body>
+<div id="topbar"></div>
+<div id="page"></div>
+<div id="toast"></div>
+<script src="assets/app.js"></script>
+<script>
+$('page').innerHTML = `<div class="page management-page"><div class="panel management-panel">
+  <div class="panel-heading"><div><b>型号列表</b><span>继电器型号、额定参数与测试项目</span></div>
+    <span class="sechint">全部 12 条 / 1 页</span></div>
+  <hr class="div">
+  <div class="management-toolbar"><input class="management-search" placeholder="搜索型号编码、名称或制造商（回车）">
+    <select><option>全部电压</option><option>DC24V</option><option>DC48V</option><option>DC110V</option><option>DC220V</option></select>
+    <select><option>全部触点</option><option>1 对触点</option><option>2 对触点</option><option>3 对触点</option><option>4 对触点</option></select>
+    <div class="flex1"></div>
+    <a class="btn solid" href="model-edit.html">+ 新增类型</a>
+    <button class="btn ghost" onclick="toast('已刷新')">刷新</button></div>
+  <table class="tb management-table">
+    <tr>${['序号','型号编码 / 名称','电压类型','触点对数','线圈参数','测试项目','状态','操作'].map(h => `<th>${h}</th>`).join('')}</tr>
+    <tr><td>1</td><td><b>55.34.9.024.0040</b><div class="sechint">Finder 55.34 · DC24V</div></td>
+      <td><span class="pill info">DC24V</span></td>
+      <td>●●●● 4 对</td><td>0.960 W · 600 Ω</td>
+      <td><span class="pill warn">功率</span> <span class="pill warn">阻抗</span> <span class="pill info">接触</span> <span class="pill info">吸时</span> <span class="sechint">+4</span>
+        <div class="sechint" style="margin-top:4px">10 项启用 / 必测 8</div></td>
+      <td><span class="pill ok">启用</span></td>
+      <td><a class="btn ghost small" href="model-edit.html">✎</a>
+          <button class="btn danger small" onclick="toast('删除前需确认型号及其关联关系')">✕</button></td></tr>
+    <tr style="opacity:.45"><td>2</td><td><b>HF115F-048-1ZS</b><div class="sechint">宏发 48V 五脚</div></td>
+      <td><span class="pill info">DC48V</span></td><td>●●○○ 2 对</td><td>—</td><td>—</td>
+      <td><span class="pill dim">禁用</span></td><td></td></tr>
+  </table>
+  <div class="management-pager"><span class="sechint">共 12 条</span><span class="flex1"></span>
+    <button class="btn ghost small" disabled>上一页</button><span class="sechint">第 1 / 1 页</span><button class="btn ghost small" disabled>下一页</button></div>
+</div></div>` + statusbarHTML();
+mountChrome('model');
+</script>
+</body></html>

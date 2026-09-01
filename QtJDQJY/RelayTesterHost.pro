@@ -57,6 +57,7 @@ SOURCES += \
     src/service/TemplateService.cpp \
     src/service/TestCaseService.cpp \
     src/service/TestCaseXmlCodec.cpp \
+    src/service/TaskMetricService.cpp \
     src/ui/MainWindow.cpp \
     src/ui/view/HistoryView.cpp \
     src/ui/view/LoginDialog.cpp \
@@ -124,6 +125,7 @@ HEADERS += \
     src/service/TemplateService.h \
     src/service/TestCaseService.h \
     src/service/TestCaseXmlCodec.h \
+    src/service/TaskMetricService.h \
     src/ui/MainWindow.h \
     src/ui/Theme.h \
     src/ui/view/HistoryView.h \

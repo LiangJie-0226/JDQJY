@@ -22,6 +22,7 @@ class ReportService;
 class TestCaseService;
 class RelayTestProfileService;
 class RelayTestWorkflowService;
+class TaskMetricService;
 
 class TaskExecuteView;
 class TemplateView;
@@ -159,6 +160,7 @@ private:
     ReportService   *m_reportSvc = nullptr;    ///< 报告渲染/导出
     TestCaseService *m_testCaseSvc = nullptr;  ///< 测试案例 CRUD
     RelayTestProfileService *m_profileSvc = nullptr; ///< 工作台数据库配置解析
+    TaskMetricService *m_metricSvc = nullptr; ///< 工作台与报告共用任务指标详情
 
     // Views
     TaskExecuteView *m_taskExec     = nullptr; ///< 任务执行视图

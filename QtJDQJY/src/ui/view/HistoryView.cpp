@@ -1,307 +1,394 @@
 /**
  * @file HistoryView.cpp
- * @brief HistoryView 实现：玻璃面板 + 筛选 + 分页表 + 详情。
+ * @brief 校验报告列表实现。
  */
 #include "HistoryView.h"
-#include "SubTaskDetailDialog.h"
+
 #include "service/HistoryService.h"
+#include "service/RelayTestProfileService.h"
 #include "service/ReportService.h"
+#include "service/TaskMetricService.h"
+#include "ui/view/TaskMetricDialog.h"
 #include "ui/widget/GlassPanel.h"
 #include "ui/widget/PaginationBar.h"
+#include "util/ThemeManager.h"
+#include "util/WindowChrome.h"
 
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QGridLayout>
-#include <QLineEdit>
-#include <QDateTimeEdit>
 #include <QComboBox>
-#include <QPushButton>
-#include <QTableWidget>
-#include <QHeaderView>
-#include <QLabel>
-#include <QMessageBox>
+#include <QDateTimeEdit>
+#include <QEvent>
 #include <QFileDialog>
+#include <QFrame>
+#include <QHeaderView>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QTableWidget>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
 
-/**
- * @brief 构造函数：保存服务指针、构建 UI 并加载首屏数据。
- * @param hist 历史会话查询服务
- * @param rep  报告导出服务
- * @param parent 父窗口指针
- */
-HistoryView::HistoryView(HistoryService *hist, ReportService *rep, QWidget *parent)
-    : QWidget(parent), m_hist(hist), m_rep(rep)
+namespace {
+enum ReportColumn {
+    SequenceColumn = 0, ReportNoColumn, ModelColumn, TestCaseColumn, DutColumn,
+    CycleColumn, StartedColumn, FinishedColumn, OperationColumn, ReportColumnCount
+};
+
+QTableWidgetItem *readOnlyItem(const QString &text)
+{
+    auto *item = new QTableWidgetItem(text.isEmpty() ? QStringLiteral("—") : text);
+    item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+    item->setToolTip(item->text());
+    return item;
+}
+
+HistoryQuery makeQuery(QLineEdit *reportNo, QComboBox *model, QLineEdit *batchNo,
+                       QDateTimeEdit *from, QDateTimeEdit *to, int page, int pageSize)
+{
+    HistoryQuery query;
+    query.reportNo = reportNo->text().trimmed();
+    query.modelKeyword = model->currentData().toString();
+    query.dutLot = batchNo->text().trimmed();
+    query.from = from->dateTime();
+    query.to = to->dateTime();
+    query.page = page;
+    query.pageSize = pageSize;
+    return query;
+}
+} // namespace
+
+HistoryView::HistoryView(HistoryService *historyService,
+                         ReportService *reportService,
+                         RelayTestProfileService *profileService,
+                         TaskMetricService *metricService,
+                         QWidget *parent)
+    : QWidget(parent)
+    , m_historyService(historyService)
+    , m_reportService(reportService)
+    , m_profileService(profileService)
+    , m_metricService(metricService)
 {
     buildUi();
+    reloadModelOptions();
     reload();
 }
 
-/**
- * @brief 把筛选区当前输入收集为 HistoryQuery。
- * @param sn DUT 序列号输入框
- * @param lot 批次号输入框
- * @param from 起始时间
- * @param to 结束时间
- * @param result 结果筛选下拉框（userData 为实际值）
- * @param page 页码（从 1 开始）
- * @param size 每页条数
- * @return 组装好的查询条件
- */
-static HistoryQuery makeQuery(QLineEdit *sn, QLineEdit *lot,
-                              QLineEdit *reportNo, QLineEdit *model,
-                              QLineEdit *testCase, QDateTimeEdit *from,
-                              QDateTimeEdit *to, QComboBox *result, int page, int size)
-{
-    HistoryQuery q;
-    q.dutSn  = sn->text().trimmed();
-    q.dutLot = lot->text().trimmed();
-    q.reportNo = reportNo->text().trimmed();
-    q.modelKeyword = model->text().trimmed();
-    q.testCaseKeyword = testCase->text().trimmed();
-    q.from   = from->dateTime();
-    q.to     = to->dateTime();
-    q.result = result->currentData().toString();
-    q.page = page;
-    q.pageSize = size;
-    return q;
-}
-
-/**
- * @brief 构建视图 UI：GlassPanel 卡片内依次放筛选条、表格、分页栏，并连接信号。
- */
 void HistoryView::buildUi()
 {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 12, 16, 12);
-    root->setSpacing(12);
-
-    auto *panel = new GlassPanel("会话列表", "", this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    auto *scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("ReportPageScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    auto *page = new QWidget(scroll);
+    page->setObjectName(QStringLiteral("ReportPage"));
+    /* 保持原型控件尺寸；窗口不足时使用最外层滚动，不压缩筛选区和表格。 */
+    page->setMinimumWidth(1160);
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(16, 12, 16, 12);
+    pageLayout->setSpacing(12);
+    auto *panel = new GlassPanel(QStringLiteral("校验报告"),
+                                 QStringLiteral("按子任务查询、查看并导出固定编号报告"), page);
     auto *body = new QVBoxLayout(panel->body());
     body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(8);
+    body->setSpacing(12);
 
-    // ===== 筛选条：两行网格 + 按钮行 =====
-    auto *grid = new QGridLayout();
-    grid->setHorizontalSpacing(8);
-    grid->setVerticalSpacing(8);
-    auto mkLabel = [&](const QString &t) {
-        auto *l = new QLabel(t, panel->body());
-        l->setStyleSheet("color:#8ea6c7; font-size:11px;");
-        return l;
+    auto *filters = new QHBoxLayout();
+    filters->setSpacing(10);
+    const auto field = [panel](const QString &title, QWidget *editor, int width) {
+        auto *box = new QWidget(panel->body());
+        auto *layout = new QVBoxLayout(box);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(4);
+        auto *label = new QLabel(title, box);
+        label->setObjectName(QStringLiteral("FilterLabel"));
+        editor->setParent(box);
+        editor->setFixedWidth(width);
+        editor->setFixedHeight(40);
+        box->setFixedWidth(width);
+        box->setMinimumHeight(62);
+        layout->addWidget(label);
+        layout->addWidget(editor);
+        return box;
     };
-    m_dutSn  = new QLineEdit(panel->body());
-    m_dutSn->setPlaceholderText("如 DUT-AUTO");
-    m_dutLot = new QLineEdit(panel->body());
-    m_dutLot->setPlaceholderText("如 LOT-20260426");
-    m_reportNo = new QLineEdit(panel->body());
-    m_reportNo->setPlaceholderText(QStringLiteral("RPT-20260828-..."));
-    m_model = new QLineEdit(panel->body());
-    m_model->setPlaceholderText(QStringLiteral("型号编码或名称"));
-    m_testCase = new QLineEdit(panel->body());
-    m_testCase->setPlaceholderText(QStringLiteral("案例名称或版本"));
-    m_from   = new QDateTimeEdit(panel->body());
-    m_from->setCalendarPopup(true);
+    m_reportNo = new QLineEdit();
+    m_reportNo->setPlaceholderText(QStringLiteral("RPT-yyyyMMdd-..."));
+    m_model = new QComboBox();
+    m_batchNo = new QLineEdit();
+    m_batchNo->setPlaceholderText(QStringLiteral("批次号"));
+
+    auto *range = new QFrame(panel->body());
+    range->setObjectName(QStringLiteral("ReportTimeRange"));
+    range->setFixedWidth(380);
+    range->setFixedHeight(40);
+    auto *rangeLayout = new QHBoxLayout(range);
+    rangeLayout->setContentsMargins(8, 0, 8, 0);
+    rangeLayout->setSpacing(8);
+    m_from = new QDateTimeEdit(range);
+    m_to = new QDateTimeEdit(range);
+    for (QDateTimeEdit *edit : {m_from, m_to}) {
+        edit->setCalendarPopup(true);
+        edit->setDisplayFormat(QStringLiteral("yyyy-MM-dd HH:mm"));
+        edit->setFrame(false);
+        edit->setFixedWidth(158);
+    }
     m_from->setDateTime(QDateTime::currentDateTime().addDays(-30));
-    m_to     = new QDateTimeEdit(panel->body());
-    m_to->setCalendarPopup(true);
     m_to->setDateTime(QDateTime::currentDateTime());
-    m_result = new QComboBox(panel->body());
-    m_result->addItem("全部", QString());
-    m_result->addItem("PASS", QString("PASS"));
-    m_result->addItem("FAIL", QString("FAIL"));
-    m_result->addItem("ABORTED", QString("ABORTED"));
-    m_result->addItem("PENDING", QString("PENDING"));
+    auto *separator = new QLabel(QStringLiteral("至"), range);
+    separator->setObjectName(QStringLiteral("MutedText"));
+    rangeLayout->addWidget(m_from, 1);
+    rangeLayout->addWidget(separator);
+    rangeLayout->addWidget(m_to, 1);
 
-    m_btnSearch = new QPushButton("查询", panel->body());
-    m_btnSearch->setObjectName("SolidBtn");
-    m_btnReset  = new QPushButton("重置", panel->body());
-    m_btnDetail = new QPushButton("查看详情", panel->body());
-    m_btnExport = new QPushButton("导出选中 (PDF)", panel->body());
-    m_btnExport->setObjectName("SuccessBtn");
+    filters->addWidget(field(QStringLiteral("报告编号"), m_reportNo, 150));
+    filters->addWidget(field(QStringLiteral("型号"), m_model, 170));
+    filters->addWidget(field(QStringLiteral("批次号"), m_batchNo, 130));
+    filters->addWidget(field(QStringLiteral("开始时间范围"), range, 380));
+    filters->addStretch(1);
+    m_searchButton = new QPushButton(QStringLiteral("查询"), panel->body());
+    m_searchButton->setObjectName(QStringLiteral("SolidBtn"));
+    m_resetButton = new QPushButton(QStringLiteral("重置"), panel->body());
+    m_searchButton->setFixedSize(100, 40);
+    m_resetButton->setFixedSize(100, 40);
+    filters->addWidget(m_searchButton, 0, Qt::AlignBottom);
+    filters->addWidget(m_resetButton, 0, Qt::AlignBottom);
+    body->addLayout(filters);
 
-    grid->addWidget(mkLabel("报告编号"),   0, 0); grid->addWidget(m_reportNo, 0, 1);
-    grid->addWidget(mkLabel("型号"),       0, 2); grid->addWidget(m_model, 0, 3);
-    grid->addWidget(mkLabel("测试案例"),   0, 4); grid->addWidget(m_testCase, 0, 5);
-    grid->addWidget(mkLabel("DUT 序列号"), 1, 0); grid->addWidget(m_dutSn,  1, 1);
-    grid->addWidget(mkLabel("批次号"),     1, 2); grid->addWidget(m_dutLot, 1, 3);
-    grid->addWidget(mkLabel("结果"),       1, 4); grid->addWidget(m_result, 1, 5);
-    grid->addWidget(mkLabel("起始时间"),   2, 0); grid->addWidget(m_from,   2, 1);
-    grid->addWidget(mkLabel("结束时间"),   2, 2); grid->addWidget(m_to,     2, 3);
-    auto *btnRow = new QHBoxLayout();
-    btnRow->addWidget(m_btnSearch);
-    btnRow->addWidget(m_btnReset);
-    btnRow->addStretch();
-    btnRow->addWidget(m_btnDetail);
-    btnRow->addWidget(m_btnExport);
-    grid->addLayout(btnRow, 2, 4, 1, 2);
-    body->addLayout(grid);
-
-    // ===== 会话表格 =====
     m_table = new QTableWidget(panel->body());
-    QStringList headers = {"报告编号", "任务号", "型号", "测试案例", "DUT 序列号",
-                           "轮次", "结束时间", "判定", "槽位"};
-    m_table->setColumnCount(headers.size());
-    m_table->setHorizontalHeaderLabels(headers);
+    m_table->setObjectName(QStringLiteral("ReportTable"));
+    m_table->setColumnCount(ReportColumnCount);
+    m_table->setHorizontalHeaderLabels({QStringLiteral("序号"), QStringLiteral("报告编号"),
+        QStringLiteral("型号"), QStringLiteral("测试案例"), QStringLiteral("DUT 序列号"),
+        QStringLiteral("轮次"), QStringLiteral("开始时间"), QStringLiteral("结束时间"),
+        QStringLiteral("操作")});
     m_table->verticalHeader()->setVisible(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setShowGrid(false);
     m_table->setFocusPolicy(Qt::NoFocus);
-    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setStretchLastSection(true);
+    m_table->setWordWrap(false);
+    m_table->verticalHeader()->setDefaultSectionSize(56);
+    m_table->verticalHeader()->setMinimumSectionSize(56);
+    m_table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    m_table->setMinimumWidth(0);
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    m_table->viewport()->installEventFilter(this);
+    updateColumnWidths();
     body->addWidget(m_table, 1);
 
-    // ===== 底部分页栏 =====
     m_pager = new PaginationBar(panel->body());
     m_pager->setPageSize(15);
     body->addWidget(m_pager);
-
-    root->addWidget(panel, 1);
-
-    connect(m_btnSearch, &QPushButton::clicked, this, &HistoryView::onSearchClicked);
-    connect(m_btnReset,  &QPushButton::clicked, this, &HistoryView::onResetClicked);
-    connect(m_btnDetail, &QPushButton::clicked, this, &HistoryView::onDetailClicked);
-    connect(m_btnExport, &QPushButton::clicked, this, &HistoryView::onExportSelectedClicked);
-    connect(m_pager,     &PaginationBar::pageChanged, this, &HistoryView::onPageChanged);
-    connect(m_table,     &QTableWidget::doubleClicked, this, [this](const QModelIndex &) { onDetailClicked(); });
+    pageLayout->addWidget(panel, 1);
+    scroll->setWidget(page);
+    root->addWidget(scroll, 1);
+    connect(m_searchButton, &QPushButton::clicked, this, &HistoryView::onSearchClicked);
+    connect(m_resetButton, &QPushButton::clicked, this, &HistoryView::onResetClicked);
+    connect(m_pager, &PaginationBar::pageChanged, this, &HistoryView::onPageChanged);
+    connect(m_table, &QTableWidget::cellClicked, this, [this](int row, int column) {
+        if (column != OperationColumn)
+            openDetail(subTaskIdAt(row));
+    });
 }
 
-/**
- * @brief 按当前筛选条件重新查询，刷新分页栏与表格内容（PASS/FAIL 判定列着色）。
- */
+void HistoryView::reloadModelOptions()
+{
+    const QString previous = m_model->currentData().toString();
+    m_model->clear();
+    m_model->addItem(QStringLiteral("全部型号"), QString());
+    QString error;
+    const QList<RelayModelOption> catalog = m_profileService
+        ? m_profileService->catalog(&error) : QList<RelayModelOption>{};
+    for (const RelayModelOption &option : catalog)
+        m_model->addItem(QStringLiteral("%1 · %2").arg(option.code, option.modelName), option.code);
+    const int index = m_model->findData(previous);
+    if (index >= 0)
+        m_model->setCurrentIndex(index);
+}
+
 void HistoryView::reload()
 {
-    if (!m_hist) return;
-    auto q = makeQuery(m_dutSn, m_dutLot, m_reportNo, m_model, m_testCase,
-                       m_from, m_to, m_result,
-                       m_pager->currentPage(), m_pager->pageSize());
-    int total = m_hist->totalCount(q);
-    m_pager->setTotalCount(total);
-    q.page = m_pager->currentPage();
-    const QList<HistoryRecord> records = m_hist->search(q);
-
+    if (!m_historyService)
+        return;
+    HistoryQuery query = makeQuery(m_reportNo, m_model, m_batchNo, m_from, m_to,
+                                   m_pager->currentPage(), m_pager->pageSize());
+    m_pager->setTotalCount(m_historyService->totalCount(query));
+    query.page = m_pager->currentPage();
+    const QList<HistoryRecord> records = m_historyService->search(query);
     m_table->setRowCount(records.size());
-    for (int r = 0; r < records.size(); ++r) {
-        const HistoryRecord &record = records.at(r);
-        auto put = [&](int c, const QString &txt, bool storeId = false) {
-            auto *it = new QTableWidgetItem(txt);
-            if (storeId) it->setData(Qt::UserRole, record.subTaskId);
-            m_table->setItem(r, c, it);
+    for (int row = 0; row < records.size(); ++row) {
+        m_table->setRowHeight(row, 56);
+        const HistoryRecord &record = records.at(row);
+        auto *sequence = readOnlyItem(QString::number((query.page - 1) * query.pageSize + row + 1));
+        sequence->setData(Qt::UserRole, record.subTaskId);
+        m_table->setItem(row, SequenceColumn, sequence);
+        m_table->setItem(row, ReportNoColumn, readOnlyItem(record.reportNo));
+        const QString model = record.modelCodeSnapshot.isEmpty()
+            ? (record.modelCode.isEmpty() ? record.modelName : record.modelCode)
+            : record.modelCodeSnapshot;
+        m_table->setItem(row, ModelColumn, readOnlyItem(model));
+        const QString caseName = record.testCaseNameSnapshot.isEmpty()
+            ? record.testCaseName : record.testCaseNameSnapshot;
+        const QString caseVersion = record.testCaseVersionSnapshot.isEmpty()
+            ? record.testCaseVersion : record.testCaseVersionSnapshot;
+        m_table->setItem(row, TestCaseColumn,
+            readOnlyItem(caseName.isEmpty() ? QString() : QStringLiteral("%1 v%2").arg(caseName, caseVersion)));
+        m_table->setItem(row, DutColumn, readOnlyItem(record.relaySn));
+        m_table->setItem(row, CycleColumn,
+            readOnlyItem(QStringLiteral("%1/%2").arg(record.completedCycleCount).arg(record.plannedCycleCount)));
+        m_table->setItem(row, StartedColumn, readOnlyItem(record.startedAt.isValid()
+            ? record.startedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) : QString()));
+        m_table->setItem(row, FinishedColumn, readOnlyItem(record.finishedAt.isValid()
+            ? record.finishedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) : QString()));
+
+        auto *operations = new QWidget(m_table);
+        operations->setObjectName(QStringLiteral("TableActionCell"));
+        auto *operationLayout = new QHBoxLayout(operations);
+        operationLayout->setContentsMargins(6, 5, 6, 5);
+        operationLayout->setSpacing(7);
+        operationLayout->setAlignment(Qt::AlignCenter);
+        const auto makeActionButton = [operations](const QString &iconPath,
+                                                   const QString &text) {
+            auto *button = new QToolButton(operations);
+            button->setObjectName(QStringLiteral("ReportActionButton"));
+            button->setFixedSize(30, 30);
+            button->setIconSize(QSize(16, 16));
+            button->setIcon(QIcon(iconPath));
+            button->setToolTip(text);
+            button->setAccessibleName(text);
+            return button;
         };
-        put(0, record.reportNo, true);
-        put(1, record.taskNo);
-        put(2, record.modelCode.isEmpty() ? record.modelName : record.modelCode);
-        put(3, record.testCaseName.isEmpty()
-                   ? QStringLiteral("—")
-                   : QStringLiteral("%1 v%2").arg(record.testCaseName,
-                                                   record.testCaseVersion));
-        put(4, record.relaySn);
-        put(5, QStringLiteral("%1/%2")
-                   .arg(record.completedCycleCount)
-                   .arg(record.plannedCycleCount));
-        put(6, record.finishedAt.isValid()
-                   ? record.finishedAt.toString("yyyy-MM-dd hh:mm:ss")
-                   : "—");
-        put(7, record.result.isEmpty() ? "—" : record.result);
-        if (auto *it5 = m_table->item(r, 7)) {
-            if (record.result == "PASS") it5->setForeground(QColor("#67f7b1"));
-            else if (record.result == "FAIL" || record.result == "ABORTED")
-                it5->setForeground(QColor("#ff5378"));
-        }
-        put(8, record.slot >= 0
-                   ? QStringLiteral("工位#%1").arg(record.slot + 1)
-                   : "—");
+        QToolButton *viewButton = makeActionButton(QStringLiteral(":/icons/action-view.svg"),
+                                                   QStringLiteral("查看详情"));
+        QToolButton *exportButton = makeActionButton(QStringLiteral(":/icons/action-export.svg"),
+                                                     QStringLiteral("导出报告"));
+        operationLayout->addWidget(viewButton);
+        operationLayout->addWidget(exportButton);
+        connect(viewButton, &QToolButton::clicked, this,
+                [this, id = record.subTaskId]() { openDetail(id); });
+        connect(exportButton, &QToolButton::clicked, this,
+                [this, id = record.subTaskId]() { exportReport(id); });
+        m_table->setCellWidget(row, OperationColumn, operations);
     }
 }
 
-/**
- * @brief 取当前选中行的子任务 UUID（存于第 0 列 Qt::UserRole）。
- * @return 子任务 UUID；未选中时返回空字符串
- */
-QString HistoryView::selectedSubTaskId() const
+void HistoryView::resizeEvent(QResizeEvent *event)
 {
-    auto sel = m_table->selectionModel()->selectedRows();
-    if (sel.isEmpty()) return QString();
-    auto *it = m_table->item(sel.first().row(), 0);
-    return it ? it->data(Qt::UserRole).toString() : QString();
+    QWidget::resizeEvent(event);
+    updateColumnWidths();
 }
 
-/// 「查询」槽：回到第 1 页并重新加载。
+bool HistoryView::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_table != nullptr && watched == m_table->viewport()
+        && event->type() == QEvent::Resize && !m_columnResizePending) {
+        m_columnResizePending = true;
+        QTimer::singleShot(0, this, [this]() {
+            m_columnResizePending = false;
+            updateColumnWidths();
+        });
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void HistoryView::updateColumnWidths()
+{
+    if (m_table == nullptr)
+        return;
+    const int width = qMax(980, m_table->viewport()->width());
+    constexpr int sequenceWidth = 52;
+    constexpr int cycleWidth = 64;
+    constexpr int operationWidth = 94;
+    const int flexible = qMax(720, width - sequenceWidth - cycleWidth - operationWidth);
+    m_table->setColumnWidth(SequenceColumn, sequenceWidth);
+    const int reportWidth = flexible * 18 / 100;
+    const int modelWidth = flexible * 13 / 100;
+    const int dutWidth = flexible * 12 / 100;
+    const int startedWidth = flexible * 17 / 100;
+    const int finishedWidth = flexible * 17 / 100;
+    const int caseWidth = flexible - reportWidth - modelWidth - dutWidth
+                          - startedWidth - finishedWidth;
+    m_table->setColumnWidth(ReportNoColumn, reportWidth);
+    m_table->setColumnWidth(ModelColumn, modelWidth);
+    m_table->setColumnWidth(TestCaseColumn, caseWidth);
+    m_table->setColumnWidth(DutColumn, dutWidth);
+    m_table->setColumnWidth(CycleColumn, cycleWidth);
+    m_table->setColumnWidth(StartedColumn, startedWidth);
+    m_table->setColumnWidth(FinishedColumn, finishedWidth);
+    m_table->setColumnWidth(OperationColumn, operationWidth);
+}
+
+QString HistoryView::subTaskIdAt(int row) const
+{
+    QTableWidgetItem *item = m_table->item(row, SequenceColumn);
+    return item ? item->data(Qt::UserRole).toString() : QString();
+}
+
+void HistoryView::openDetail(const QString &subTaskId)
+{
+    if (subTaskId.isEmpty() || !m_metricService)
+        return;
+    if (TaskMetricDialog *existing = m_detailDialogs.value(subTaskId)) {
+        existing->raise();
+        existing->activateWindow();
+        return;
+    }
+    auto *dialog = new TaskMetricDialog(m_metricService, subTaskId, false, this);
+    m_detailDialogs.insert(subTaskId, dialog);
+    connect(dialog, &QObject::destroyed, this, [this, subTaskId]() {
+        m_detailDialogs.remove(subTaskId);
+    });
+    dialog->show();
+}
+
+void HistoryView::exportReport(const QString &subTaskId)
+{
+    if (!m_reportService || subTaskId.isEmpty())
+        return;
+    HistoryRecord record;
+    if (!m_historyService->recordById(subTaskId, &record))
+        return;
+    const QString fileName = QStringLiteral("%1.pdf").arg(
+        record.reportNo.isEmpty() ? QStringLiteral("relay-report") : record.reportNo);
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("导出报告"),
+                                                      fileName, QStringLiteral("PDF (*.pdf)"));
+    if (path.isEmpty())
+        return;
+    if (m_reportService->exportPdf(subTaskId, path))
+        QMessageBox::information(this, QStringLiteral("导出成功"),
+                                 QStringLiteral("报告已保存到\n%1").arg(path));
+    else
+        QMessageBox::warning(this, QStringLiteral("导出失败"), QStringLiteral("PDF报告生成失败。"));
+}
+
 void HistoryView::onSearchClicked()
 {
     m_pager->goToPage(1);
     reload();
 }
 
-/// 「重置」槽：恢复默认筛选条件（近 30 天 / 全部结果）并重新加载。
 void HistoryView::onResetClicked()
 {
-    m_dutSn->clear();
-    m_dutLot->clear();
     m_reportNo->clear();
-    m_model->clear();
-    m_testCase->clear();
+    m_model->setCurrentIndex(0);
+    m_batchNo->clear();
     m_from->setDateTime(QDateTime::currentDateTime().addDays(-30));
     m_to->setDateTime(QDateTime::currentDateTime());
-    m_result->setCurrentIndex(0);
     m_pager->goToPage(1);
     reload();
 }
 
-/// 「查看详情」槽：校验选中行后加载历史记录并弹出 SubTaskDetailDialog。
-void HistoryView::onDetailClicked()
-{
-    const QString subTaskId = selectedSubTaskId();
-    if (subTaskId.isEmpty()) {
-        QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
-        return;
-    }
-    HistoryRecord record;
-    if (!m_hist->recordById(subTaskId, &record)) {
-        QMessageBox::warning(this, "未找到", "无法读取该会话。");
-        return;
-    }
-    SubTaskDetailDialog dlg(record, m_rep, this);
-    dlg.exec();
-}
-
-/// 「导出选中」槽：弹保存对话框，将选中会话经 ReportService 导出为 PDF。
-void HistoryView::onExportSelectedClicked()
-{
-    const QString subTaskId = selectedSubTaskId();
-    if (subTaskId.isEmpty()) {
-        QMessageBox::information(this, "请选择", "请先选中一行历史记录。");
-        return;
-    }
-    HistoryRecord record;
-    if (!m_hist->recordById(subTaskId, &record))
-        return;
-    const QString dut = record.relaySn.isEmpty()
-        ? QStringLiteral("DUT") : record.relaySn;
-    QString def = QStringLiteral("%1_%2.pdf")
-                      .arg(record.reportNo, dut);
-    QString path = QFileDialog::getSaveFileName(this, "导出 PDF", def, "PDF (*.pdf)");
-    if (!path.isEmpty()) {
-        bool ok = m_rep->exportPdf(subTaskId, path);
-        if (ok) QMessageBox::information(this, "导出成功", "已保存到\n" + path);
-        else    QMessageBox::warning(this, "导出失败", "PDF 渲染失败。");
-    }
-}
-
-/// 翻页槽：分页栏页码变化后重新加载当前页。
-void HistoryView::onPageChanged(int) { reload(); }
-
-void HistoryView::reloadAndOpenReport(const QString &subTaskId)
+void HistoryView::onPageChanged(int)
 {
     reload();
-    if (subTaskId.isEmpty())
-        return;
-    HistoryRecord record;
-    if (!m_hist || !m_hist->recordById(subTaskId, &record)) {
-        QMessageBox::warning(this, QStringLiteral("报告不可用"),
-                             QStringLiteral("无法读取对应的子任务报告。"));
-        return;
-    }
-    SubTaskDetailDialog dialog(record, m_rep, this);
-    dialog.exec();
 }

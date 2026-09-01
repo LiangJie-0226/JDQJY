@@ -21,6 +21,7 @@ class QTableWidget;
 class QLineEdit;
 class QPushButton;
 class QComboBox;
+class QEvent;
 class PaginationBar;
 
 class TemplateView : public QWidget
@@ -37,6 +38,10 @@ public:
 public slots:
     /** @brief 重新拉取并刷新表格（按当前搜索/筛选/分页条件）。 */
     void reload();
+
+protected:
+    /** @brief 监听表格视口尺寸变化，保持列宽按原型比例自适应。 */
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
     /** @brief 新增型号：弹出编辑对话框并写入 DB。 */
@@ -55,6 +60,8 @@ private slots:
 private:
     /** @brief 构建标题行 + 玻璃面板 + 工具栏 + 分页表格。 */
     void buildUi();
+    /** @brief 根据表格可视宽度重新分配各列，避免操作列被挤压或右侧留白。 */
+    void updateColumnWidths();
 
     TemplateService *m_svc = nullptr;        ///< 型号业务服务
 
@@ -65,6 +72,7 @@ private:
     QPushButton *m_btnReload      = nullptr;  ///< 刷新按钮
     QTableWidget *m_table         = nullptr;  ///< 型号列表表格
     PaginationBar *m_pager        = nullptr;  ///< 底部分页栏
+    bool m_columnResizePending    = false;    ///< 防止连续尺寸事件重复排队
 };
 
 #endif // TEMPLATEVIEW_H

@@ -269,7 +269,7 @@ bool testPlanEncoding()
         }
         if (step.code == QStringLiteral("CALCULATE_HOLD_VOLTAGE"))
             step.parameters.insert(QStringLiteral("formula"),
-                QStringLiteral("(pickupVoltageMv+releaseVoltageMv)/2"));
+                QStringLiteral("lastStableBeforeRelease"));
         if (step.code == QStringLiteral("SET_K0"))
             step.state = 1;
         if (step.code == QStringLiteral("SET_NMOS"))

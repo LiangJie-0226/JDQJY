@@ -32,6 +32,7 @@ class QPushButton;
 class QGridLayout;
 class RelayWorkstationCard;
 class RelayTestProfileService;
+class TaskMetricService;
 class TaskMetricDialog;
 
 class TaskExecuteView : public QWidget
@@ -44,6 +45,7 @@ public:
      * @param parent 父窗口指针
      */
     explicit TaskExecuteView(RelayTestProfileService *profileService,
+                             TaskMetricService *metricService,
                              QWidget *parent = nullptr);
 
     /**
@@ -102,9 +104,6 @@ signals:
      * @param slotIndices 本次批次中已经完成校验的零基工位编号集合。
      */
     void startExecutionRequested(const QList<int> &slotIndices);
-    /** @brief 请求打开已经完成的固定子任务报告。 */
-    void reportRequested(const QString &subTaskId);
-
 private:
     /** @brief 一个工位独立持有的配置、校验、连接和执行状态。 */
     struct SlotExecutionContext
@@ -152,6 +151,9 @@ private:
     /** @brief 打开指定工位当前任务的指标计算详情弹框。 */
     void showTaskMetrics(int slotIndex);
 
+    /** @brief 打开型号与关联案例配置弹框。 */
+    void showSlotConfiguration(int slotIndex);
+
     /**
      * @brief 锁定型号、案例选择器并请求MCU综合校验。
      */
@@ -182,6 +184,7 @@ private:
     void refreshActionButton();
 
     RelayTestProfileService *m_profileService = nullptr; ///< 数据库任务配置服务
+    TaskMetricService *m_metricService = nullptr; ///< 工作台/报告共用指标详情服务
     QList<RelayModelOption> m_catalog;  ///< 当前启用型号及关联案例目录
     QVector<RelayWorkstationCard *> m_cards; ///< 8个工位卡片
     QVector<SlotExecutionContext> m_slotContexts = QVector<SlotExecutionContext>(8); ///< 8工位独立状态。

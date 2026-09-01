@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>登录 · 继电器智能校验装置</title>
+<link rel="stylesheet" href="assets/style.css"></head>
+<body class="login-page">
+<main class="login-wrap">
+  <section class="login-window" aria-label="继电器智能校验装置登录窗口">
+    <header class="login-titlebar">
+      <span class="login-appmark">R</span><strong>继电器智能校验装置</strong>
+      <span class="login-window-actions" aria-hidden="true"><i></i><i></i><i></i></span>
+    </header>
+    <div class="login-content">
+      <div class="login-card">
+        <div class="login-logo">R</div>
+        <h1>继电器智能校验装置</h1>
+        <p class="login-subtitle mono">RELAY CALIBRATION STATION V2.0</p>
+        <form class="login-form" action="workbench.html">
+          <div class="fld login-field login-field-active">
+            <label for="login-account">账号</label>
+            <span class="login-input-wrap"><span class="login-input-icon">◎</span><input id="login-account" value="admin" autocomplete="username"></span>
+          </div>
+          <div class="fld login-field">
+            <label for="login-password">密码</label>
+            <span class="login-input-wrap"><span class="login-input-icon">▣</span><input id="login-password" type="password" value="admin123" autocomplete="current-password"><button class="login-eye" type="button" aria-label="显示密码">◉</button></span>
+          </div>
+          <div class="login-options">
+            <label class="login-remember"><input type="checkbox" checked><span>记住登录状态</span></label>
+            <span>本机安全登录</span>
+          </div>
+          <div class="login-error" role="alert" aria-live="polite"></div>
+          <button class="login-submit" type="submit">登录系统</button>
+        </form>
+      </div>
+      <footer class="login-footer">继电器智能校验装置 · 2026</footer>
+    </div>
+  </section>
+</main>
+<script>
+  const password = document.querySelector('#login-password');
+  const eye = document.querySelector('.login-eye');
+  eye.addEventListener('click', () => {
+    const visible = password.type === 'text';
+    password.type = visible ? 'password' : 'text';
+    eye.classList.toggle('visible', !visible);
+    eye.setAttribute('aria-label', visible ? '显示密码' : '隐藏密码');
+  });
+</script>
+</body></html>

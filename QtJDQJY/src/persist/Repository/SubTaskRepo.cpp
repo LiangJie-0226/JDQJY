@@ -186,10 +186,14 @@ QString SubTaskRepo::insert(SubTask *task)
     q.addBindValue(task->reportNo());
     q.addBindValue(nullIfNeg(task->relayTemplateId()));
     q.addBindValue(nullIfNeg(task->testCaseId()));
-    q.addBindValue(task->modelCodeSnapshot());
-    q.addBindValue(task->modelNameSnapshot());
-    q.addBindValue(task->testCaseNameSnapshot());
-    q.addBindValue(task->testCaseVersionSnapshot());
+    /* Qt默认构造的QString是null；NOT NULL快照列需显式规范化为空文本。 */
+    const auto nonNullText = [](const QString &value) {
+        return value.isNull() ? QStringLiteral("") : value;
+    };
+    q.addBindValue(nonNullText(task->modelCodeSnapshot()));
+    q.addBindValue(nonNullText(task->modelNameSnapshot()));
+    q.addBindValue(nonNullText(task->testCaseNameSnapshot()));
+    q.addBindValue(nonNullText(task->testCaseVersionSnapshot()));
     q.addBindValue(task->plannedCycleCount());
     q.addBindValue(task->protocolTaskId());
     q.addBindValue(task->relaySn());
@@ -231,10 +235,13 @@ bool SubTaskRepo::update(SubTask *task)
     q.addBindValue(task->reportNo());
     q.addBindValue(nullIfNeg(task->relayTemplateId()));
     q.addBindValue(nullIfNeg(task->testCaseId()));
-    q.addBindValue(task->modelCodeSnapshot());
-    q.addBindValue(task->modelNameSnapshot());
-    q.addBindValue(task->testCaseNameSnapshot());
-    q.addBindValue(task->testCaseVersionSnapshot());
+    const auto nonNullText = [](const QString &value) {
+        return value.isNull() ? QStringLiteral("") : value;
+    };
+    q.addBindValue(nonNullText(task->modelCodeSnapshot()));
+    q.addBindValue(nonNullText(task->modelNameSnapshot()));
+    q.addBindValue(nonNullText(task->testCaseNameSnapshot()));
+    q.addBindValue(nonNullText(task->testCaseVersionSnapshot()));
     q.addBindValue(task->plannedCycleCount());
     q.addBindValue(task->protocolTaskId());
     q.addBindValue(task->relaySn());

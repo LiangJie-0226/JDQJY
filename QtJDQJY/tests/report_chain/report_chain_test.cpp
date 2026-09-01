@@ -17,6 +17,7 @@
 #include "persist/Repository/CalibTaskRepo.h"
 #include "persist/Repository/SubTaskMetricRuleRepo.h"
 #include "persist/Repository/SubTaskRepo.h"
+#include "service/TaskMetricService.h"
 
 namespace {
 
@@ -162,6 +163,18 @@ int main(int argc, char *argv[])
                  && history.testCaseId == caseId,
                  QStringLiteral("历史报告链查询失败")))
         return 10;
+
+    TaskMetricService metricService;
+    TaskMetricSnapshot metricSnapshot;
+    if (!require(metricService.load(subTaskId, &metricSnapshot, &error)
+                 && metricSnapshot.reportNo == task.reportNo()
+                 && metricSnapshot.modelCode == QStringLiteral("MODEL-SNAP")
+                 && metricSnapshot.testCaseName == QStringLiteral("执行案例")
+                 && metricSnapshot.plannedCycleCount == 3
+                 && metricSnapshot.profile.metrics.size() == 1
+                 && metricSnapshot.profile.metrics.first().maxValue == 20.0,
+                 QStringLiteral("统一任务详情快照读取失败：%1").arg(error)))
+        return 16;
 
     Database::instance()->close();
     if (!require(Schema::ensureInitialized(dbPath, &error), error))

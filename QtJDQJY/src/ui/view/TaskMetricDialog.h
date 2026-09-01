@@ -15,15 +15,17 @@
 #include <QDialog>
 #include <QHash>
 
-#include "model/MeasureRecord.h"
-#include "model/RelayTestProfile.h"
+#include "service/TaskMetricService.h"
 
 class QGroupBox;
 class QHBoxLayout;
 class QLabel;
+class QFrame;
 class QTableWidget;
 class QTimer;
 class QVBoxLayout;
+class QShowEvent;
+class TaskMetricService;
 
 /** @brief 展示单个工位每轮线圈与触点指标的只读单页窗口。 */
 class TaskMetricDialog final : public QDialog
@@ -33,17 +35,13 @@ class TaskMetricDialog final : public QDialog
 public:
     /**
      * @brief 创建任务详情弹框。
-     * @param slot 零基工位编号。
-     * @param taskId 当前BACP任务号；0表示尚未启动任务。
      * @param subTaskId 当前任务数据库子任务ID；为空时仅展示配置指标。
-     * @param profile 当前工位启动时冻结的指标和阈值快照。
+     * @param service 指标详情读取服务，不接管所有权。
      * @param running true表示任务仍在执行，弹框将周期刷新数据库结果。
      * @param parent 父窗口指针。
      */
-    explicit TaskMetricDialog(int slot,
-                              quint32 taskId,
+    explicit TaskMetricDialog(TaskMetricService *service,
                               const QString &subTaskId,
-                              const RelayTestProfile &profile,
                               bool running,
                               QWidget *parent = nullptr);
 
@@ -66,8 +64,14 @@ private:
         QGroupBox *card = nullptr;        ///< 卡片容器，标题为“第N轮”。
         QTableWidget *table = nullptr;    ///< 卡片内触点/时间指标表。
         QHBoxLayout *coilRow = nullptr;   ///< 卡片内线圈指标标签行。
-        QList<QLabel *> coilLabels;       ///< 与绑定线圈规则一一对应的数值标签。
+        QHBoxLayout *stepUpRow = nullptr; ///< 步进升压三项电压指标卡片行。
+        QHash<int, QLabel *> valueLabels; ///< 指标位到实测值标签的映射。
+        QHash<int, QLabel *> standardLabels; ///< 指标位到执行标准标签的映射。
     };
+
+protected:
+    /** @brief 首次显示时按原型尺寸约束并相对主窗口居中。 */
+    void showEvent(QShowEvent *event) override;
 
     /** @brief 创建标题、轮次卡片容器和关闭按钮。 */
     void buildUi();
@@ -88,8 +92,8 @@ private:
     /** @brief 返回记录中已出现的最大轮次号；无记录返回0。 */
     int maxCycleNo() const;
 
+    TaskMetricService *m_service = nullptr; ///< 统一指标读取服务。
     int m_slot = -1;                    ///< 零基工位编号。
-    quint32 m_taskId = 0U;              ///< BACP任务流水号。
     QString m_subTaskId;                ///< 指标记录所属数据库子任务ID。
     RelayTestProfile m_profile;         ///< 启动时冻结的指标阈值快照。
     bool m_running = false;             ///< 是否需要持续刷新执行中数据。
@@ -97,6 +101,7 @@ private:
     int m_lastRecordCount = -1;         ///< 上次刷新卡片时的记录数，用于增量刷新。
 
     QLabel *m_liveLabel = nullptr;       ///< 顶行右侧的实时进度文本。
+    QLabel *m_emptyLabel = nullptr;      ///< 尚无落库轮次时的占位说明。
     QVBoxLayout *m_roundLayout = nullptr; ///< 每轮卡片纵向容器。
     QHash<int, RoundCard> m_roundCards;   ///< 轮次号到卡片的映射。
 

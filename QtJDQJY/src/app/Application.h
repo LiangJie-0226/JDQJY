@@ -26,6 +26,9 @@ public:
      * @param argv 命令行参数数组
      */
     explicit Application(int &argc, char **argv);
+
+    /** @brief 在顶层窗口显示后同步原生标题栏主题并本地化标准按钮。 */
+    bool notify(QObject *receiver, QEvent *event) override;
 };
 
 #endif // APPLICATION_H

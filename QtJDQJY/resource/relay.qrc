@@ -5,6 +5,8 @@
         <file>icons/app.ico</file>
         <file>icons/eye-open.svg</file>
         <file>icons/eye-closed.svg</file>
+        <file>icons/action-view.svg</file>
+        <file>icons/action-export.svg</file>
         <file>icons/check.svg</file>
         <file>icons/logout.svg</file>
         <file>icons/tab-task.svg</file>

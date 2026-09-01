@@ -187,6 +187,11 @@ QFrame#RelayWorkstationCard[state="failed"] {
     background-color: rgba(255,83,120,16);
     border-color: rgba(255,83,120,190);
 }
+QFrame#RelayWorkstationCard[expanded="true"] {
+    background-color: rgba(11,22,38,235);
+    border-color: rgba(84,143,255,70);
+    border-radius: 12px;
+}
 
 /* 连接状态卡片边框反馈 */
 QFrame#RelayWorkstationCard[connected="true"] {
@@ -353,6 +358,61 @@ QLabel#WorkstationProfileMetrics {
     color: #9eb4ce;
     font-size: 8px;
 }
+QLabel#WorkstationSingleMark {
+    color: #55d8ff;
+    background-color: rgba(85,216,255,24);
+    border: 1px solid rgba(85,216,255,100);
+    border-radius: 9px;
+    font: 700 12px "Cascadia Mono";
+}
+QLabel#WorkstationSingleSub { color: #8ea6c7; font-size: 9px; }
+QLabel#WorkstationSingleState {
+    color: #8ea6c7;
+    border: 1px solid rgba(84,143,255,46);
+    border-radius: 10px;
+    padding: 4px 10px;
+    font-size: 10px;
+    font-weight: 600;
+}
+QLabel#WorkstationSingleState[state="running"] { color: #55d8ff; border-color: rgba(85,216,255,100); }
+QLabel#WorkstationSingleState[state="completed"],
+QLabel#WorkstationSingleState[state="validated"] { color: #67f7b1; border-color: rgba(103,247,177,100); }
+QLabel#WorkstationSingleState[state="failed"] { color: #ff5378; border-color: rgba(255,83,120,100); }
+QLabel#WorkstationSketchTitle { color: #55d8ff; font-size: 11px; font-weight: 700; }
+QFrame#RelayWorkstationCard[expanded="true"] QFrame#WorkstationModelBar {
+    min-height: 44px;
+    background: transparent;
+    border: none;
+}
+QFrame#RelayWorkstationCard[expanded="true"] QFrame#WorkstationDiagram {
+    background-color: rgba(255,255,255,5);
+    border: none;
+    border-radius: 8px;
+}
+QFrame#RelayWorkstationCard[expanded="true"] QLabel#WorkstationModel {
+    font-family: "Microsoft YaHei UI";
+    font-size: 12px;
+}
+QFrame#RelayWorkstationCard[expanded="true"] QFrame#WorkstationProfilePanel {
+    min-height: 54px;
+    padding: 7px 8px;
+    background-color: rgba(255,255,255,7);
+    border: none;
+    border-radius: 8px;
+}
+QFrame#RelayWorkstationCard[expanded="true"] QLabel#WorkstationProfileMode { font-size: 12px; color: #ebf3ff; }
+QFrame#RelayWorkstationCard[expanded="true"] QLabel#WorkstationProfileParameter { font-size: 10px; color: #ebf3ff; }
+QFrame#RelayWorkstationCard[expanded="true"] QLabel#WorkstationProfileMetrics { font-size: 10px; }
+QPushButton#WorkstationProgressButton {
+    min-height: 36px;
+    color: #06131d;
+    background-color: #6fc2e4;
+    border: none;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#WorkstationProgressButton:hover { background-color: #82d0ef; }
 QComboBox#WorkstationCombo {
     min-height: 30px;
     padding: 3px 7px;
@@ -792,3 +852,130 @@ QLabel#UserAvatar {
     font-size: 13px;
     font-weight: 700;
 }
+QFrame#WorkstationConfigStrip { background: #09182a; border: 1px solid #28486e; border-radius: 8px; }
+QFrame#WorkstationConfigStrip:hover { border-color: #54d6ff; background: #0c2035; }
+QFrame#WorkstationConfigStrip[locked="true"] { border-color: #203652; }
+QFrame#RelayWorkstationCard[expanded="true"] QFrame#WorkstationConfigStrip {
+    min-height: 42px;
+    background: transparent;
+}
+QLabel#WorkstationConfigCaption { color: #7088a8; border: none; background: transparent; font-size: 8px; }
+QLabel#WorkstationConfigValue { color: #dbeaff; border: none; background: transparent; font-size: 9px; font-weight: 600; }
+QLabel#WorkstationConfigArrow { color: #54d6ff; border: none; background: transparent; }
+QPushButton#WorkstationConfigButton { min-width: 48px; padding: 5px 8px; border-radius: 6px; color: #54d6ff; }
+QDialog#SlotConfigOverlay { background: rgba(1,7,14,194); }
+QScrollArea#SlotConfigScroll, QScrollArea#SlotConfigScroll > QWidget > QWidget { background: transparent; border: none; }
+QFrame#SlotConfigPanel { background: #0d1828; border: 1px solid rgba(85,216,255,89); border-top: none; border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+QLabel#SlotConfigTitle { color: #ebf3ff; font-size: 16px; font-weight: 600; background: transparent; border: none; }
+QLabel#SlotConfigHint { color: #8ea6c7; font-size: 12px; background: transparent; border: none; }
+QPushButton#SlotConfigTitleClose { color: #8ea6c7; background: transparent; border: none; border-radius: 8px; padding: 0; font-size: 22px; font-weight: 400; }
+QPushButton#SlotConfigTitleClose:hover { color: #ebf3ff; background: rgba(255,255,255,15); }
+QFrame#SlotConfigStatus { min-height: 44px; background: rgba(70,214,154,18); border: none; border-radius: 8px; }
+QLabel#SlotConfigConnectedDot, QLabel#SlotConfigConnectedText, QLabel#SlotConfigCode { color: #46d69a; background: transparent; border: none; font-size: 11px; }
+QLabel#SlotConfigOfflineDot, QLabel#SlotConfigOfflineText { color: #8ea6c7; background: transparent; border: none; font-size: 11px; }
+QLabel#SlotConfigCode { font-family: "Consolas"; }
+QLabel#SlotConfigFieldLabel { color: #8ea6c7; background: transparent; border: none; font-size: 12px; }
+QComboBox#SlotConfigModel, QComboBox#SlotConfigCase { min-height: 38px; padding: 0 10px; color: #ebf3ff; background: #08111f; border: 1px solid rgba(84,143,255,64); border-radius: 8px; font-size: 12px; }
+QComboBox#SlotConfigModel:focus, QComboBox#SlotConfigCase:focus { border-color: rgba(85,216,255,140); }
+QFrame#SlotConfigPreview { background: rgba(255,255,255,6); border: 1px solid rgba(84,143,255,40); border-radius: 10px; }
+QLabel#SlotConfigPreviewCaption { color: #8ea6c7; background: transparent; border: none; font-size: 11px; }
+QLabel#SlotConfigPreviewValue { color: #dbe8fa; background: transparent; border: none; font-size: 11px; font-weight: 500; }
+QLabel#SlotConfigMetricSummary { color: #7892b4; background: transparent; border: none; font-size: 10px; padding-top: 6px; }
+QLabel#SlotConfigNote { color: #637d9f; background: transparent; border: none; font-size: 10px; }
+QPushButton#SlotConfigCancel, QPushButton#SlotConfigSave { min-height: 34px; padding: 0 16px; border-radius: 9px; font-size: 12px; }
+QPushButton#SlotConfigCancel { color: #8ea6c7; background: transparent; border: 1px solid rgba(84,143,255,89); }
+QPushButton#SlotConfigCancel:hover { color: #ebf3ff; border-color: #54d6ff; }
+QPushButton#SlotConfigSave { color: #062033; background: #55d8ff; border: 1px solid #55d8ff; font-weight: 600; }
+QPushButton#SlotConfigSave:hover { background: #7be2ff; }
+QPushButton#SlotConfigSave:disabled { color: #637d9f; background: rgba(142,166,199,30); border-color: rgba(142,166,199,30); }
+QDialog#TaskMetricDialog {
+    background: #0b1626;
+    border: 1px solid rgba(85,216,255,86);
+    border-radius: 12px;
+}
+QFrame#TaskDialogTitleBar {
+    background: #121d2c;
+    border: none;
+    border-bottom: 1px solid rgba(84,143,255,40);
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+}
+QLabel#TaskDialogWindowTitle { color: #ebf3ff; font-size: 15px; font-weight: 600; }
+QLabel#TaskDialogLiveState { color: #63d7ff; font-size: 12px; font-weight: 600; padding-right: 6px; }
+QDialog#TaskMetricDialog QLabel#DialogTitle { color: #ebf3ff; font-size: 15px; font-weight: 600; }
+QPushButton#TaskDialogTitleClose {
+    color: #8ea6c7; background: transparent; border: none; border-radius: 6px;
+    padding: 0; font-size: 19px; font-weight: 400;
+}
+QPushButton#TaskDialogTitleClose:hover { color: #ebf3ff; background: rgba(255,255,255,16); }
+QWidget#TaskDialogBody { background: #0b1626; border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+QPushButton#TaskDialogCloseButton {
+    min-height: 32px; padding: 0 16px; color: #8ea6c7; background: transparent;
+    border: 1px solid rgba(84,143,255,89); border-radius: 9px;
+}
+QPushButton#TaskDialogCloseButton:hover { color: #ebf3ff; border-color: #54d6ff; }
+QLabel#SlotConfigPreview {
+    padding: 12px; color: #b9cce5; background: #0b1b2e;
+    border: 1px solid #25466d; border-radius: 9px;
+}
+QLabel#TaskMetricEmpty { color: #7088a8; font-size: 14px; padding: 48px; }
+QLabel#TaskMetricIdentity {
+    color: #8ea6c7; font-size: 11px; padding: 0 2px 6px 2px;
+    border-bottom: 1px solid rgba(84,143,255,36);
+}
+QGroupBox#MetricRoundCard {
+    color: #54d6ff; font-weight: 600; border: 1px solid #25466d;
+    border-radius: 10px; margin-top: 8px; padding-top: 8px; background: rgba(255,255,255,5);
+}
+QGroupBox#MetricRoundCard::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
+QFrame#MetricSummaryCard {
+    min-height: 48px; background: rgba(255,255,255,6); border: 1px solid rgba(84,143,255,36);
+    border-radius: 8px;
+}
+QLabel#MetricSummaryName { color: #8ea6c7; font-size: 10px; font-weight: 400; background: transparent; border: none; }
+QLabel#MetricSummaryStandard { color: #637d9f; font-size: 8px; font-weight: 400; background: transparent; border: none; }
+QLabel#MetricSummaryValue { color: #46d69a; font: 600 15px "Consolas"; background: transparent; border: none; }
+QGroupBox#MetricRoundCard QTableWidget {
+    color: #dbe8fa; background: transparent; border: none; border-radius: 0;
+    gridline-color: rgba(84,143,255,22); font: 11px "Consolas";
+}
+QGroupBox#MetricRoundCard QTableWidget::item { padding: 5px 6px; border: none; }
+QGroupBox#MetricRoundCard QHeaderView::section {
+    min-height: 50px; padding: 5px 6px; color: #8ea6c7; background: rgba(255,255,255,12);
+    border: none; border-right: 1px solid rgba(84,143,255,18); font-size: 11px; font-weight: 500;
+}
+QLabel#FilterLabel { color: #8ea6c7; font-size: 11px; }
+QFrame#ReportTimeRange { background: #09182a; border: 1px solid #28486e; border-radius: 7px; }
+QFrame#ReportTimeRange QDateTimeEdit { background: transparent; border: none; min-height: 30px; }
+QWidget#TableActionCell { background: transparent; border: none; }
+QToolButton#TableActionButton {
+    min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px;
+    padding: 0; color: #55d8ff; background: transparent;
+    border: 1px solid #28486e; border-radius: 7px;
+}
+QToolButton#TableActionButton:hover { background: #12304a; border-color: #54d6ff; }
+QToolButton#ReportActionButton {
+    min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px;
+    padding: 0; color: #55d8ff; background: transparent;
+    border: 1px solid #28486e; border-radius: 6px;
+}
+QToolButton#ReportActionButton:hover { background: #12304a; border-color: #54d6ff; }
+QTableWidget#TemplateTable QHeaderView::section { min-height: 38px; padding: 5px 8px; }
+QTableWidget#TemplateTable::item { padding: 7px 8px; }
+QLabel#TemplatePrimaryText { color: #ebf3ff; background: transparent; border: none; font: 600 12px "Consolas"; }
+QLabel#TemplateSecondaryText { color: #8ea6c7; background: transparent; border: none; font-size: 10px; padding: 0 4px; }
+QLabel#TemplateVoltageBadge { padding: 3px 12px; color: #9ec8ff; background: rgba(74,158,255,46); border: 1px solid rgba(74,158,255,115); border-radius: 11px; font: 600 11px "Consolas"; }
+QLabel#TemplateVoltageBadge[currentType="ac"] { color: #ffd07a; background: rgba(245,158,11,46); border-color: rgba(245,158,11,115); }
+QLabel#TemplateMetricTag { padding: 2px 8px; color: #9aeaff; background: rgba(85,216,255,36); border: 1px solid rgba(85,216,255,76); border-radius: 5px; font: 600 10px "Consolas"; }
+QLabel#TemplateMetricTag[required="true"] { color: #ffcf5a; background: rgba(255,184,77,41); border-color: rgba(255,184,77,76); }
+QLabel#TemplateStatusBadge { padding: 3px 10px; color: #8ea6c7; background: rgba(143,166,199,35); border: 1px solid rgba(143,166,199,76); border-radius: 11px; font-size: 11px; font-weight: 600; }
+QLabel#TemplateStatusBadge[active="true"] { color: #67f7b1; background: rgba(103,247,177,41); border-color: rgba(103,247,177,76); }
+QToolButton#TableActionButton[actionType="edit"] { color: #55d8ff; }
+QToolButton#TableActionButton[actionType="delete"] { color: #ff8aa3; }
+QTableWidget#ReportTable QHeaderView::section { min-height: 34px; padding: 5px 8px; }
+QTableWidget#ReportTable::item { padding: 7px 8px; }
+QScrollArea#TaskRoundScroll { background: transparent; border: none; }
+QScrollArea#TaskRoundScroll > QWidget > QWidget { background: transparent; }
+QDialog#TaskMetricDialog QScrollBar:vertical { width: 8px; background: #07111f; margin: 2px; }
+QDialog#TaskMetricDialog QScrollBar::handle:vertical { min-height: 32px; background: #31577d; border-radius: 4px; }
+QDialog#TaskMetricDialog QScrollBar::handle:vertical:hover { background: #54d6ff; }

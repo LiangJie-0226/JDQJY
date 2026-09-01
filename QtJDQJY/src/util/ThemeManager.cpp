@@ -9,6 +9,7 @@
  *   - 离线部署时也可直接把 qss 丢在 exe 同级 resource/qss/ 下
  */
 #include "ThemeManager.h"
+#include "WindowChrome.h"
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
@@ -62,6 +63,10 @@ bool ThemeManager::loadTheme(const QString &themeName)
 
     qApp->setStyleSheet(QString::fromUtf8(finalQss));
     m_currentTheme = themeName;
+    const bool dark = themeName != QStringLiteral("light");
+    const auto windows = QApplication::topLevelWidgets();
+    for (QWidget *window : windows)
+        WindowChrome::applyTitleBar(window, dark);
     return true;
 }
 

@@ -28,6 +28,10 @@
 #include <QFrame>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QEvent>
+#include <QTimer>
+#include <QGraphicsOpacityEffect>
+#include <QPalette>
 
 // ───────────────────────────────────────────────────────────────────────────
 // 表格列索引
@@ -44,47 +48,32 @@ static const char *const ITEM_SHORT_NAMES[9] = {
     "接触", "吸时", "释时", "回跳"
 };
 
-// 电压类型 → 配色（参考 UIv3 variables.css）
-struct VoltageStyle { QString bg; QString fg; QString border; };
-static VoltageStyle voltageStyle(const QString &vt)
-{
-    static const QHash<QString, VoltageStyle> map = {
-        {QStringLiteral("DC24V"),  {QStringLiteral("rgba(74,158,255,.18)"),  QStringLiteral("#9ec8ff"), QStringLiteral("rgba(74,158,255,.45)")}},
-        {QStringLiteral("DC48V"),  {QStringLiteral("rgba(91,143,255,.18)"),  QStringLiteral("#a3b8ff"), QStringLiteral("rgba(91,143,255,.45)")}},
-        {QStringLiteral("DC110V"), {QStringLiteral("rgba(123,111,255,.18)"), QStringLiteral("#beb6ff"), QStringLiteral("rgba(123,111,255,.45)")}},
-        {QStringLiteral("DC220V"), {QStringLiteral("rgba(168,123,255,.18)"), QStringLiteral("#cfb6ff"), QStringLiteral("rgba(168,123,255,.45)")}},
-        {QStringLiteral("AC24V"),  {QStringLiteral("rgba(245,158,11,.18)"),  QStringLiteral("#ffd07a"), QStringLiteral("rgba(245,158,11,.45)")}},
-        {QStringLiteral("AC110V"), {QStringLiteral("rgba(239,140,10,.18)"),  QStringLiteral("#ffc377"), QStringLiteral("rgba(239,140,10,.45)")}},
-        {QStringLiteral("AC220V"), {QStringLiteral("rgba(229,90,10,.18)"),   QStringLiteral("#ffa872"), QStringLiteral("rgba(229,90,10,.45)")}},
-    };
-    static const VoltageStyle fallback{
-        QStringLiteral("rgba(143,166,199,.18)"),
-        QStringLiteral("#cfdcef"),
-        QStringLiteral("rgba(143,166,199,.45)")};
-    return map.value(vt, fallback);
-}
-
 // ───────────────────────────────────────────────────────────────────────────
-// 触点点阵：4 个圆点，前 pairs 个高亮，其余暗
+// 触点点阵：按型号真实触点组数显示，至少保留 4 个位置以对齐原型
 // ───────────────────────────────────────────────────────────────────────────
 class ContactDots : public QWidget {
 public:
     explicit ContactDots(int pairs, QWidget *parent = nullptr)
-        : QWidget(parent), m_pairs(qBound(0, pairs, 4))
+        : QWidget(parent), m_pairs(qBound(0, pairs, 8))
     {
         setFixedHeight(28);
-        setFixedWidth(80);
+        setFixedWidth(100);
     }
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const int dot = 10, gap = 6;
-        const int total = 4 * dot + 3 * gap;
+        const int count = qMax(4, m_pairs);
+        const int dot = count > 4 ? 8 : 10;
+        const int gap = count > 4 ? 4 : 6;
+        const int total = count * dot + (count - 1) * gap;
         int x = (width() - total) / 2;
         const int y = (height() - dot) / 2;
-        for (int i = 0; i < 4; ++i) {
-            QColor c = (i < m_pairs) ? QColor("#55d8ff") : QColor(255, 255, 255, 30);
+        const QColor active = palette().color(QPalette::Highlight);
+        QColor inactive = palette().color(QPalette::Mid);
+        inactive.setAlpha(72);
+        for (int i = 0; i < count; ++i) {
+            const QColor c = (i < m_pairs) ? active : inactive;
             p.setBrush(c); p.setPen(Qt::NoPen);
             p.drawRoundedRect(QRect(x, y, dot, dot), 3, 3);
             x += dot + gap;
@@ -105,12 +94,9 @@ static QWidget *buildVoltageBadge(const QString &vt, QWidget *parent)
     lay->setSpacing(0);
     lay->addStretch();
     auto *lbl = new QLabel(vt, wrap);
-    const VoltageStyle s = voltageStyle(vt);
-    lbl->setStyleSheet(QStringLiteral(
-        "QLabel{ padding:3px 12px; border-radius:11px;"
-        " background:%1; color:%2; border:1px solid %3;"
-        " font: 600 11px 'JetBrains Mono','Consolas',monospace; letter-spacing:0.4px; }"
-    ).arg(s.bg).arg(s.fg).arg(s.border));
+    lbl->setObjectName(QStringLiteral("TemplateVoltageBadge"));
+    lbl->setProperty("currentType", vt.startsWith(QStringLiteral("AC"))
+                                        ? QStringLiteral("ac") : QStringLiteral("dc"));
     lay->addWidget(lbl);
     lay->addStretch();
     return wrap;
@@ -125,7 +111,7 @@ static QWidget *buildContactCell(int pairs, QWidget *parent)
     lay->addWidget(new ContactDots(pairs, wrap), 0, Qt::AlignHCenter);
     auto *txt = new QLabel(QString("%1 对").arg(pairs), wrap);
     txt->setAlignment(Qt::AlignCenter);
-    txt->setStyleSheet("color:#8ea6c7; font-size:10px;");
+    txt->setObjectName(QStringLiteral("TemplateSecondaryText"));
     lay->addWidget(txt);
     return wrap;
 }
@@ -154,29 +140,21 @@ static QWidget *buildItemsCell(int enabledMask, int requiredMask, QWidget *paren
     for (int b : shown) {
         const bool req = ((requiredMask >> b) & 1) != 0;
         auto *t = new QLabel(QString::fromUtf8(ITEM_SHORT_NAMES[b]), tags);
-        const QString bg     = req ? QStringLiteral("rgba(255,184,77,.16)")
-                                   : QStringLiteral("rgba(85,216,255,.14)");
-        const QString fg     = req ? QStringLiteral("#ffcf5a") : QStringLiteral("#9aeaff");
-        const QString border = req ? QStringLiteral("rgba(255,184,77,.30)")
-                                   : QStringLiteral("rgba(85,216,255,.30)");
-        t->setStyleSheet(QStringLiteral(
-            "QLabel{ padding:2px 8px; border-radius:5px;"
-            " background:%1; color:%2; border:1px solid %3;"
-            " font: 600 10px 'JetBrains Mono','Consolas',monospace; }"
-        ).arg(bg).arg(fg).arg(border));
+        t->setObjectName(QStringLiteral("TemplateMetricTag"));
+        t->setProperty("required", req);
         tagLay->addWidget(t);
     }
     const int shownCount = static_cast<int>(shown.size());
     if (enabled > shownCount) {
         auto *more = new QLabel(QString("+%1").arg(enabled - shownCount), tags);
-        more->setStyleSheet("color:#8ea6c7; font-size:10px; padding:0 4px;");
+        more->setObjectName(QStringLiteral("TemplateSecondaryText"));
         tagLay->addWidget(more);
     }
     tagLay->addStretch();
     lay->addWidget(tags);
 
     auto *meta = new QLabel(QString("%1 项启用 / 必测 %2").arg(enabled).arg(required), wrap);
-    meta->setStyleSheet("color:#8ea6c7; font-size:10px;");
+    meta->setObjectName(QStringLiteral("TemplateSecondaryText"));
     lay->addWidget(meta);
     return wrap;
 }
@@ -193,16 +171,8 @@ static QWidget *buildStatusBadge(bool active, QWidget *parent)
     // 为标签保留完整的双字显示宽度，避免在高DPI下被压缩成单个“启”字。
     lbl->setMinimumWidth(58);
     lbl->setAlignment(Qt::AlignCenter);
-    const QString bg     = active ? QStringLiteral("rgba(103,247,177,.16)")
-                                  : QStringLiteral("rgba(143,166,199,.14)");
-    const QString fg     = active ? QStringLiteral("#67f7b1") : QStringLiteral("#8ea6c7");
-    const QString border = active ? QStringLiteral("rgba(103,247,177,.30)")
-                                  : QStringLiteral("rgba(143,166,199,.30)");
-    lbl->setStyleSheet(QStringLiteral(
-        "QLabel{ padding:3px 12px; border-radius:11px;"
-        " background:%1; color:%2; border:1px solid %3;"
-        " font: 600 11px 'PingFang SC','Microsoft YaHei',sans-serif; }"
-    ).arg(bg).arg(fg).arg(border));
+    lbl->setObjectName(QStringLiteral("TemplateStatusBadge"));
+    lbl->setProperty("active", active);
     lay->addWidget(lbl);
     lay->addStretch();
     return wrap;
@@ -239,12 +209,15 @@ void TemplateView::buildUi()
     m_searchEdit = new QLineEdit(panel->body());
     m_searchEdit->setPlaceholderText("搜索型号编码、名称或制造商（回车）");
     m_searchEdit->setClearButtonEnabled(true);
-    m_searchEdit->setMinimumHeight(32);
+    m_searchEdit->setFixedHeight(38);
+    m_searchEdit->setMinimumWidth(280);
+    m_searchEdit->setMaximumWidth(420);
 
     m_voltageFilter = new QComboBox(panel->body());
     m_voltageFilter->addItem("全部电压", "");
     for (const auto &v : QStringList{"DC24V","DC48V","DC110V","DC220V","AC24V","AC110V","AC220V"})
         m_voltageFilter->addItem(v, v);
+    m_voltageFilter->setFixedSize(140, 38);
 
     m_pairFilter = new QComboBox(panel->body());
     m_pairFilter->addItem("全部触点", 0);
@@ -252,20 +225,29 @@ void TemplateView::buildUi()
     m_pairFilter->addItem("2 对触点", 2);
     m_pairFilter->addItem("3 对触点", 3);
     m_pairFilter->addItem("4 对触点", 4);
+    m_pairFilter->addItem("5 对触点", 5);
+    m_pairFilter->addItem("6 对触点", 6);
+    m_pairFilter->addItem("7 对触点", 7);
+    m_pairFilter->addItem("8 对触点", 8);
+    m_pairFilter->setFixedSize(140, 38);
 
     m_btnAdd = new QPushButton("+ 新增类型", panel->body());
     m_btnAdd->setObjectName("SolidBtn");
     m_btnReload = new QPushButton("刷新", panel->body());
+    m_btnAdd->setFixedSize(120, 38);
+    m_btnReload->setFixedSize(88, 38);
 
-    bar->addWidget(m_searchEdit, 2);
+    bar->addWidget(m_searchEdit);
     bar->addWidget(m_voltageFilter);
     bar->addWidget(m_pairFilter);
+    bar->addStretch(1);
     bar->addWidget(m_btnAdd);
     bar->addWidget(m_btnReload);
     body->addLayout(bar);
 
     // ── 表格 ────────────────────────────────────────────────────────
     m_table = new QTableWidget(panel->body());
+    m_table->setObjectName(QStringLiteral("TemplateTable"));
     const QStringList headers = {
         "序号", "型号编码 / 名称", "电压类型", "触点对数",
         "线圈参数", "测试项目", "状态", "操作"
@@ -279,18 +261,13 @@ void TemplateView::buildUi()
     m_table->setShowGrid(false);
     m_table->setFocusPolicy(Qt::NoFocus);
     m_table->setAlternatingRowColors(true);
-    m_table->verticalHeader()->setDefaultSectionSize(64);
-    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(COL_CODE,  QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(COL_ITEMS, QHeaderView::Stretch);
-    // 状态和操作单元使用setCellWidget()绘制，表头无法从内部控件推导出可靠宽度。
-    // 将这两列设为固定宽度，防止窗口缩放或高DPI环境下按钮和状态文字被挤压。
-    m_table->horizontalHeader()->setSectionResizeMode(COL_STATUS, QHeaderView::Fixed);
-    m_table->horizontalHeader()->setSectionResizeMode(COL_ACTION, QHeaderView::Fixed);
-    m_table->setColumnWidth(COL_STATUS, 104);
-    m_table->setColumnWidth(COL_ACTION, 116);
+    m_table->verticalHeader()->setMinimumSectionSize(68);
+    m_table->verticalHeader()->setDefaultSectionSize(68);
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     m_table->horizontalHeader()->setStretchLastSection(false);
-    m_table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_table->setWordWrap(false);
+    m_table->viewport()->installEventFilter(this);
     body->addWidget(m_table, 1);
 
     // ── 分页 ────────────────────────────────────────────────────────
@@ -316,6 +293,46 @@ void TemplateView::buildUi()
         auto *it = m_table->item(idx.row(), COL_SEQ);
         if (it) onEditClicked(it->data(Qt::UserRole).toInt());
     });
+    QTimer::singleShot(0, this, &TemplateView::updateColumnWidths);
+}
+
+bool TemplateView::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_table && watched == m_table->viewport() && event->type() == QEvent::Resize
+        && !m_columnResizePending) {
+        m_columnResizePending = true;
+        QTimer::singleShot(0, this, [this] {
+            m_columnResizePending = false;
+            updateColumnWidths();
+        });
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void TemplateView::updateColumnWidths()
+{
+    if (!m_table || m_table->viewport()->width() <= 0)
+        return;
+
+    const int width = m_table->viewport()->width();
+    const int sequenceWidth = 54;
+    const int statusWidth = 92;
+    const int actionWidth = 112;
+    const int flexible = qMax(600, width - sequenceWidth - statusWidth - actionWidth);
+    const int codeWidth = flexible * 25 / 100;
+    const int voltageWidth = flexible * 12 / 100;
+    const int pairsWidth = flexible * 11 / 100;
+    const int coilWidth = flexible * 18 / 100;
+    const int itemsWidth = flexible - codeWidth - voltageWidth - pairsWidth - coilWidth;
+
+    m_table->setColumnWidth(COL_SEQ, sequenceWidth);
+    m_table->setColumnWidth(COL_CODE, codeWidth);
+    m_table->setColumnWidth(COL_VOLTAGE, voltageWidth);
+    m_table->setColumnWidth(COL_PAIRS, pairsWidth);
+    m_table->setColumnWidth(COL_COIL, coilWidth);
+    m_table->setColumnWidth(COL_ITEMS, itemsWidth);
+    m_table->setColumnWidth(COL_STATUS, statusWidth);
+    m_table->setColumnWidth(COL_ACTION, actionWidth);
 }
 
 void TemplateView::reload()
@@ -342,7 +359,6 @@ void TemplateView::reload()
         auto *seqIt = new QTableWidgetItem(QString::number(seq));
         seqIt->setTextAlignment(Qt::AlignCenter);
         seqIt->setData(Qt::UserRole, t->id());
-        seqIt->setForeground(QColor("#8ea6c7"));
         m_table->setItem(r, COL_SEQ, seqIt);
 
         // ── 型号编码 / 名称（两行）
@@ -350,11 +366,11 @@ void TemplateView::reload()
         auto *cv = new QVBoxLayout(codeWrap);
         cv->setContentsMargins(8, 6, 8, 6); cv->setSpacing(2);
         auto *lblCode = new QLabel(t->code().isEmpty() ? "—" : t->code(), codeWrap);
-        lblCode->setStyleSheet("color:#ebf3ff; font: 600 13px 'JetBrains Mono','Consolas',monospace;");
+        lblCode->setObjectName(QStringLiteral("TemplatePrimaryText"));
         cv->addWidget(lblCode);
         if (!t->modelName().isEmpty()) {
             auto *lblName = new QLabel(t->modelName(), codeWrap);
-            lblName->setStyleSheet("color:#8ea6c7; font-size:11px;");
+            lblName->setObjectName(QStringLiteral("TemplateSecondaryText"));
             lblName->setWordWrap(false);
             cv->addWidget(lblName);
         }
@@ -371,13 +387,15 @@ void TemplateView::reload()
         auto *coilWrap = new QWidget();
         auto *clay = new QVBoxLayout(coilWrap);
         clay->setContentsMargins(8, 6, 8, 6); clay->setSpacing(2);
-        auto *lblCoil = new QLabel(QString("%1 ~ %2 Ω")
-            .arg(t->coilRMin(), 0, 'f', 1).arg(t->coilRMax(), 0, 'f', 1), coilWrap);
-        lblCoil->setStyleSheet("color:#ebf3ff; font: 12px 'JetBrains Mono','Consolas',monospace;");
+        auto *lblCoil = new QLabel(QString("≤ %1 W · %2～%3 Ω")
+            .arg(t->powerMax(), 0, 'f', 3)
+            .arg(t->coilRMin(), 0, 'f', 1)
+            .arg(t->coilRMax(), 0, 'f', 1), coilWrap);
+        lblCoil->setObjectName(QStringLiteral("TemplatePrimaryText"));
         clay->addWidget(lblCoil);
         if (!t->manufacturer().isEmpty()) {
             auto *lblM = new QLabel(t->manufacturer(), coilWrap);
-            lblM->setStyleSheet("color:#8ea6c7; font-size:10px;");
+            lblM->setObjectName(QStringLiteral("TemplateSecondaryText"));
             clay->addWidget(lblM);
         }
         m_table->setCellWidget(r, COL_COIL, coilWrap);
@@ -391,27 +409,24 @@ void TemplateView::reload()
         // ── 操作（编辑 / 删除）
         const int tid = t->id();
         auto *actWrap = new QWidget();
-        // 两个32像素操作按钮加间距和边距至少需要82像素；设置最小宽度后，
-        // 即使外部样式或DPI变化也不会把按钮横向压扁或相互覆盖。
-        actWrap->setMinimumWidth(96);
+        actWrap->setObjectName(QStringLiteral("TableActionCell"));
+        actWrap->setMinimumWidth(108);
         auto *al = new QHBoxLayout(actWrap);
-        al->setContentsMargins(4, 4, 4, 4); al->setSpacing(6);
+        al->setContentsMargins(8, 8, 8, 8); al->setSpacing(8);
         al->addStretch();
-        auto makeBtn = [&](const QString &text, const QString &tip, const QString &color) {
+        auto makeBtn = [&](const QString &text, const QString &tip, const QString &kind) {
             auto *b = new QToolButton(actWrap);
+            b->setObjectName(QStringLiteral("TableActionButton"));
             b->setText(text);
             b->setToolTip(tip);
             b->setCursor(Qt::PointingHandCursor);
-            b->setFixedSize(32, 32);
-            b->setStyleSheet(QStringLiteral(
-                "QToolButton{ border:1px solid rgba(143,166,199,.30); border-radius:6px;"
-                " background:rgba(15,29,54,.45); color:%1; font-size:14px; }"
-                "QToolButton:hover{ background:rgba(85,216,255,.10); border-color:rgba(85,216,255,.45); }"
-            ).arg(color));
+            b->setFixedSize(36, 36);
+            b->setProperty("actionType", kind);
+            b->setAccessibleName(tip);
             return b;
         };
-        auto *bEdit = makeBtn(QStringLiteral("✎"), QStringLiteral("编辑"), QStringLiteral("#9aeaff"));
-        auto *bDel  = makeBtn(QStringLiteral("✕"), QStringLiteral("删除"), QStringLiteral("#ff8aa3"));
+        auto *bEdit = makeBtn(QStringLiteral("✎"), QStringLiteral("编辑型号"), QStringLiteral("edit"));
+        auto *bDel  = makeBtn(QStringLiteral("✕"), QStringLiteral("删除型号"), QStringLiteral("delete"));
         connect(bEdit, &QToolButton::clicked, this, [this, tid] { onEditClicked(tid); });
         connect(bDel,  &QToolButton::clicked, this, [this, tid] { onDeleteClicked(tid); });
         al->addWidget(bEdit);
@@ -419,12 +434,15 @@ void TemplateView::reload()
         al->addStretch();
         m_table->setCellWidget(r, COL_ACTION, actWrap);
 
-        // 禁用行整体半透明
+        // Qt 样式表不支持 opacity，使用图形效果保证禁用行在两套主题下都可辨识。
         if (!active) {
-            for (int c = 0; c < COL_COUNT; ++c)
-                if (auto *w = m_table->cellWidget(r, c)) w->setStyleSheet(
-                    w->styleSheet() + "QWidget{opacity:.55;}");
-            seqIt->setForeground(QColor("#6b7ba4"));
+            for (int c = 0; c < COL_COUNT; ++c) {
+                if (auto *w = m_table->cellWidget(r, c)) {
+                    auto *effect = new QGraphicsOpacityEffect(w);
+                    effect->setOpacity(0.55);
+                    w->setGraphicsEffect(effect);
+                }
+            }
         }
     }
     qDeleteAll(items);
@@ -432,6 +450,7 @@ void TemplateView::reload()
     if (auto *gp = qobject_cast<GlassPanel*>(m_table->parentWidget()->parentWidget())) {
         gp->setSubtitle(QString("全部 %1 条 / %2 页").arg(total).arg(m_pager->totalPages()));
     }
+    updateColumnWidths();
 }
 
 // ── 行操作 ────────────────────────────────────────────────────────────────

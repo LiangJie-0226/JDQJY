@@ -21,6 +21,7 @@
 #include "service/ReportService.h"
 #include "service/TestCaseService.h"
 #include "service/RelayTestProfileService.h"
+#include "service/TaskMetricService.h"
 #include "service/RelayTestCommandService.h"
 #include "service/PowerSupplyService.h"
 #include "service/RelayTestWorkflowService.h"
@@ -306,6 +307,7 @@ void MainWindow::setupServices()
     m_reportSvc = new ReportService(this);
     m_testCaseSvc = new TestCaseService(this);
     m_profileSvc = new RelayTestProfileService(this);
+    m_metricSvc = new TaskMetricService(this);
 }
 
 /**
@@ -485,8 +487,9 @@ void MainWindow::setupTopBar()
 void MainWindow::setupViews()
 {
     // 创建五个功能子视图，注入所需服务
-    m_taskExec     = new TaskExecuteView(m_profileSvc, this);
-    m_history      = new HistoryView(m_historySvc, m_reportSvc, this);
+    m_taskExec     = new TaskExecuteView(m_profileSvc, m_metricSvc, this);
+    m_history      = new HistoryView(m_historySvc, m_reportSvc,
+                                     m_profileSvc, m_metricSvc, this);
     m_templateView = new TemplateView(m_templateSvc, this);
     m_testCaseView = new TestCaseView(m_testCaseSvc, this);
     m_settingsView = new SettingsView(this);
@@ -648,7 +651,7 @@ void MainWindow::setupCommunicationLog()
     auto *debugRow = new QHBoxLayout();
     debugRow->setSpacing(6);
 
-    auto *slotLabel = new QLabel(tr("槽位:"), panel);
+    auto *slotLabel = new QLabel(tr("工位:"), panel);
     m_debugSlotCombo = new QComboBox(panel);
     for (int i = 0; i < 8; ++i)
         m_debugSlotCombo->addItem(QStringLiteral("工位#%1").arg(i + 1), i);
@@ -902,9 +905,6 @@ void MainWindow::setupConnections()
             profiles.append(m_taskExec->profileForSlot(slot));
         m_testWorkflow->startBatch(slotIndices, profiles);
     });
-    connect(m_taskExec, &TaskExecuteView::reportRequested,
-            m_history, &HistoryView::reloadAndOpenReport);
-
     // 嵌入式TCP客户端连接状态和网络错误 → 主窗口。
     connect(m_connection, &DeviceConnectionService::connectionStateChanged,
             this, &MainWindow::onConnectionStateChanged);
@@ -918,7 +918,7 @@ void MainWindow::setupConnections()
     /* 主窗口仅展示流程服务输出的电压和简短状态，不参与状态迁移。 */
     connect(m_testWorkflow, &RelayTestWorkflowService::measuredVoltageChanged,
             this, [this](int slot, double voltageV) {
-        m_sbVoltage->setText(tr("卡槽%1电压 %2 V")
+        m_sbVoltage->setText(tr("工位%1电压 %2 V")
                                  .arg(slot + 1).arg(voltageV, 0, 'f', 3));
     });
     connect(m_testWorkflow, &RelayTestWorkflowService::statusChanged,
@@ -961,13 +961,13 @@ void MainWindow::setupConnections()
     connect(m_testWorkflow, &RelayTestWorkflowService::testStartFailed,
             this, [this](int slot, const QString &reason) {
         appendConnectionLog(
-            QStringLiteral("卡槽%1任务失败").arg(slot + 1),
+            QStringLiteral("工位%1任务失败").arg(slot + 1),
             QStringLiteral("启动链已终止：%1").arg(reason));
         Logger::error(
             "RelayTestWorkflow",
-            QStringLiteral("卡槽%1启动失败：%2").arg(slot + 1).arg(reason));
+            QStringLiteral("工位%1启动失败：%2").arg(slot + 1).arg(reason));
         statusBar()->showMessage(
-            QStringLiteral("卡槽%1启动失败：%2").arg(slot + 1).arg(reason),
+            QStringLiteral("工位%1启动失败：%2").arg(slot + 1).arg(reason),
             10000);
         m_taskExec->onTestStartFailed(slot, reason);
         /* 启动失败的子任务仍有固定报告号，立即刷新报告列表供追溯。 */

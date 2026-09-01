@@ -5,18 +5,23 @@
 #include "TaskMetricDialog.h"
 
 #include "model/MeasureRecord.h"
-#include "model/SubTask.h"
-#include "persist/Repository/MeasureRecordRepo.h"
-#include "persist/Repository/SubTaskRepo.h"
+#include "service/TaskMetricService.h"
+#include "util/WindowChrome.h"
 
 #include <QDialogButtonBox>
+#include <QFrame>
+#include <QGuiApplication>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPushButton>
+#include <QScreen>
 #include <QScrollArea>
+#include <QShowEvent>
 #include <QSizePolicy>
 #include <QTableWidget>
 #include <QTimer>
+#include <QWindow>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -113,6 +118,23 @@ QString ruleRangeText(const RelayMetricRule &rule)
     return QStringLiteral("仅记录，不限范围");
 }
 
+/** @brief 将规则压缩为适合表头和额定参考的短文本。 */
+QString compactRuleText(const RelayMetricRule &rule)
+{
+    const QString unit = rule.unit.trimmed();
+    if (rule.hasMin && rule.hasMax) {
+        return QStringLiteral("%1～%2 %3")
+            .arg(rule.minValue, 0, 'g', 6)
+            .arg(rule.maxValue, 0, 'g', 6)
+            .arg(unit).trimmed();
+    }
+    if (rule.hasMax)
+        return QStringLiteral("< %1 %2").arg(rule.maxValue, 0, 'g', 6).arg(unit).trimmed();
+    if (rule.hasMin)
+        return QStringLiteral("> %1 %2").arg(rule.minValue, 0, 'g', 6).arg(unit).trimmed();
+    return QStringLiteral("仅记录");
+}
+
 /** @brief 将判定枚举转换为界面文本。 */
 QString outcomeText(const MeasureRecord *record)
 {
@@ -161,10 +183,12 @@ QTableWidgetItem *matrixCell(const MeasureRecord *record,
         return makeItem(QStringLiteral("—"), QColor(QStringLiteral("#8ea6c7")));
     if (!record->valid())
         return makeItem(QStringLiteral("无效"), QColor(QStringLiteral("#f0b84b")));
-    const QString value = QStringLiteral("%1").arg(record->value(), 0, 'f', 3);
+    const QString value = QStringLiteral("%1 %2")
+                              .arg(record->value(), 0, 'f', 3)
+                              .arg(unit).trimmed();
     auto *item = makeItem(value, outcomeColor(record));
     QStringList tips;
-    tips.append(QStringLiteral("%1 %2").arg(value, unit));
+    tips.append(value);
     tips.append(QStringLiteral("判定：%1").arg(outcomeText(record)));
     tips.append(QStringLiteral("公式：%1").arg(metricFormula(itemBit)));
     if (record->faultFlags() != 0U)
@@ -201,11 +225,11 @@ QList<const RelayMetricRule *> coilRules(const RelayTestProfile &profile)
     return rules;
 }
 
-/** @brief 生成表头项：名称(单位)，悬停给出计算方式与判定规则。 */
+/** @brief 生成表头项：名称和执行时阈值，悬停给出完整规则。 */
 QTableWidgetItem *headerItem(const RelayMetricRule &rule)
 {
     auto *item = new QTableWidgetItem(
-        QStringLiteral("%1(%2)").arg(rule.name, rule.unit));
+        QStringLiteral("%1\n（%2）").arg(rule.name, compactRuleText(rule)));
     item->setToolTip(QStringLiteral("%1\n判定规则：%2，%3")
                          .arg(metricFormula(rule.itemBit),
                               rule.required ? QStringLiteral("必测")
@@ -217,16 +241,70 @@ QTableWidgetItem *headerItem(const RelayMetricRule &rule)
 /** @brief 为只读指标表统一设置交互与无滚动展示策略。 */
 void configureTable(QTableWidget *table)
 {
-    table->setAlternatingRowColors(true);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setAlternatingRowColors(false);
+    table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->verticalHeader()->setVisible(false);
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(RoundContactColumn,
-                                                    QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(RoundContactColumn, QHeaderView::Fixed);
+    table->horizontalHeader()->setSectionResizeMode(RoundNcColumn, QHeaderView::Fixed);
+    table->horizontalHeader()->setSectionResizeMode(RoundNoColumn, QHeaderView::Fixed);
+    table->setColumnWidth(RoundContactColumn, 68);
+    table->setColumnWidth(RoundNcColumn, 96);
+    table->setColumnWidth(RoundNoColumn, 96);
+    table->horizontalHeader()->setFixedHeight(50);
+    table->verticalHeader()->setMinimumSectionSize(38);
+    table->verticalHeader()->setDefaultSectionSize(38);
     table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+/** @brief 创建与HTML原型一致的“名称/标准 + 大号实测值”指标卡。 */
+QFrame *createMetricCard(const RelayMetricRule &rule,
+                         QHash<int, QLabel *> &valueLabels,
+                         QHash<int, QLabel *> &standardLabels,
+                         QWidget *parent)
+{
+    auto *frame = new QFrame(parent);
+    frame->setObjectName(QStringLiteral("MetricSummaryCard"));
+    frame->setMinimumWidth(180);
+    frame->setMaximumWidth(220);
+    auto *layout = new QHBoxLayout(frame);
+    layout->setContentsMargins(12, 7, 12, 7);
+    layout->setSpacing(12);
+
+    auto *captionBox = new QVBoxLayout();
+    captionBox->setSpacing(2);
+    auto *name = new QLabel(rule.name, frame);
+    name->setObjectName(QStringLiteral("MetricSummaryName"));
+    auto *standard = new QLabel(QStringLiteral("标准 %1").arg(compactRuleText(rule)), frame);
+    standard->setObjectName(QStringLiteral("MetricSummaryStandard"));
+    captionBox->addWidget(name);
+    captionBox->addWidget(standard);
+
+    auto *value = new QLabel(QStringLiteral("—"), frame);
+    value->setObjectName(QStringLiteral("MetricSummaryValue"));
+    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    layout->addLayout(captionBox, 1);
+    layout->addWidget(value);
+    valueLabels.insert(rule.itemBit, value);
+    standardLabels.insert(rule.itemBit, standard);
+    return frame;
+}
+
+/** @brief 原型中的紧凑表头名称，阈值仍来自执行时规则快照。 */
+QString compactMetricName(int itemBit, const QString &fallback)
+{
+    switch (itemBit) {
+    case 6: return QStringLiteral("吸合时间");
+    case 7: return QStringLiteral("释放时间");
+    case 8: return QStringLiteral("吸合回跳");
+    case 9: return QStringLiteral("吸合断开");
+    case 10: return QStringLiteral("释放断开");
+    case 11: return QStringLiteral("释放回跳");
+    default: return fallback;
+    }
 }
 
 /** @brief 按表头和全部数据行计算高度，禁止单轮表格内部滚动。 */
@@ -245,24 +323,36 @@ void fitTableHeightToRows(QTableWidget *table)
 
 } // namespace
 
-TaskMetricDialog::TaskMetricDialog(int slot,
-                                   quint32 taskId,
+TaskMetricDialog::TaskMetricDialog(TaskMetricService *service,
                                    const QString &subTaskId,
-                                   const RelayTestProfile &profile,
                                    bool running,
                                    QWidget *parent)
     : QDialog(parent)
-    , m_slot(slot)
-    , m_taskId(taskId)
+    , m_service(service)
     , m_subTaskId(subTaskId)
-    , m_profile(profile)
     , m_running(running)
     , m_refreshTimer(new QTimer(this))
 {
+    TaskMetricSnapshot initial;
+    if (m_service && m_service->load(m_subTaskId, &initial)) {
+        m_slot = initial.slot;
+        m_profile = initial.profile;
+        m_records = initial.records;
+    }
     setAttribute(Qt::WA_DeleteOnClose);
-    setWindowTitle(QStringLiteral("工位 #%1 任务详情").arg(m_slot + 1));
+    setWindowTitle(
+        QStringLiteral("%1 · %2 · %3")
+            .arg(m_slot >= 0 ? QStringLiteral("工位 #%1").arg(m_slot + 1)
+                             : QStringLiteral("历史任务"))
+            .arg(m_profile.templateCode.isEmpty()
+                     ? QStringLiteral("未选择继电器") : m_profile.templateCode)
+            .arg(m_profile.testCaseName.isEmpty()
+                     ? QStringLiteral("未选择测试案例") : m_profile.testCaseName));
     setObjectName(QStringLiteral("TaskMetricDialog"));
-    resize(1280, 780);
+    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    setWindowModality(Qt::NonModal);
+    resize(1180, 740);
+    setMinimumSize(780, 540);
     buildUi();
     reloadRecords();
 
@@ -274,51 +364,79 @@ TaskMetricDialog::TaskMetricDialog(int slot,
         m_refreshTimer->start();
 }
 
+void TaskMetricDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    QWidget *anchor = parentWidget() ? parentWidget()->window() : nullptr;
+    QScreen *screen = anchor && anchor->windowHandle()
+        ? anchor->windowHandle()->screen() : QGuiApplication::primaryScreen();
+    const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1280, 800);
+    const QSize target(qMin(1180, available.width() - 48),
+                       qMin(740, available.height() - 48));
+    resize(target.expandedTo(minimumSize()));
+    const QRect reference = anchor ? anchor->frameGeometry() : available;
+    move(reference.center() - rect().center());
+}
+
 void TaskMetricDialog::updateLiveState(quint8 state,
                                        quint8 /*stepOrder*/,
                                        quint16 cycleIndex,
-                                       quint16 progressPermille)
+                                       quint16 /*progressPermille*/)
 {
     QString liveText;
     if (state == 9U) {
-        liveText = QStringLiteral("任务完成");
+        m_running = false;
+        m_liveLabel->hide();
+        return;
     } else if (state == 10U) {
         liveText = QStringLiteral("故障告警");
     } else if (state >= 1U && state <= 8U) {
-        liveText = QStringLiteral("执行中 · 第%1轮 · 进度%2%")
-                       .arg(cycleIndex)
-                       .arg(double(progressPermille) / 10.0, 0, 'f', 1);
+        liveText = QStringLiteral("执行中 · 第%1轮").arg(qMax<quint16>(1U, cycleIndex));
     } else {
         liveText = m_running ? QStringLiteral("执行中") : QStringLiteral("待开始/已结束");
     }
     m_liveLabel->setText(liveText);
+    m_liveLabel->show();
 }
 
 void TaskMetricDialog::buildUi()
 {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(18, 16, 18, 16);
-    root->setSpacing(10);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
 
-    auto *titleLabel = new QLabel(
-        QStringLiteral("工位 #%1 · %2 · %3")
-            .arg(m_slot + 1)
-            .arg(m_profile.templateCode.isEmpty()
-                     ? QStringLiteral("未选择继电器") : m_profile.templateCode)
-            .arg(m_profile.testCaseName.isEmpty()
-                     ? QStringLiteral("未选择测试案例") : m_profile.testCaseName),
-        this);
-    titleLabel->setObjectName(QStringLiteral("DialogTitle"));
+    auto *titleBar = new QFrame(this);
+    titleBar->setObjectName(QStringLiteral("TaskDialogTitleBar"));
+    titleBar->setFixedHeight(42);
+    auto *titleBarLayout = new QHBoxLayout(titleBar);
+    titleBarLayout->setContentsMargins(16, 0, 10, 0);
+    titleBarLayout->setSpacing(8);
+    auto *windowTitleLabel = new QLabel(this->windowTitle(), titleBar);
+    windowTitleLabel->setObjectName(QStringLiteral("TaskDialogWindowTitle"));
+    auto *titleClose = new QPushButton(QStringLiteral("×"), titleBar);
+    titleClose->setObjectName(QStringLiteral("TaskDialogTitleClose"));
+    titleClose->setToolTip(QStringLiteral("关闭"));
+    titleClose->setAccessibleName(QStringLiteral("关闭任务详情"));
+    titleClose->setFixedSize(30, 30);
+    connect(titleClose, &QPushButton::clicked, this, &QDialog::close);
+    titleBarLayout->addWidget(windowTitleLabel);
+    titleBarLayout->addStretch(1);
+    m_liveLabel = new QLabel(QStringLiteral("执行中"), titleBar);
+    m_liveLabel->setObjectName(QStringLiteral("TaskDialogLiveState"));
+    m_liveLabel->setVisible(m_running);
+    titleBarLayout->addWidget(m_liveLabel);
+    titleBarLayout->addWidget(titleClose);
+    WindowChrome::enableWindowDrag(this, titleBar);
 
-    auto *headerRow = new QHBoxLayout();
-    headerRow->addStretch(1);
-    m_liveLabel = new QLabel(m_running ? QStringLiteral("执行中") : QStringLiteral("待开始/已结束"),
-                             this);
-    m_liveLabel->setObjectName(QStringLiteral("MutedText"));
-    headerRow->addWidget(m_liveLabel);
+    auto *body = new QWidget(this);
+    body->setObjectName(QStringLiteral("TaskDialogBody"));
+    auto *bodyLayout = new QVBoxLayout(body);
+    bodyLayout->setContentsMargins(18, 16, 18, 14);
+    bodyLayout->setSpacing(10);
 
     /* 单页内容放入滚动区，多轮卡片超出窗口时纵向滚动。 */
-    auto *scroll = new QScrollArea(this);
+    auto *scroll = new QScrollArea(body);
+    scroll->setObjectName(QStringLiteral("TaskRoundScroll"));
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -331,36 +449,43 @@ void TaskMetricDialog::buildUi()
     m_roundLayout = new QVBoxLayout();
     m_roundLayout->setSpacing(10);
     pageLayout->addLayout(m_roundLayout);
+    m_emptyLabel = new QLabel(QStringLiteral("暂无已落库的轮次数据"), page);
+    m_emptyLabel->setObjectName(QStringLiteral("TaskMetricEmpty"));
+    m_emptyLabel->setAlignment(Qt::AlignCenter);
+    pageLayout->addWidget(m_emptyLabel);
     pageLayout->addStretch(1);
     scroll->setWidget(page);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
+    auto *actions = new QHBoxLayout();
+    actions->addStretch(1);
+    auto *closeButton = new QPushButton(QStringLiteral("关闭"), body);
+    closeButton->setObjectName(QStringLiteral("TaskDialogCloseButton"));
+    closeButton->setMinimumWidth(84);
+    connect(closeButton, &QPushButton::clicked, this, &QDialog::close);
+    actions->addWidget(closeButton);
 
-    root->addWidget(titleLabel);
-    root->addLayout(headerRow);
-    root->addWidget(scroll, 1);
-    root->addWidget(buttons);
+    bodyLayout->addWidget(scroll, 1);
+    bodyLayout->addLayout(actions);
+    root->addWidget(titleBar);
+    root->addWidget(body, 1);
 }
 
 void TaskMetricDialog::reloadRecords()
 {
-    /* 查询任务状态，完成后停止定时刷新但保留最终指标。 */
-    SubTask task;
-    if (!m_subTaskId.isEmpty() && SubTaskRepo::findById(m_subTaskId, &task)) {
-        if (task.outcome() == TestOutcome::Pass
-            || task.outcome() == TestOutcome::Fail) {
-            m_running = false;
-            if (m_liveLabel->text() == QStringLiteral("执行中"))
-                m_liveLabel->setText(QStringLiteral("任务结束"));
-        }
-        if (!m_running)
-            m_refreshTimer->stop();
+    TaskMetricSnapshot snapshot;
+    if (!m_service || !m_service->load(m_subTaskId, &snapshot))
+        return;
+    m_slot = snapshot.slot;
+    m_profile = snapshot.profile;
+    m_records = snapshot.records;
+    const QString status = snapshot.result.trimmed().toUpper();
+    if (status == QStringLiteral("PASS") || status == QStringLiteral("FAIL")
+        || status == QStringLiteral("ABORTED")) {
+        m_running = false;
+        /* 报告详情只展示已落库数据，不重复展示任务PASS/FAIL结论。 */
+        m_liveLabel->hide();
+        m_refreshTimer->stop();
     }
-
-    m_records = m_subTaskId.isEmpty()
-                    ? QList<MeasureRecord>{}
-                    : MeasureRecordRepo::findBySubTask(m_subTaskId);
 
     /* 记录入库后不可变，仅在数量增长时刷新卡片，降低刷新开销。 */
     if (m_records.size() != m_lastRecordCount) {
@@ -406,7 +531,8 @@ void TaskMetricDialog::refreshRoundCards()
     const bool hasTable = contactRule != nullptr || hasTimeRule;
 
     /* 已有轮次的卡片原地刷新（轮次进行中数据逐步到齐），新轮次追加建卡。 */
-    const int cycleCount = std::max(maxCycleNo(), hasTable || !coils.isEmpty() ? 1 : 0);
+    const int cycleCount = maxCycleNo();
+    m_emptyLabel->setVisible(cycleCount == 0);
     for (int cycle = 1; cycle <= cycleCount; ++cycle) {
         RoundCard &round = m_roundCards[cycle];
         if (round.card == nullptr) {
@@ -415,17 +541,34 @@ void TaskMetricDialog::refreshRoundCards()
             auto *cardLayout = new QVBoxLayout(round.card);
             cardLayout->setContentsMargins(12, 8, 12, 12);
             cardLayout->setSpacing(8);
-            /* 线圈指标标签行：每个绑定线圈指标一个“名称: 值 单位”标签。 */
+            /* 线圈功率与阻抗按原型使用独立摘要卡；步进电压另起三列。 */
             round.coilRow = new QHBoxLayout();
-            round.coilRow->setSpacing(18);
-            for (int index = 0; index < coils.size(); ++index) {
-                auto *label = new QLabel(round.card);
-                label->setObjectName(QStringLiteral("MutedText"));
-                round.coilLabels.append(label);
-                round.coilRow->addWidget(label);
+            round.coilRow->setSpacing(10);
+            for (const RelayMetricRule *rule : coils) {
+                if (rule->itemBit <= 1)
+                    round.coilRow->addWidget(createMetricCard(*rule,
+                                                              round.valueLabels,
+                                                              round.standardLabels,
+                                                              round.card));
             }
             round.coilRow->addStretch(1);
             cardLayout->addLayout(round.coilRow);
+            round.stepUpRow = new QHBoxLayout();
+            round.stepUpRow->setSpacing(10);
+            bool hasStepUpMetrics = false;
+            for (const RelayMetricRule *rule : coils) {
+                if (rule->itemBit >= 2 && rule->itemBit <= 4) {
+                    round.stepUpRow->addWidget(createMetricCard(*rule,
+                                                                round.valueLabels,
+                                                                round.standardLabels,
+                                                                round.card), 1);
+                    hasStepUpMetrics = true;
+                }
+            }
+            if (hasStepUpMetrics) {
+                round.stepUpRow->addStretch(1);
+                cardLayout->addLayout(round.stepUpRow);
+            }
             if (hasTable) {
                 round.table = new QTableWidget(round.card);
                 round.table->setColumnCount(RoundColumnCount);
@@ -443,10 +586,11 @@ void TaskMetricDialog::fillRoundCard(RoundCard &round, int cycle)
 {
     const QList<const RelayMetricRule *> coils = coilRules(m_profile);
 
-    /* 卡片顶部线圈标签：名称: 数值 单位，颜色=判定，悬停给出公式与规则。 */
-    for (int index = 0; index < coils.size() && index < round.coilLabels.size(); ++index) {
-        const RelayMetricRule *rule = coils.at(index);
-        QLabel *label = round.coilLabels.at(index);
+    /* 卡片顶部摘要卡：名称、执行标准、实测值与单位。 */
+    for (const RelayMetricRule *rule : coils) {
+        QLabel *label = round.valueLabels.value(rule->itemBit);
+        if (label == nullptr)
+            continue;
         const MeasureRecord *record = findRecord(rule->itemBit, cycle, QString());
         QString valueText;
         if (record == nullptr) {
@@ -457,7 +601,7 @@ void TaskMetricDialog::fillRoundCard(RoundCard &round, int cycle)
             valueText = QStringLiteral("%1 %2")
                             .arg(record->value(), 0, 'f', 3).arg(rule->unit);
         }
-        label->setText(QStringLiteral("%1：%2").arg(rule->name, valueText));
+        label->setText(valueText);
         label->setStyleSheet(
             QStringLiteral("color:%1;").arg(outcomeColor(record).name()));
         QStringList tips;
@@ -491,12 +635,12 @@ void TaskMetricDialog::fillRoundCard(RoundCard &round, int cycle)
         round.table->setHorizontalHeaderItem(RoundNoColumn,
                                              headerItem(*contactRule)->clone());
         round.table->horizontalHeaderItem(RoundNcColumn)->setText(
-            QStringLiteral("NC(%1)").arg(contactRule->unit));
+            QStringLiteral("NC\n（%1）").arg(compactRuleText(*contactRule)));
         round.table->horizontalHeaderItem(RoundNcColumn)->setToolTip(
             QStringLiteral("NC常闭触点（吸合前测量）\n%1\n判定规则：%2")
                 .arg(metricFormula(5), ruleRangeText(*contactRule)));
         round.table->horizontalHeaderItem(RoundNoColumn)->setText(
-            QStringLiteral("NO(%1)").arg(contactRule->unit));
+            QStringLiteral("NO\n（%1）").arg(compactRuleText(*contactRule)));
         round.table->horizontalHeaderItem(RoundNoColumn)->setToolTip(
             QStringLiteral("NO常开触点（吸合后测量）\n%1\n判定规则：%2")
                 .arg(metricFormula(5), ruleRangeText(*contactRule)));
@@ -507,8 +651,13 @@ void TaskMetricDialog::fillRoundCard(RoundCard &round, int cycle)
         const int itemBit = kRoundTimeBits[index];
         const RelayMetricRule *rule = ruleForItemBit(m_profile, itemBit);
         const int column = RoundPickupBreakColumn + index;
-        if (rule != nullptr)
-            round.table->setHorizontalHeaderItem(column, headerItem(*rule));
+        if (rule != nullptr) {
+            auto *item = headerItem(*rule);
+            item->setText(QStringLiteral("%1\n（%2）")
+                              .arg(compactMetricName(itemBit, rule->name),
+                                   compactRuleText(*rule)));
+            round.table->setHorizontalHeaderItem(column, item);
+        }
         round.table->setColumnHidden(column, rule == nullptr);
     }
 

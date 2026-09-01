@@ -367,6 +367,7 @@ void TestCaseView::showCaseDetail(int id)
     root->addLayout(makeRow(QStringLiteral("创建时间"), tc->createdAt().toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"))));
 
     auto *btns = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
+    btns->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
     connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     root->addWidget(btns);
 

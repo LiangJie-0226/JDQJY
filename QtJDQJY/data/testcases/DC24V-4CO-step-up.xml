@@ -17,7 +17,7 @@
       测试指标由型号与案例的数据库关联配置，XML只定义执行流程。
     -->
     <RelayTestRule mode="STEP_UP"
-                   startVoltageMv="10000" maxVoltageMv="27000"
+                   startVoltageMv="10000" maxVoltageMv="29000"
                    stepVoltageMv="500"/>
     <!--
       Workflow描述Qt与MCU协同顺序；action只用于界面提示，不作为脚本或协议负载执行。
@@ -30,10 +30,10 @@
         <Step order="3" code="ARM_ACQUISITION" owner="MCU" action="启动统一计时、ADC DMA和比较器边沿捕获"/>
         <Step order="4" code="SET_K0" owner="MCU" state="1" action="闭合K0"/>
         <Step order="5" code="SET_NMOS" owner="MCU" state="1" action="闭合NMOS"/>
-        <Step order="6" code="LOOP_STEP_VOLTAGE" owner="Qt+MCU" startSource="startVoltageMv" stepSource="stepVoltageMv" maxSource="maxVoltageMv" action="Qt按步长逐点升压全程至最高电压，MCU轮询PH13：下降沿记录AMC CH1为吸合电压；末点驻留后Qt单次降0V，上升沿记录为释放电压"/>
-        <Step order="7" code="CAPTURE_PICKUP_VOLTAGE" owner="MCU" action="PH13下降沿记录AMC131M02 CH1实际线圈电压为吸合电压"/>
+        <Step order="6" code="LOOP_STEP_VOLTAGE" owner="Qt+MCU" startSource="startVoltageMv" stepSource="stepVoltageMv" maxSource="maxVoltageMv" action="Qt按步长逐点升压全程至最高电压，MCU轮询触点比较器：四组全NO稳态记录AMC CH1为吸合电压；升到最高电压后保持不变，等固件发布全部指标并TEST_FINISHED后Qt才断开程控电源（无降压段时释放/保持电压valid=0）"/>
+        <Step order="7" code="CAPTURE_PICKUP_VOLTAGE" owner="MCU" action="四组触点全部稳定切换到NO瞬间记录AMC131M02 CH1实际线圈电压为吸合电压"/>
         <Step order="8" code="SET_NMOS" owner="MCU" state="0" action="释放取值完成后断开NMOS"/>
-        <Step order="9" code="CAPTURE_RELEASE_VOLTAGE" owner="MCU" action="降0V回落斜坡期间PH13上升沿记录AMC131M02 CH1实际线圈电压为释放电压"/>
+        <Step order="9" code="CAPTURE_RELEASE_VOLTAGE" owner="MCU" action="降0V回落斜坡期间四组触点全部恢复NC稳态时记录AMC131M02 CH1实际线圈电压为释放电压"/>
         <Step order="10" code="CALCULATE_HOLD_VOLTAGE" owner="MCU" formula="lastStableBeforeRelease" action="保持电压直接取[释放电压,吸合电压]区间双帧发布"/>
         <Step order="11" code="SAFE_FINISH" owner="Qt+MCU" action="电源归零、断开K0并汇总结果"/>
     </Workflow>

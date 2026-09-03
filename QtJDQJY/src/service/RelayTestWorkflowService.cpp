@@ -382,7 +382,8 @@ bool RelayTestWorkflowService::startBatch(
     task.setTestCaseId(sameCase ? firstProfile.testCaseId : -1);
     task.setOperatorName(AuthService::instance()->currentUser().username);
     task.setCycleCount(maximumCycles);
-    task.setStatus(QStringLiteral("RUNNING"));
+    /* 建库即待执行；MCU接受START_TEST后才推进为RUNNING（见markRunning）。 */
+    task.setStatus(QStringLiteral("PENDING"));
     task.setStartTime(QDateTime::currentDateTime());
     if (!transaction || !CalibTaskRepo::insert(&task)) {
         for (int slot : slotIndices)
@@ -587,10 +588,20 @@ void RelayTestWorkflowService::handleConnectionStateChanged(int slot,
         failPendingPowerItem(slot, QStringLiteral("电源准备期间下位机断开连接"));
     }
     if (m_activeSweeps.contains(slot)) {
-        /* 下位机断连后固件自行安全收尾，Qt主控扫描无法继续，直接清理。 */
+        /*
+         * 下位机断连后固件自行安全收尾并中止任务，Qt主控扫描无法继续。
+         * 此时批次不再会有指标产出，程控电源应随任务终止立即断开输出，
+         * 不允许停留在扫描高压点等待下一次操作。
+         */
         clearSweepForSlot(slot);
+        PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
+        const bool outputDisabled = powerSupply != nullptr
+            && powerSupply->disableOutput();
         emit statusChanged(
-            QStringLiteral("工位 #%1 下位机断连，步进扫描已中止").arg(slot + 1));
+            QStringLiteral("工位 #%1 下位机断连，步进扫描已中止，电源输出关闭=%2")
+                .arg(slot + 1)
+                .arg(outputDisabled ? QStringLiteral("成功")
+                                    : QStringLiteral("失败或串口未打开")));
     }
     /* 运行中的任务由MCU收到断线事件后安全收尾；Qt保留关联上下文等待重连状态。 */
 }
@@ -608,6 +619,8 @@ void RelayTestWorkflowService::handleTestStartAccepted(int slot,
     const PendingStartContext accepted = *waiting;
     m_waitingStarts.erase(waiting);
     SubTaskRepo::markStarted(accepted.subTaskId);
+    /* 首个卡槽被MCU接受即把批次从待执行推进为执行中。 */
+    (void)CalibTaskRepo::markRunning(accepted.calibTaskId);
 
     ActiveTaskContext active;
     active.slot = slot;
@@ -678,6 +691,10 @@ void RelayTestWorkflowService::handleStateChanged(
             CalibTaskRepo::refreshSummary(context.calibTaskId);
             m_activeTasks.erase(it);
             clearSweepForSlot(slot);
+            /* 断线遗留任务在重连确认终止后收尾，同样必须先收任务再断电源。 */
+            PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
+            const bool outputDisabled = powerSupply != nullptr
+                && powerSupply->disableOutput();
             emit testFinished(slot, false, 0, context.profile.requiredMetricMask);
             emit statusChanged(
                 QStringLiteral("工位 #%1 重连后下位机为空闲，原任务%2已安全终止")
@@ -964,7 +981,7 @@ void RelayTestWorkflowService::beginSweep(int slot,
     emit logGenerated(
         QStringLiteral("卡槽%1任务").arg(slot + 1),
         QStringLiteral("任务=%1 | [步进扫描] Qt主控开始：%2 -> %3 mV，步长=%4 mV，"
-                       "共%5点，PH13判据由MCU捕获")
+                       "共%5点；末点保持电压不变，等指标上送完成后才断电")
             .arg(taskId)
             .arg(startMv)
             .arg(maxMv)
@@ -982,9 +999,8 @@ void RelayTestWorkflowService::issueSweepPoint(int slot)
     if (sweep == m_activeSweeps.end())
         return;
 
-    const double targetV = (sweep->phase == 0)
-        ? double(sweep->ascentMv.at(sweep->pointIndex)) / 1000.0
-        : 0.0;
+    const double targetV =
+        double(sweep->ascentMv.at(sweep->pointIndex)) / 1000.0;
     PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
     if (powerSupply == nullptr || !powerSupply->prepareVoltage(targetV)) {
         abortSweep(slot, sweep->taskId,
@@ -1000,25 +1016,16 @@ void RelayTestWorkflowService::advanceSweepAfterDwell(int slot, quint32 dwellSer
     if (sweep == m_activeSweeps.end() || sweep->dwellSerial != dwellSerial)
         return;
 
-    if (sweep->phase == 0) {
-        if (sweep->pointIndex + 1 < sweep->ascentMv.size()) {
-            ++sweep->pointIndex;
-            issueSweepPoint(slot);
-            return;
-        }
-        /* 升压全程结束：末点即预励磁驻留，随后单次降0V（不逐步降压）。 */
-        sweep->phase = 1;
-        emit logGenerated(
-            QStringLiteral("卡槽%1任务").arg(slot + 1),
-            QStringLiteral("任务=%2 | [步进扫描] 升压全程到%3 mV完成，"
-                           "单次降0V（电源下斜坡作为释放扫描段，NMOS保持闭合）")
-                .arg(sweep->taskId)
-                .arg(sweep->ascentMv.last()));
+    if (sweep->pointIndex + 1 < sweep->ascentMv.size()) {
+        ++sweep->pointIndex;
         issueSweepPoint(slot);
         return;
     }
 
-    /* 0V到压：扫描序列结束，通知固件退出PH13捕获循环并发布指标。 */
+    /*
+     * 升压全程结束：末点保持电压不变，发送序列结束通知；固件发布全部
+     * 指标并TEST_FINISHED后，本服务才断开程控电源（见handleTestFinished）。
+     */
     const quint32 taskId = sweep->taskId;
     const qint32 lastActualMv = sweep->lastActualMv;
     m_activeSweeps.erase(sweep);
@@ -1030,8 +1037,8 @@ void RelayTestWorkflowService::advanceSweepAfterDwell(int slot, quint32 dwellSer
     }
     emit logGenerated(
         QStringLiteral("卡槽%1任务").arg(slot + 1),
-        QStringLiteral("任务=%2 | [步进扫描] 序列结束通知已发送"
-                       "（末点实测%3 mV），等待MCU捕获收尾与TEST_FINISHED")
+        QStringLiteral("任务=%2 | [步进扫描] 升压全程完成（末点实测%3 mV），"
+                       "保持电压等待固件指标上送，TEST_FINISHED后断电")
             .arg(taskId).arg(lastActualMv));
     emit statusChanged(
         QStringLiteral("工位 #%1 步进扫描完成，等待下位机指标发布")
@@ -1046,35 +1053,25 @@ void RelayTestWorkflowService::handleSweepPointReady(int slot,
     if (sweep == m_activeSweeps.end())
         return;
 
-    const double expectedV = (sweep->phase == 0)
-        ? double(sweep->ascentMv.at(sweep->pointIndex)) / 1000.0
-        : 0.0;
+    const double expectedV =
+        double(sweep->ascentMv.at(sweep->pointIndex)) / 1000.0;
     if (qAbs(targetVoltageV - expectedV) > 0.001) {
         /* prepareVoltage每次重置目标，本状态机的到压事件必须匹配当前点。 */
         return;
     }
 
     sweep->lastActualMv = qint32(measuredVoltageV * 1000.0);
-    if (sweep->phase == 0) {
-        emit logGenerated(
-            QStringLiteral("电源握手"),
-            QStringLiteral("工位#%1 任务=%2 [步进扫描] 第%3/%4点 目标=%5 V，实测=%6 V，"
-                           "驻留%7 ms后推进")
-                .arg(slot + 1)
-                .arg(sweep->taskId)
-                .arg(sweep->pointIndex + 1)
-                .arg(sweep->ascentMv.size())
-                .arg(targetVoltageV, 0, 'f', 3)
-                .arg(measuredVoltageV, 0, 'f', 3)
-                .arg(sweep->dwellMs));
-    } else {
-        emit logGenerated(
-            QStringLiteral("电源握手"),
-            QStringLiteral("工位#%1 任务=%2 [步进扫描] 0V回落到位，实测=%3 V")
-                .arg(slot + 1)
-                .arg(sweep->taskId)
-                .arg(measuredVoltageV, 0, 'f', 3));
-    }
+    emit logGenerated(
+        QStringLiteral("电源握手"),
+        QStringLiteral("工位#%1 任务=%2 [步进扫描] 第%3/%4点 目标=%5 V，实测=%6 V，"
+                       "驻留%7 ms后推进")
+            .arg(slot + 1)
+            .arg(sweep->taskId)
+            .arg(sweep->pointIndex + 1)
+            .arg(sweep->ascentMv.size())
+            .arg(targetVoltageV, 0, 'f', 3)
+            .arg(measuredVoltageV, 0, 'f', 3)
+            .arg(sweep->dwellMs));
 
     /* 驻留stable_time后推进；代号递增用于丢弃过期单发定时器回调。 */
     const quint32 dwellSerial = ++sweep->dwellSerial;

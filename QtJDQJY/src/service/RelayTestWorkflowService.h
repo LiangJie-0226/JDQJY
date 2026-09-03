@@ -159,13 +159,12 @@ private:
     /**
      * @brief 模式1步进扫描的Qt主控状态机。
      *
-     * Qt按案例参数逐点升压（start→max全程），末点驻留后单次命令电源降回
-     * 0V；0V到压后发送STEP_SEQUENCE_END，固件侧PH13捕获循环随后收尾。
+     * Qt按案例参数逐点升压（start→max全程），末点保持电压不变，发送
+     * STEP_SEQUENCE_END后等待固件发布全部指标（TEST_FINISHED）才断电。
      */
     struct SweepContext
     {
         quint32 taskId = 0U;       ///< 关联的BACP任务号。
-        int phase = 0;             ///< 0=升压逐点，1=单次降0V。
         int pointIndex = 0;        ///< 当前升压点在ascentMv中的下标。
         qint32 lastActualMv = 0;   ///< 最近一次到压实测值（mV）。
         quint32 dwellSerial = 0U;  ///< 驻留定时器代号，用于丢弃过期的单发回调。

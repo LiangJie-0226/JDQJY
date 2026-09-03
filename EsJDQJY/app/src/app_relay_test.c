@@ -16,19 +16,23 @@
  * Note 10: 5. 初始化比较器统一计时和边沿捕获；失败时仅时间指标无效。
  * Note 11: 6. 根据mode分派步进升压、额定24V综合或老化测试。
  *
- * 二、模式1：步进升压测试（Qt主控扫描、MCU捕获计算）
+ * 二、模式1：步进升压测试（Qt主控扫描、MCU触点稳态捕获）
  * Note 12: 1. Qt按案例参数逐点升压（start→max全程，不因吸合提前停止），
- *           末点驻留后单次命令电源降回0V，全程由Qt驱动程控电源。
- * Note 13: 2. 固件闭合NMOS后按固定节拍轮询PH13电平（GPIO直读）。
- * Note 14: 3. PH13下降沿（线圈越过吸合阈值）重建AMC窗口并取新鲜CH1
- *           为吸合电压，扫描继续。
- * Note 15: 4. PH13上升沿（释放）取值为释放电压，通常出现在Qt降0V的
- *           回落斜坡期间或序列结束通知之后。
- * Note 16: 5. Qt完成扫描后发送STEP_SEQUENCE_END；固件断开NMOS并发布指标。
- * Note 17: 6. 保持电压不做单独计算，直接取[释放电压,吸合电压]区间，
+ *           末点保持电压不变并发送STEP_SEQUENCE_END；固件发布全部指标、
+ *           TEST_FINISHED后Qt才断开程控电源。
+ * Note 13: 2. 固件闭合NMOS后按固定节拍轮询16路触点比较器（GPIO直读）。
+ * Note 14: 3. 四组全部达到"NC断开+NO闭合"稳态（5ms二次确认滤除过渡
+ *           态）即吸合，判沿瞬间取最新AMC CH1中值快照为吸合电压。
+ * Note 15: 4. PH13下降沿与四组全NC稳态并行作为释放判据（取窗口最小值
+ *           剔释放反峰伪样本）；序列结束时四组仍全NO吸合说明流程无降压
+ *           释放段，释放/保持电压按valid=0发布并立即收尾。
+ * Note 16: 5. 每次取值后重建AMC窗口，两个沿互不混入对方之前的样本。
+ * Note 17: 6. Qt完成扫描后发送STEP_SEQUENCE_END；固件断开NMOS并发布指标。
+ * Note 18: 7. 保持电压不做单独计算，直接取[释放电压,吸合电压]区间，
  *           拆通道0xFE(低)/0xFD(高)两帧发布。
- * Note 18: 7. 沿时刻新鲜CH1采样缺失或沿未出现时，对应指标valid置0。
- * Note 19: 8. PH13判沿只用于模式1电压指标，不影响模式2/3时间指标逻辑。
+ * Note 19: 8. PH13线圈施密特阈值折算线圈侧约23.8V/17.9V，与继电器实际
+ *           吸合点(15~17V)不匹配，仅作日志参考；触点稳态判据只用于
+ *           模式1电压指标，不影响模式2/3时间指标逻辑。
  *
  * 三、模式2：额定24V综合测试
  * Note 24: 1. Qt先将程控电源设置为24V并确认到位，当前由1秒临时等待代替。
@@ -95,10 +99,12 @@
 #define APP_RELAY_TEST_STEP_MAX_MV                 24000U /* 步进测试最高目标电压。 */
 #define APP_RELAY_TEST_STEP_MV                     1000U  /* 相邻两个目标点间隔1V。 */
 #define APP_RELAY_TEST_STEP_STABLE_MS              100U   /* 每个目标点的临时稳定等待。 */
-/** @brief PH13轮询周期(ms)：快于电源下斜坡与线圈退磁时间常数，保证不漏沿。 */
-#define APP_RELAY_TEST_STEP_PH13_POLL_MS            2U
-/** @brief PH13沿后AMC新鲜样本等待(ms)：约2个采样间隔，使CH1取值贴近沿点。 */
-#define APP_RELAY_TEST_STEP_EDGE_SAMPLE_MS          400U
+/** @brief 触点稳态轮询周期(ms)：快于电源斜坡与触点过渡时长，保证不漏沿。 */
+#define APP_RELAY_TEST_STEP_POLL_MS               2U
+/** @brief 触点稳态二次确认间隔(ms)：滤除触点过渡/抖动瞬间的混合电平。 */
+#define APP_RELAY_TEST_STEP_CONTACT_CONFIRM_MS    5U
+/** @brief 四组触点全部达到目标稳态时的组位图。 */
+#define APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK    0x0FU
 
 /*
  * 恒流源原理图参数：每路使用4.7Ω采样电阻。监测前端先由100k/100k
@@ -471,9 +477,10 @@ static void app_relay_test_serial_result_handler(
         (void)snprintf(fault_text, sizeof(fault_text), " 故障=0x%lX",
                        (unsigned long)result->fault_flags);
     }
-    if((result->item_bit == APP_RELAY_METRIC_PICKUP_VOLTAGE) ||
-       (result->item_bit == APP_RELAY_METRIC_RELEASE_VOLTAGE)) {
-        source_text = " 来源=四组触点稳态确认点AMC131M02 CH1";
+    if(result->item_bit == APP_RELAY_METRIC_PICKUP_VOLTAGE) {
+        source_text = " 来源=四组触点全NO稳态确认点AMC131M02 CH1";
+    } else if(result->item_bit == APP_RELAY_METRIC_RELEASE_VOLTAGE) {
+        source_text = " 来源=PH13下降沿瞬间AMC131M02 CH1";
     } else if(result->item_bit == APP_RELAY_METRIC_HOLD_VOLTAGE) {
         source_text = " 来源=吸合~释放电压区间直接取值";
     }
@@ -589,38 +596,82 @@ static uint8_t app_relay_test_ph13_high(void)
 }
 
 /**
- * @brief 记录一次PH13沿对应的AMC131M02 CH1线圈电压。
+ * @brief 取判沿瞬间的AMC131M02 CH1最新快照并重建窗口。
  *
- * 判沿后重建AMC窗口并短等新鲜样本，使取值贴近沿所在电压点；取值
- * 失败时保持valid=0，由调用方决定是否继续。等待期间可被STOP打断。
+ * 直接读最新快照（约滞后1个采样周期，含沿前最近样本）；取值后重建
+ * AMC窗口，保证下一次判沿不混入旧电压点样本。
+ * @param out_uv 输出窗口中值（uV），平稳扫描段使用。
+ * @param out_min_uv 输出窗口最小值（uV）；释放瞬间线圈反峰会让AMC
+ *                   单极性输入过量程、把样本读成约29V满量程伪值，
+ *                   释放类取值必须用窗口最小值剔除该尖峰。
+ * @param out_valid 输出取值是否有效。
+ */
+static void app_relay_test_take_ch1_snapshot(int32_t *out_uv,
+                                             int32_t *out_min_uv,
+                                             uint8_t *out_valid)
+{
+    app_coil_measurement_t measurement;
+
+    if(app_coil_measure_get_latest(&measurement) != 0U) {
+        if(out_uv != NULL) {
+            *out_uv = measurement.coil_voltage_uv;
+        }
+        if(out_min_uv != NULL) {
+            *out_min_uv = measurement.minimum_voltage_uv;
+        }
+        *out_valid = 1U;
+        /* 诊断：窗口极差异常偏大说明混入坏样本，便于定位取值可疑的沿。 */
+        app_relay_test_log(
+            "[步进诊断] CH1中值=%lduV 窗口最小=%lduV 窗口范围[%ld,%ld]uV\r\n",
+            (long)measurement.coil_voltage_uv,
+            (long)measurement.minimum_voltage_uv,
+            (long)measurement.minimum_voltage_uv,
+            (long)measurement.maximum_voltage_uv);
+    }
+    /* 重建窗口：丢弃本沿之前的样本，下一次判沿不混入旧电压点。 */
+    app_coil_measure_restart_window();
+}
+
+/**
+ * @brief 记录一次触点稳态沿对应的AMC131M02 CH1线圈电压。
  *
- * @param is_pickup 非0为吸合沿（下降沿），0为释放沿（上升沿），仅用于日志。
+ * 吸合判据=四组全部"NC断开+NO闭合"稳态；PH13线圈施密特阈值折算
+ * 线圈侧约23.8V/17.9V，与继电器实际吸合点（15~17V）不匹配，仅作
+ * 日志参考，不参与吸合判据。取值用窗口中值（平稳扫描段无尖峰）。
+ *
+ * @param group_mask 确认时刻达到目标稳态的组位图，仅用于日志。
  * @param out_uv 输出取到的线圈电压（uV）。
  * @param out_valid 输出取值是否有效。
  */
-static void app_relay_test_record_ph13_edge(uint8_t is_pickup,
-                                            int32_t *out_uv,
-                                            uint8_t *out_valid)
+static void app_relay_test_record_contact_edge(uint8_t group_mask,
+                                               int32_t *out_uv,
+                                               uint8_t *out_valid)
 {
-    app_coil_measurement_t measurement;
-    uint8_t measurement_valid;
-
-    app_coil_measure_restart_window();
-    if(app_relay_test_wait_interruptible(APP_RELAY_TEST_STEP_EDGE_SAMPLE_MS)
-       == 0U) {
-        return;
-    }
-    measurement_valid = app_coil_measure_get_latest(&measurement);
-    if(measurement_valid != 0U) {
-        *out_uv = measurement.coil_voltage_uv;
-        *out_valid = 1U;
-    }
+    app_relay_test_take_ch1_snapshot(out_uv, NULL, out_valid);
     app_relay_test_log(
-        "[步进试验][%s] PH13%s沿 AMC131M02 CH1=%lduV valid=%u\r\n",
-        (is_pickup != 0U) ? "吸合" : "释放",
-        (is_pickup != 0U) ? "下降" : "上升",
-        (long)((measurement_valid != 0U) ? measurement.coil_voltage_uv : 0),
-        (unsigned int)measurement_valid);
+        "[步进试验][吸合] 四组稳态掩码=0x%X PH13参考=%s AMC131M02 CH1=%lduV valid=%u\r\n",
+        (unsigned int)group_mask,
+        (app_relay_test_ph13_high() != 0U) ? "高" : "低",
+        (long)*out_uv,
+        (unsigned int)*out_valid);
+}
+
+/**
+ * @brief 记录PH13下降沿（线圈释放）瞬间的线圈电压。
+ *
+ * 释放瞬间衔铁运动使线圈产生负向反峰，AMC单极性输入过量程会把样本
+ * 读成约29V满量程伪值；因此释放取值使用窗口最小值剔除尖峰。
+ * @param out_uv 输出取到的线圈电压（uV，窗口最小值）。
+ * @param out_valid 输出取值是否有效。
+ */
+static void app_relay_test_record_ph13_release(int32_t *out_uv,
+                                               uint8_t *out_valid)
+{
+    app_relay_test_take_ch1_snapshot(NULL, out_uv, out_valid);
+    app_relay_test_log(
+        "[步进试验][释放] PH13下降沿（窗口最小值剔尖峰） AMC131M02 CH1=%lduV valid=%u\r\n",
+        (long)*out_uv,
+        (unsigned int)*out_valid);
 }
 
 /** @brief 统一发布试验完成事件；未注册回调时静默。 */
@@ -666,6 +717,46 @@ static uint32_t app_relay_test_signal_mask(uint32_t group,
                                            uint8_t signal_offset)
 {
     return (1UL << (group * 4U + signal_offset));
+}
+
+/**
+ * @brief 从16路触点比较器位图提取完整处于NC或NO闭合稳态的触点组。
+ *
+ * Note 32: 比较器为同相输出，稳态只有两种——L/H双低=触点闭合(0b00)、
+ * L/H双高=触点断开(0b11)；混合态仅出现在触点电压穿越两阈值之间的
+ * 过渡瞬间，不作为稳态判据。
+ * @param state_mask 16路比较器当前电平位图。
+ * @param select_no 非0取"NC断开+NO闭合"（吸合态）组，0取"NC闭合+NO断开"。
+ * @return 达到目标稳态的组位图，bit0..3对应G1..G4。
+ */
+static uint8_t app_relay_test_closed_group_mask(uint32_t state_mask,
+                                                uint8_t select_no)
+{
+    uint32_t group;
+    uint8_t group_mask = 0U;
+
+    for(group = 0U; group < APP_RELAY_TEST_CONTACT_GROUP_COUNT; group++) {
+        uint32_t nc_l = app_relay_test_signal_mask(group, 0U);
+        uint32_t nc_h = app_relay_test_signal_mask(group, 1U);
+        uint32_t no_l = app_relay_test_signal_mask(group, 2U);
+        uint32_t no_h = app_relay_test_signal_mask(group, 3U);
+        uint8_t nc_closed = (uint8_t)(((state_mask & nc_l) == 0U) &&
+                                      ((state_mask & nc_h) == 0U));
+        uint8_t nc_open = (uint8_t)(((state_mask & nc_l) != 0U) &&
+                                    ((state_mask & nc_h) != 0U));
+        uint8_t no_closed = (uint8_t)(((state_mask & no_l) == 0U) &&
+                                      ((state_mask & no_h) == 0U));
+        uint8_t no_open = (uint8_t)(((state_mask & no_l) != 0U) &&
+                                    ((state_mask & no_h) != 0U));
+        uint8_t target_reached = (select_no != 0U)
+                                     ? (uint8_t)(nc_open && no_closed)
+                                     : (uint8_t)(nc_closed && no_open);
+
+        if(target_reached != 0U) {
+            group_mask |= (uint8_t)(1U << group);
+        }
+    }
+    return group_mask;
 }
 
 /**
@@ -1676,13 +1767,15 @@ static uint8_t app_relay_test_run_cycle(const app_relay_test_request_t *request,
 }
 
 /**
- * @brief 模式1：Qt主控步进扫描下的PH13沿捕获与指标计算。
+ * @brief 模式1：Qt主控步进扫描下的触点稳态沿捕获与指标计算。
  *
  * Qt按案例参数逐点升压（start→max全程，不因吸合提前停止），末点驻留后
- * 单次命令电源降回0V。本函数闭合NMOS后以固定节拍轮询PH13电平：
- * 下降沿取AMC131M02 CH1新鲜样本为吸合电压；上升沿取值为释放电压，
- * 通常出现在Qt降0V的回落斜坡期间或STEP_SEQUENCE_END之后。
- * 保持电压不做单独计算，直接取[释放电压,吸合电压]区间双帧发布。
+ * 单次命令电源降回0V。本函数闭合NMOS后以固定节拍轮询16路触点比较器：
+ * 四组全部达到"NC断开+NO闭合"稳态（二次确认滤除过渡态）即吸合，判沿
+ * 瞬间取最新AMC131M02 CH1快照为吸合电压，扫描继续；四组全部恢复
+ * "NC闭合+NO断开"稳态即释放（通常在Qt降0V回落斜坡期间），同样取最新
+ * 快照为释放电压。PH13线圈施密特阈值(约23.8V/17.9V)与实际吸合点不匹配，
+ * 仅作日志参考。保持电压直接取[释放,吸合]区间双帧发布。
  */
 static uint8_t app_relay_test_run_step_voltage(
     const app_relay_test_request_t *request,
@@ -1692,7 +1785,8 @@ static uint8_t app_relay_test_run_step_voltage(
     int32_t release_uv = 0;
     uint8_t pickup_valid = 0U;
     uint8_t release_valid = 0U;
-    uint8_t ph13_previous_high;
+    uint8_t group_mask;
+    uint8_t ph13_watch_level = 0U;
     uint8_t ph13_current_high;
     uint8_t sequence_done = 0U;
     uint32_t start_mv = (uint32_t)s_test_config.start_voltage_mv;
@@ -1704,23 +1798,21 @@ static uint8_t app_relay_test_run_step_voltage(
     TickType_t release_deadline;
     TickType_t now;
 
-    /* PH13经GPIO直读，模式1不依赖边沿捕获初始化结果。 */
+    /* 触点稳态经GPIO直读，模式1不依赖边沿捕获初始化结果。 */
     (void)capture_ready;
     if(step_mv == 0U) {
         app_relay_test_log("[步进试验] 步长为0，无法执行\r\n");
         goto publish_results;
     }
-    /* 扫描期间不使用25ms时间捕获窗口，PH13判沿全部由轮询完成。 */
+    /* 扫描期间不使用25ms时间捕获窗口，触点稳态判沿全部由轮询完成。 */
     if(bsp_edge_capture_is_active() != 0U) {
         bsp_edge_capture_stop();
     }
 
-    /* Note 242: 闭合NMOS前保存PH13基线，避免漏掉起始点附近的沿。 */
-    ph13_previous_high = app_relay_test_ph13_high();
     (void)bsp_relay_control_set_nmos(BSP_RELAY_OUTPUT_CLOSED);
     app_relay_test_log(
         "[步进试验] Qt主控扫描开始：%lumV -> %lumV，步长=%lumV，NMOS闭合"
-        "（PH13下降沿=吸合、上升沿=释放，扫描由Qt逐点驱动）\r\n",
+        "（四组全NO稳态=吸合、四组全NC稳态=释放，PH13仅参考）\r\n",
         (unsigned long)start_mv, (unsigned long)maximum_mv,
         (unsigned long)step_mv);
 
@@ -1744,31 +1836,95 @@ static uint8_t app_relay_test_run_step_voltage(
             s_stop_reason = BUS_RELAY_STOP_ACTION_TIMEOUT;
             break;
         }
-        ph13_current_high = app_relay_test_ph13_high();
-        if(ph13_current_high != ph13_previous_high) {
-            /*
-             * Note 248: 首个沿有效——吸合沿只在未记录时取值，扫描继续；
-             * 反弹产生的重复沿只推进基线，不覆盖已记录指标。
-             */
-            if((ph13_previous_high != 0U) && (pickup_valid == 0U)) {
-                app_relay_test_record_ph13_edge(1U, &pickup_uv, &pickup_valid);
-            } else if((ph13_previous_high == 0U) && (release_valid == 0U)) {
-                app_relay_test_record_ph13_edge(0U, &release_uv, &release_valid);
+        if(pickup_valid == 0U) {
+            group_mask = app_relay_test_closed_group_mask(
+                bsp_edge_capture_read_state(), 1U);
+            if(group_mask == APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK) {
+                /* Note 248: 5ms后二次确认，混合电平过渡态不得当作吸合沿。 */
+                if(app_relay_test_wait_interruptible(
+                       APP_RELAY_TEST_STEP_CONTACT_CONFIRM_MS) == 0U) {
+                    break;
+                }
+                if(app_relay_test_closed_group_mask(
+                       bsp_edge_capture_read_state(), 1U)
+                   == APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK) {
+                    app_relay_test_record_contact_edge(group_mask,
+                                                       &pickup_uv,
+                                                       &pickup_valid);
+                    /*
+                     * Note 250: 吸合确认后PH13下降沿为释放判据；
+                     * 此刻先记基线，基线为高时等待下沿，为低时转兜底判据。
+                     */
+                    ph13_watch_level = app_relay_test_ph13_high();
+                    app_relay_test_log(
+                        "[步进试验] 吸合后PH13基线=%s（下降沿=释放，"
+                        "基线为低时用四组NC稳态兜底）\r\n",
+                        (ph13_watch_level != 0U) ? "高" : "低");
+                }
             }
-            ph13_previous_high = ph13_current_high;
+        } else if(release_valid == 0U) {
+            ph13_current_high = app_relay_test_ph13_high();
+            if((ph13_watch_level != 0U) && (ph13_current_high == 0U)) {
+                /* PH13下降沿（高→低）=线圈释放（用户指定判据）。 */
+                app_relay_test_record_ph13_release(&release_uv,
+                                                   &release_valid);
+            } else {
+                if(ph13_current_high > ph13_watch_level) {
+                    /* PH13上升沿不作释放判据，仅推进基线等待其后下沿。 */
+                    app_relay_test_log(
+                        "[步进试验] PH13上升沿（非释放判据），基线推进为高\r\n");
+                }
+                ph13_watch_level = ph13_current_high;
+                /*
+                 * Note 251: 四组全NC稳态与PH13下降沿并行监视——本板
+                 * PH13在降压段可能只出现上升沿而无下沿，只盯PH13会漏掉
+                 * 触点真实恢复时刻。取值用窗口最小值剔除释放反峰伪样本。
+                 */
+                group_mask = app_relay_test_closed_group_mask(
+                    bsp_edge_capture_read_state(), 0U);
+                if(group_mask == APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK) {
+                    if(app_relay_test_wait_interruptible(
+                           APP_RELAY_TEST_STEP_CONTACT_CONFIRM_MS) == 0U) {
+                        break;
+                    }
+                    if(app_relay_test_closed_group_mask(
+                           bsp_edge_capture_read_state(), 0U)
+                       == APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK) {
+                        app_relay_test_take_ch1_snapshot(NULL, &release_uv,
+                                                         &release_valid);
+                        app_relay_test_log(
+                            "[步进试验][释放] 四组NC稳态（与PH13并行判据，"
+                            "窗口最小值剔反峰） 掩码=0x%X CH1=%lduV valid=%u\r\n",
+                            (unsigned int)group_mask,
+                            (long)release_uv,
+                            (unsigned int)release_valid);
+                    }
+                }
+            }
         }
-        vTaskDelay(pdMS_TO_TICKS(APP_RELAY_TEST_STEP_PH13_POLL_MS));
+        vTaskDelay(pdMS_TO_TICKS(APP_RELAY_TEST_STEP_POLL_MS));
         taskENTER_CRITICAL();
         sequence_done = s_sequence_end_requested;
         taskEXIT_CRITICAL();
     }
 
     /*
-     * Note 249: 序列结束通知已到但尚未见释放沿时补等，覆盖0V回落斜坡
-     * 慢于Qt到压确认的情况；上限为单动作超时。
+     * Note 249: 序列结束通知已到但尚未见释放沿时补等（上限为单动作超时）；
+     * 若此刻四组仍全部NO吸合（Qt流程无降压段，继电器被末点电压保持），
+     * 释放沿不可能出现，直接跳过补等立即收尾发布。
      */
     if((release_valid == 0U) && (sequence_done != 0U)
        && (s_stop_requested == 0U)) {
+        if(pickup_valid != 0U) {
+            if(app_relay_test_closed_group_mask(bsp_edge_capture_read_state(),
+                                                1U)
+               == APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK) {
+                app_relay_test_log(
+                    "[步进试验] 序列结束时四组仍全NO吸合（无降压释放段），"
+                    "释放电压valid=0，立即收尾\r\n");
+                goto skip_release_wait;
+            }
+        }
         release_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
         while(release_valid == 0U) {
             now = xTaskGetTickCount();
@@ -1776,19 +1932,55 @@ static uint8_t app_relay_test_run_step_voltage(
                 break;
             }
             ph13_current_high = app_relay_test_ph13_high();
-            if((ph13_current_high != 0U) && (ph13_previous_high == 0U)) {
-                app_relay_test_record_ph13_edge(0U, &release_uv,
-                                                &release_valid);
-                ph13_previous_high = ph13_current_high;
+            if((ph13_watch_level != 0U) && (ph13_current_high == 0U)) {
+                app_relay_test_record_ph13_release(&release_uv,
+                                                   &release_valid);
+                break;
+            }
+            ph13_watch_level = ph13_current_high;
+            group_mask = app_relay_test_closed_group_mask(
+                bsp_edge_capture_read_state(), 0U);
+            if(group_mask == APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK) {
+                if(app_relay_test_wait_interruptible(
+                       APP_RELAY_TEST_STEP_CONTACT_CONFIRM_MS) == 0U) {
+                    break;
+                }
+                if(app_relay_test_closed_group_mask(
+                       bsp_edge_capture_read_state(), 0U)
+                   == APP_RELAY_TEST_ALL_CONTACT_GROUPS_MASK) {
+                    app_relay_test_take_ch1_snapshot(NULL, &release_uv,
+                                                     &release_valid);
+                    app_relay_test_log(
+                        "[步进试验][释放] 序列结束后四组NC稳态兜底 掩码=0x%X "
+                        "CH1=%lduV valid=%u\r\n",
+                        (unsigned int)group_mask,
+                        (long)release_uv,
+                        (unsigned int)release_valid);
+                }
             }
             if(app_relay_test_wait_interruptible(
-                   APP_RELAY_TEST_STEP_PH13_POLL_MS) == 0U) {
+                   APP_RELAY_TEST_STEP_POLL_MS) == 0U) {
                 break;
             }
         }
     }
+skip_release_wait:
     if(release_valid == 0U) {
-        app_relay_test_log("[步进试验] 未捕获PH13上升沿，释放电压valid=0\r\n");
+        app_relay_test_log(
+            "[步进试验] 未捕获释放沿（PH13下降沿与四组NC稳态均未出现），"
+            "释放电压valid=0\r\n");
+    }
+    if(pickup_valid == 0U) {
+        /* 诊断：指名未到位的触点组与末次比较器原始电平，区分单组卡滞。 */
+        app_relay_test_log(
+            "[步进试验] 扫描结束仍未确认四组全部吸合："
+            "稳定NC掩码=0x%X 稳定NO掩码=0x%X 当前电平=0x%08lX "
+            "(稳态约定：各组L/H双低=闭合、双高=断开，逐组G1..G4每4位)\r\n",
+            (unsigned int)app_relay_test_closed_group_mask(
+                bsp_edge_capture_read_state(), 0U),
+            (unsigned int)app_relay_test_closed_group_mask(
+                bsp_edge_capture_read_state(), 1U),
+            (unsigned long)bsp_edge_capture_read_state());
     }
     /* 保持电压=吸合电压到释放电压的区间，直接取两值，不单独计算。 */
     if((pickup_valid != 0U) && (release_valid != 0U)) {

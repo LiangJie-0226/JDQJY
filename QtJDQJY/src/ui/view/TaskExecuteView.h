@@ -110,8 +110,8 @@ private:
     {
         TestPlan plan;                  ///< 当前工位测试计划。
         RelayTestProfile profile;       ///< 数据库与XML解析后的不可变执行快照。
+        QString dutSerial;              ///< 当前工位录入的真实DUT序列号。
         QString subTaskId;              ///< 当前运行子任务UUID。
-        QString lastReportSubTaskId;    ///< 最近完成任务的固定报告入口。
         quint32 protocolTaskId = 0U;    ///< 当前BACP任务流水号。
         int validationIndex = 0;        ///< 校验步骤索引，后续用于逐项硬件指令应答。
         bool profileLoaded = false;     ///< 配置快照是否解析成功。
@@ -137,10 +137,10 @@ private:
     QList<int> participatingSlots() const;
 
     /** @brief 型号选择变化后重新生成当前工位配置快照。 */
-    void handleRelayTypeChanged(int slot, const QString &modelCode);
+    void handleRelayTypeChanged(int slot, int templateId);
 
     /** @brief 测试案例变化后重新生成当前工位配置快照。 */
-    void handleTestPlanChanged(int slot, const QString &caseName);
+    void handleTestPlanChanged(int slot, int testCaseId);
 
     /** @brief 根据单台/8工位模式重新排列卡片。 */
     void rebuildCardGrid();
@@ -163,7 +163,7 @@ private:
     void invalidateValidation();
 
     /** @brief 将指定数据库型号写入当前卡片并加载其关联案例。 */
-    void applyModelOption(const RelayModelOption &option);
+    void applyModelOption(const RelayModelOption &option, int preferredCaseId = -1);
 
     /** @brief 解析当前型号和案例，生成任务配置快照。 */
     bool resolveCurrentSelection();

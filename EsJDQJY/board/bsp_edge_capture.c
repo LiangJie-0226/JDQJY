@@ -61,7 +61,7 @@ typedef struct
  *         飞线进入PH6、PH8、PG7；驱动不再读取原始三个无捕获能力的引脚。
  * Note 2: 按实板窗口末态和单沿现场确认，CLOSE使用触点L位下降沿，
  *         OPEN使用触点H位上升沿；每路只捕获对应的固定方向。
- *         PH13线圈比较器保持双沿：下降沿=COIL_ON，上升沿=COIL_OFF。
+ *         PH13线圈比较器保持双沿；具体边沿语义由应用层按试验模式解释。
  */
 static const bsp_edge_channel_t s_capture_channels[] = {
     {TIMER41, TIMER_MCH_0, TIMER_INT_MCH0, TIMER_INT_FLAG_MCH0,
@@ -117,7 +117,8 @@ static volatile uint16_t s_event_head;
 static volatile uint16_t s_event_tail;
 static volatile uint32_t s_capture_state;
 static volatile uint32_t s_stopped_timestamp_us;
-static volatile uint32_t s_overflow_count;
+static volatile uint32_t s_ring_full_count;   /* 环形缓冲写满丢边沿次数。 */
+static volatile uint32_t s_overcapture_count; /* 硬件过捕获(ISR未及时读CCR)次数。 */
 static volatile uint8_t s_initialized;
 static volatile uint8_t s_active;
 
@@ -257,7 +258,13 @@ static void bsp_edge_capture_slave_timer_init(const bsp_edge_timer_t *timer_info
     timer_parameter.alignedmode = TIMER_COUNTER_EDGE;
     timer_parameter.counterdirection = TIMER_COUNTER_UP;
     timer_parameter.period = 0xFFFFU;
-    timer_parameter.clockdivision = TIMER_CKDIV_DIV1;
+    /*
+     * Note 31: CKDIV只分频数字滤波基准fDTS（300MHz/4=75MHz），不影响
+     * 2MHz计数时钟。配合CAPFLT=0xF使滤波宽度约3.4us，进一步压制
+     * 释放弹跳密集抖动（0.85us滤波+512缓冲后仍偶发整窗0x8溢出）。
+     * 本设计不使用死区发生器，CKDIV无其他副作用。
+     */
+    timer_parameter.clockdivision = TIMER_CKDIV_DIV4;
     timer_parameter.repetitioncounter = 0U;
     timer_init(timer_info->timer_periph, &timer_parameter);
     timer_input_trigger_source_select(timer_info->timer_periph,
@@ -304,7 +311,8 @@ static void bsp_edge_capture_channel_init(const bsp_edge_channel_t *channel)
     input_parameter.icpolarity = bsp_edge_capture_polarity(channel->direction);
     input_parameter.icselection = TIMER_IC_SELECTION_DIRECTTI;
     input_parameter.icprescaler = TIMER_IC_PSC_DIV1;
-    input_parameter.icfilter = 0U;
+    /* 数字滤波只对传统CHx通道生效；MCH通道在direct_input_force中单独写CAPFLT。 */
+    input_parameter.icfilter = BSP_EDGE_CAPTURE_CONFIG_IC_FILTER;
     timer_input_capture_config(channel->timer_periph,
                                channel->channel,
                                &input_parameter);
@@ -328,6 +336,7 @@ static uint8_t bsp_edge_capture_mch_direct_input_force(
     uint32_t mode_mask;
     uint32_t mode_value;
     uint32_t enable_mask;
+    uint32_t capflt_shift;
 
     switch(channel->channel) {
     case TIMER_MCH_0:
@@ -335,18 +344,21 @@ static uint8_t bsp_edge_capture_mch_direct_input_force(
         mode_mask = TIMER_MCHCTL0_MCH0MS;
         mode_value = TIMER_IC_SELECTION_DIRECTTI;
         enable_mask = TIMER_CHCTL2_MCH0EN;
+        capflt_shift = 4U;
         break;
     case TIMER_MCH_1:
         mode_register = &TIMER_MCHCTL0(channel->timer_periph);
         mode_mask = TIMER_MCHCTL0_MCH1MS;
         mode_value = (uint32_t)TIMER_IC_SELECTION_DIRECTTI << 8U;
         enable_mask = TIMER_CHCTL2_MCH1EN;
+        capflt_shift = 12U;
         break;
     case TIMER_MCH_2:
         mode_register = &TIMER_MCHCTL1(channel->timer_periph);
         mode_mask = TIMER_MCHCTL1_MCH2MS;
         mode_value = TIMER_IC_SELECTION_DIRECTTI;
         enable_mask = TIMER_CHCTL2_MCH2EN;
+        capflt_shift = 4U;
         break;
     default:
         return 0U;
@@ -355,6 +367,9 @@ static uint8_t bsp_edge_capture_mch_direct_input_force(
     /* Note 6: MCHxMS仅允许在独立模式且对应捕获通道关闭时修改。 */
     TIMER_CHCTL2(channel->timer_periph) &= ~enable_mask;
     *mode_register = (*mode_register & ~mode_mask) | mode_value;
+    /* 标准库timer_input_capture_config只写传统CHx寄存器，MCH滤波需在此单独配置。 */
+    *mode_register = (*mode_register & ~(0xFU << capflt_shift))
+                     | ((uint32_t)BSP_EDGE_CAPTURE_CONFIG_IC_FILTER << capflt_shift);
     TIMER_CHCTL2(channel->timer_periph) |= enable_mask;
     return ((*mode_register & mode_mask) == mode_value) ? 1U : 0U;
 }
@@ -418,7 +433,7 @@ static void bsp_edge_capture_push_isr(uint32_t capture_count,
         (uint16_t)((head + 1U) & BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK);
 
     if(next_head == s_event_tail) {
-        s_overflow_count++;
+        s_ring_full_count++;
         return;
     }
 
@@ -479,7 +494,8 @@ bsp_edge_capture_status_t bsp_edge_capture_init(void)
     s_event_head = 0U;
     s_event_tail = 0U;
     s_stopped_timestamp_us = 0U;
-    s_overflow_count = 0U;
+    s_ring_full_count = 0U;
+    s_overcapture_count = 0U;
     s_capture_state = bsp_edge_capture_read_state();
     s_initialized = 1U;
     return BSP_EDGE_CAPTURE_OK;
@@ -510,7 +526,8 @@ bsp_edge_capture_status_t bsp_edge_capture_start(void)
     s_event_head = 0U;
     s_event_tail = 0U;
     s_stopped_timestamp_us = 0U;
-    s_overflow_count = 0U;
+    s_ring_full_count = 0U;
+    s_overcapture_count = 0U;
     s_capture_state = bsp_edge_capture_read_state();
     __DMB();
     s_active = 1U;
@@ -554,7 +571,8 @@ bsp_edge_capture_status_t bsp_edge_capture_reset(void)
     s_event_head = 0U;
     s_event_tail = 0U;
     s_stopped_timestamp_us = 0U;
-    s_overflow_count = 0U;
+    s_ring_full_count = 0U;
+    s_overcapture_count = 0U;
     s_capture_state = bsp_edge_capture_read_state();
     bsp_edge_capture_clear_all_flags();
     return BSP_EDGE_CAPTURE_OK;
@@ -628,10 +646,22 @@ uint16_t bsp_edge_capture_event_count(void)
                       BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK);
 }
 
-/** @brief 返回软件缓冲和硬件过捕获累计次数。 */
+/** @brief 返回软件缓冲和硬件过捕获累计次数总和。 */
 uint32_t bsp_edge_capture_overflow_count(void)
 {
-    return s_overflow_count;
+    return s_ring_full_count + s_overcapture_count;
+}
+
+/** @brief 返回环形缓冲写满丢边沿次数（区分容量不足）。 */
+uint32_t bsp_edge_capture_ring_full_count(void)
+{
+    return s_ring_full_count;
+}
+
+/** @brief 返回硬件过捕获次数（区分中断负载不足）。 */
+uint32_t bsp_edge_capture_overcapture_count(void)
+{
+    return s_overcapture_count;
 }
 
 /** @brief 返回当前或冻结的统一微秒时间。 */
@@ -668,7 +698,7 @@ void bsp_edge_capture_timer_irq_handler(uint32_t timer_periph)
         }
         if(SET == timer_flag_get(timer_periph, channel->overcapture_flag)) {
             timer_flag_clear(timer_periph, channel->overcapture_flag);
-            s_overflow_count++;
+            s_overcapture_count++;
         }
         if(RESET == timer_interrupt_flag_get(timer_periph,
                                               channel->interrupt_flag)) {

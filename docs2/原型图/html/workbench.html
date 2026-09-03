@@ -15,21 +15,36 @@ let editingSlot = null;
 
 function modelOf(s){ return WB_MODELS[s.mi ?? 0] || WB_MODELS[0]; }
 function caseOf(s){ return s.ci === null ? null : WB_CASES[s.ci]; }
-function slotLocked(s){ return s.cls === 'run' || s.cls === 'ok'; }
+function slotLocked(s){ return s.cls === 'run' || s.cls === 'ok' || s.checking || s.pending; }
+let openProgressSlot = null;
 function openProgressModal(slotN, event){
   if (event) event.stopPropagation();
   const s = SLOTS.find(x => x.n === slotN);
   const cs = caseOf(s), model = modelOf(s);
   if (!s || !s.rec || s.cls === 'off'){ toast('工位未连接，暂无任务进度'); return; }
-  if (!cs){ toast('请先配置继电器型号和测试案例'); return; }
-  if (s.cls !== 'run' && s.cls !== 'ok') return;
-  selectedSlot = slotN;
+  if (!cs){ selectedSlot = slotN; toast('请先配置继电器型号和测试案例'); return; }
+  if (s.cls !== 'run' && s.cls !== 'ok'){
+    selectedSlot = slotN;
+    toast('该工位尚未开始任务，无指标数据');
+    return;
+  }
+  selectedSlot = slotN; openProgressSlot = slotN;
   const aging = cs.mode === '老化测试';
-  const existingCycles = aging ? (s.cls === 'ok' ? 5 : s.cls === 'run' ? 3 : 1) : 1;
+  const existingCycles = aging ? (s.cls === 'ok' ? 5 : s.cls === 'run' ? (s.round || 3) : 1) : 1;
   const liveText = s.cls === 'run' ? `执行中 · 第${existingCycles}轮`
     : s.cls === 'ok' ? '任务完成' : '待开始/已结束';
   showTaskMetricDialog({slot:slotN,model,mode:cs.mode,testCaseName:cs.name,cycleCount:existingCycles,
     running:s.cls==='run',liveText},'slotConfigModal');
+}
+/* 运行模拟推进轮次时，若进度弹窗已打开则按轮重渲染（实时刷新） */
+function refreshProgressDialog(s){
+  if (openProgressSlot !== s.n) return;
+  const host = $('slotConfigModal');
+  if (!host || !host.innerHTML){ openProgressSlot = null; return; }
+  const cs = caseOf(s), model = modelOf(s);
+  const cycles = s.cls === 'ok' ? 5 : (s.round || 1);
+  showTaskMetricDialog({slot:s.n,model,mode:cs.mode,testCaseName:cs.name,cycleCount:cycles,
+    running:s.cls==='run',liveText:`执行中 · 第${s.round||cycles}轮`},'slotConfigModal');
 }
 function openSlotConfig(slotN, event){
   if (event) event.stopPropagation();
@@ -93,18 +108,44 @@ function cardClick(n, event){
   if (s.cls === 'run' || s.cls === 'ok'){ openProgressModal(n); }
   else { render(); toast('已选中工位 #' + n + '（待校验）'); }
 }
-/* 开始任务：选中工位 待校验→执行中→完成 的闭环演示 */
+/* 开始任务：选中工位 校验中→等待下位机确认→执行中→轮次推进→完成
+   【下位机】VALIDATE_CONFIG ACK / START_TEST ACK / STATE_CHANGED / TEST_FINISHED
+   均以 setTimeout 模拟报文往返，联调时替换为真实命令与事件 */
 function startTask(){
   const s = SLOTS.find(x => x.n === selectedSlot);
   if (!s || !s.rec){ toast('请先选择已识别的工位'); return; }
   if (!caseOf(s)){ toast('请先配置型号与测试案例'); return; }
   if (s.cls === 'run'){ toast('工位 #' + s.n + ' 正在执行'); return; }
-  s.cls = 'run'; s.state = '第1轮 · 执行中'; SLOT.round = 1; SLOT.caseIdx = s.ci;
-  render(); toast('任务已下发：工位 #' + s.n + ' 开始第1轮（演示加速，2.5s 后完成）');
+  const rounds = 5, aging = WB_CASES[s.ci].mode === '老化测试';
+  /* 【下位机】综合校验：电源预置 → 配置/计划已下发 → VALIDATE_CONFIG 等待 ACK */
+  s.checking = true; s.state = '校验中'; render();
+  toast(`工位 #${s.n} 综合校验中（电源预置 → 配置/计划 → 校验）`);
   setTimeout(() => {
-    s.cls = 'ok'; s.state = '第5轮 · 已完成';
-    render(); toast('工位 #' + s.n + ' 老化 5 轮全部完成（演示）');
-  }, 2500);
+    s.checking = false; s.pending = true; s.state = '等待下位机确认…'; render();
+    /* 【下位机】START_TEST ACK 接受 → 执行中 */
+    setTimeout(() => {
+      s.pending = false; s.cls = 'run'; s.round = 1;
+      s.state = aging ? '第1轮 · 执行中' : '执行中';
+      render(); refreshProgressDialog(s);
+      toast(`工位 #${s.n} START_TEST 已接受，任务执行中`);
+      if (!aging) {   /* 单轮试验（额定/步进）直接完成 */
+        setTimeout(() => { s.cls = 'ok'; s.state = '已完成'; render();
+          refreshProgressDialog(s); toast(`工位 #${s.n} 任务完成（演示）`); }, 1200);
+        return;
+      }
+      /* 【下位机】STATE_CHANGED：老化逐轮推进 */
+      for (let r = 2; r <= rounds; ++r) setTimeout(() => {
+        s.round = r; s.state = `第${r}轮 · 执行中`;
+        render(); refreshProgressDialog(s);
+      }, 900 * (r - 1));
+      /* 【下位机】TEST_FINISHED */
+      setTimeout(() => {
+        s.cls = 'ok'; s.round = rounds; s.state = `第${rounds}轮 · 已完成`;
+        render(); refreshProgressDialog(s);
+        toast(`工位 #${s.n} 老化 ${rounds} 轮全部完成（演示加速）`);
+      }, 900 * (rounds - 1) + 600);
+    }, 900);
+  }, 1200);
 }
 function cardHTML(s){
   if (!s.rec) return `<article class="wcard off"><div class="whead"><span class="led" style="background:#3a4a63"></span><span>#${s.n}</span>
@@ -146,7 +187,7 @@ function render(){
   mountChrome('workbench');
 }
 function toggleMode(){ singleMode=!singleMode; render(); toast(singleMode?'已切换单台视图':'已恢复8工位视图'); }
-document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeSlotConfig(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ closeSlotConfig(); openProgressSlot = null; } });
 render();
 </script>
 </body></html>

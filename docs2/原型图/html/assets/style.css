@@ -309,3 +309,9 @@ a.wcard.current{ border-color:rgba(85,216,255,.7); border-width:1.6px; }
 /* ===== 任务详情弹窗：超限数值冗余标记 ===== */
 .metric-round-card b.bad{ color: var(--bad); }
 .metric-round-card b.bad::after{ content:" ↑"; font-size:11px; font-weight:600; }
+
+/* ===== 任务详情弹窗：轮次快速定位 chips 与超限标记 ===== */
+.task-round-chips{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+.task-round-chips .pill{ cursor:pointer; }
+.metric-round-card b.bad{ color: var(--bad); }
+.metric-round-card b.bad::after{ content:" ↑"; font-size:11px; font-weight:600; }

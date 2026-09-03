@@ -20,9 +20,9 @@ struct TestPlan {
     QString calibTaskId;                         ///< 当前批次任务 UUID；首次执行时创建
     int     templateId    = -1;                  ///< 数据库继电器型号ID
     int     testCaseId    = -1;                  ///< 数据库测试案例ID
-    QString modelName     = "55.34.9.024.0040"; ///< 数据库型号编码
-    QString lotNumber     = "LOT-20260426";     ///< 生产批次号
-    QString taskMode      = "标准检验";           ///< 数据库测试案例名称
+    QString modelName;                          ///< 数据库型号编码（仅展示，身份以templateId为准）
+    QString lotNumber;                          ///< 生产批次号
+    QString taskMode;                           ///< 数据库测试案例名称（仅展示，身份以testCaseId为准）
 
     int     rounds        = 3;                  ///< 重复测试轮数
     int     intervalMs    = 500;                ///< 轮间间隔，单位毫秒

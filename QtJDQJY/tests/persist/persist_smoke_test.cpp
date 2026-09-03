@@ -9,6 +9,7 @@
 #include "persist/Repository/CalibTaskRepo.h"
 #include "persist/Repository/MeasureRecordRepo.h"
 #include "persist/Repository/SubTaskRepo.h"
+#include "service/AuthService.h"
 #include "persist/Schema.h"
 #include "persist/TransactionGuard.h"
 
@@ -67,6 +68,10 @@ int main(int argc, char *argv[])
     if (!expect(scalarInt(database, QStringLiteral("SELECT COUNT(*) FROM template_item")) == 12,
                 QStringLiteral("指标字典应包含bit0~bit11共12项")))
         return 6;
+    if (!expect(AuthService::instance()->login(QStringLiteral("admin"),
+                                               QStringLiteral("admin123")).isValid(),
+                QStringLiteral("默认管理员账号admin/admin123无法登录")))
+        return 19;
 
     const int relayTemplateId = scalarInt(
         database,

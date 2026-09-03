@@ -53,7 +53,7 @@ QString metricFormula(int itemBit)
     case 0:  return QStringLiteral("计算：P = U线圈 × I线圈");
     case 1:  return QStringLiteral("计算：R = U线圈 ÷ I线圈");
     case 2:  return QStringLiteral("计算：触点吸合瞬间记录线圈电压");
-    case 3:  return QStringLiteral("计算：取吸合电压与释放电压的区间值");
+    case 3:  return QStringLiteral("计算：保持电压=吸合电压到释放电压的区间（直接取值）");
     case 4:  return QStringLiteral("计算：触点释放瞬间记录线圈电压");
     case 5:  return QStringLiteral("计算：R触点 = U触点 ÷ I恒流源");
     case 6:  return QStringLiteral("计算：目标触点稳定闭合时刻 - 线圈上电时刻");
@@ -597,13 +597,27 @@ void TaskMetricDialog::fillRoundCard(RoundCard &round, int cycle)
             valueText = QStringLiteral("—");
         } else if (!record->valid()) {
             valueText = QStringLiteral("无效");
+        } else if (rule->itemBit == 3) {
+            /* 保持电压为区间指标：LO=释放电压端、HI=吸合电压端，拼接低~高。 */
+            const MeasureRecord *low = findRecord(3, cycle, QStringLiteral("LO"));
+            const MeasureRecord *high = findRecord(3, cycle, QStringLiteral("HI"));
+            if ((low != nullptr) && low->valid()
+                && (high != nullptr) && high->valid()) {
+                valueText = QStringLiteral("%1 ~ %2 %3")
+                                .arg(low->value(), 0, 'f', 3)
+                                .arg(high->value(), 0, 'f', 3)
+                                .arg(rule->unit);
+            } else {
+                valueText = QStringLiteral("%1 %2")
+                                .arg(record->value(), 0, 'f', 3).arg(rule->unit);
+            }
         } else {
             valueText = QStringLiteral("%1 %2")
                             .arg(record->value(), 0, 'f', 3).arg(rule->unit);
         }
         label->setText(valueText);
-        label->setStyleSheet(
-            QStringLiteral("color:%1;").arg(outcomeColor(record).name()));
+        /* 线圈功率/阻抗仅作展示参考，不做超限颜色预警，统一中性色。 */
+        label->setStyleSheet(QStringLiteral("color:#ebf3ff;"));
         QStringList tips;
         tips.append(metricFormula(rule->itemBit));
         tips.append(QStringLiteral("判定：%1").arg(outcomeText(record)));

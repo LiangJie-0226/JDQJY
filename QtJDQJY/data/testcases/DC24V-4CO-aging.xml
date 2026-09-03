@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <TCGL schemaVersion="1.0">
     <Header basic="继电器智能校验装置测试案例"
-            name="DC24V四组转换触点老化测试"
+            name="老化测试"
             desc="在24V额定电压下循环吸合与释放并统计性能漂移"
             scope="55.34.9.024.0040,MY4N-02-DC24"
             tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/>
@@ -13,8 +13,8 @@
     </Preparation>
     <RelayTestRule mode="AGING"
                    ratedVoltageMv="24000"
-                   cycleCount="5"
-                   cycleDelayMs="500"/>
+                   cycleCount="10"
+                   cycleDelayMs="3000"/>
     <Workflow mode="AGING">
         <Step 
               order="1" 

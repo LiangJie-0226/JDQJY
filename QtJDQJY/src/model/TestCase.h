@@ -45,9 +45,9 @@ public:
     const QString &scope() const { return m_scope; }
     void setScope(const QString &v) { m_scope = v; }
 
-    /** @brief TCGL XML 原始内容。 */
-    const QString &xmlContent() const { return m_xmlContent; }
-    void setXmlContent(const QString &v) { m_xmlContent = v; }
+    /** @brief TCGL XML 文件相对路径（相对应用数据目录，如 testcases/xxx.xml）。 */
+    const QString &xmlPath() const { return m_xmlPath; }
+    void setXmlPath(const QString &v) { m_xmlPath = v; }
 
     /** @brief 来源 XML 文件名。 */
     const QString &fileName() const { return m_fileName; }
@@ -73,7 +73,7 @@ private:
     QString m_version = QStringLiteral("1.0"); ///< 案例版本号
     QString m_description;                  ///< 案例描述
     QString m_scope;                        ///< 适用范围说明
-    QString m_xmlContent;                   ///< TCGL XML 原始内容
+    QString m_xmlPath;                      ///< TCGL XML 文件相对路径
     QString m_fileName;                     ///< 来源 XML 文件名
     RecordStatus m_status = RecordStatus::Active; ///< 启用状态。
     QDateTime m_createdAt;                  ///< 创建时间

@@ -11,7 +11,6 @@
 -- ============================================================
 
 -- 开发库SQL资源指纹。Schema.cpp 比较 schema.sql + seed.sql 内容，
--- 任一资源变化时直接覆盖重建开发数据库，不执行版本升级迁移。
 CREATE TABLE IF NOT EXISTS dev_schema_meta (
     id        INTEGER PRIMARY KEY CHECK (id = 1),
     signature TEXT NOT NULL
@@ -127,8 +126,8 @@ CREATE TABLE IF NOT EXISTS test_case (
     version      TEXT     DEFAULT '1.0',               -- 版本号
     description  TEXT,                                 -- 功能描述
     scope        TEXT,                                 -- 适用继电器型号范围（文字说明）
-    xml_content  TEXT,                                 -- XML 原始内容（TCGL 格式）
-    file_name    TEXT,                                 -- 原始上传文件名
+    xml_path     TEXT,                                 -- TCGL XML文件相对路径（相对应用数据目录，如 testcases/xxx.xml）
+    file_name    TEXT,                                 -- 原始上传文件名（展示用）
     status       INTEGER  DEFAULT 1,                   -- 1=启用，0=禁用
     created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP

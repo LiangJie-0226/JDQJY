@@ -68,7 +68,7 @@ struct RelayCaseRule
     quint32 stableTimeMs = 500;       ///< 每步稳定等待时间（ms）
     quint32 energizeTimeMs = 1000;    ///< 线圈通电时间（ms）
     quint32 deenergizeTimeMs = 500;   ///< 线圈断电时间（ms）
-    quint32 actionTimeoutMs = 3000;   ///< 单动作超时时间（ms）
+    quint32 actionTimeoutMs = 10000;  ///< 单动作超时时间（ms）；须覆盖电源大步距跳变的到压收敛时间
     quint16 cycleCount = 1;           ///< 老化循环次数
     quint32 cycleDelayMs = 500;       ///< 老化相邻两轮之间的延迟时间（ms）
     quint16 metricMask = 0xFFFFU; ///< 当前案例参与计算和判定的型号指标位图
@@ -106,6 +106,7 @@ struct RelayTestProfile
     int testCaseId = -1;              ///< 测试案例主键（test_case_id）
     QString testCaseName;             ///< 测试案例名称
     QString testCaseVersion;          ///< 测试案例版本
+    QString dutSerial;                ///< 工位录入的真实DUT序列号（启动时写入子任务快照）
     int contactGroups = 0;            ///< 触点组数
     quint16 enabledMetricMask = 0;    ///< 启用指标位图
     quint16 requiredMetricMask = 0;   ///< 必测指标位图（须为启用位图的子集）

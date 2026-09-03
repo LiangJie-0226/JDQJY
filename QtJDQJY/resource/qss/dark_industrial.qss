@@ -875,8 +875,8 @@ QLabel#SlotConfigConnectedDot, QLabel#SlotConfigConnectedText, QLabel#SlotConfig
 QLabel#SlotConfigOfflineDot, QLabel#SlotConfigOfflineText { color: #8ea6c7; background: transparent; border: none; font-size: 11px; }
 QLabel#SlotConfigCode { font-family: "Consolas"; }
 QLabel#SlotConfigFieldLabel { color: #8ea6c7; background: transparent; border: none; font-size: 12px; }
-QComboBox#SlotConfigModel, QComboBox#SlotConfigCase { min-height: 38px; padding: 0 10px; color: #ebf3ff; background: #08111f; border: 1px solid rgba(84,143,255,64); border-radius: 8px; font-size: 12px; }
-QComboBox#SlotConfigModel:focus, QComboBox#SlotConfigCase:focus { border-color: rgba(85,216,255,140); }
+QComboBox#SlotConfigModel, QComboBox#SlotConfigCase, QLineEdit#SlotConfigDut { min-height: 38px; padding: 0 10px; color: #ebf3ff; background: #08111f; border: 1px solid rgba(84,143,255,64); border-radius: 8px; font-size: 12px; }
+QComboBox#SlotConfigModel:focus, QComboBox#SlotConfigCase:focus, QLineEdit#SlotConfigDut:focus { border-color: rgba(85,216,255,140); }
 QFrame#SlotConfigPreview { background: rgba(255,255,255,6); border: 1px solid rgba(84,143,255,40); border-radius: 10px; }
 QLabel#SlotConfigPreviewCaption { color: #8ea6c7; background: transparent; border: none; font-size: 11px; }
 QLabel#SlotConfigPreviewValue { color: #dbe8fa; background: transparent; border: none; font-size: 11px; font-weight: 500; }

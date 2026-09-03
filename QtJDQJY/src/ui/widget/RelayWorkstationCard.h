@@ -108,6 +108,9 @@ public:
     /** @brief 返回样品编号。 */
     QString sampleCode() const { return m_sampleCode; }
 
+    /** @brief 更新当前工位真实DUT序列号。 */
+    void setSampleCode(const QString &sampleCode) { m_sampleCode = sampleCode.trimmed(); }
+
 signals:
     /** @brief 用户点击已识别卡片时发出。 */
     void selected(int slotIndex);

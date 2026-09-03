@@ -2,7 +2,7 @@
 <TCGL schemaVersion="1.0">
     <!-- Header仅用于Qt界面显示、案例检索和版本管理，不直接下发MCU。 -->
     <Header basic="继电器智能校验装置测试案例"
-            name="DC24V四组转换触点额定电压综合测试"
+            name="额定电压综合测试"
             desc="在24V额定电压下完成线圈、触点、吸合和释放动态测试"
             scope="55.34.9.024.0040,MY4N-02-DC24"
             tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/>

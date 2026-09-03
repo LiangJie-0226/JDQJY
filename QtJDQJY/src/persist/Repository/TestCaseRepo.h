@@ -17,8 +17,8 @@ class QObject;
 /**
  * @brief 测试案例数据访问对象。
  *
- * 提供 test_case 表 CRUD 与分页/搜索查询；列表查询不含 xml_content 大字段，
- * 需要时通过 getXmlContent() 单独获取。所有方法均为静态。
+ * 提供测试案例 CRUD 与分页/搜索查询。案例 XML 不入库，表中仅保存
+ * 相对路径 xml_path，文件内容由 TestCaseService 按需从磁盘加载。
  */
 class TestCaseRepo
 {
@@ -45,7 +45,7 @@ public:
     static bool remove(int id);
 
     /**
-     * @brief 取单条案例（含 xml_content 大字段）。
+     * @brief 取单条案例（含 xml_path）。
      * @param id      案例主键。
      * @param parent  返回对象的所有者。
      * @return 案例对象指针；不存在返回 nullptr。
@@ -53,25 +53,18 @@ public:
     static TestCase *findById(int id, QObject *parent = nullptr);
 
     /**
-     * @brief 单独取 XML 文本（决策 2A：列表查询不带 xml_content，按需查询）。
-     * @param id 案例主键。
-     * @return XML 配置字符串。
-     */
-    static QString getXmlContent(int id);
-
-    /**
      * @brief 列表查询：keyword 同时匹配 name/description/scope，按更新时间降序，分页（0 基偏移）。
      * @param keyword  搜索关键词。
      * @param offset   分页偏移（0 基）。
      * @param limit    每页条数。
      * @param parent   返回对象的所有者。
-     * @return 案例列表（不含 xml_content 大字段）。
+     * @return 案例列表（含 xml_path）。
      */
     static QList<TestCase *> findPage(
         const QString &keyword, int offset, int limit, QObject *parent = nullptr);
 
     /**
-     * @brief 带过滤器的列表查询：statusFilter=-1 全部，0 禁用，1 启用（不含 xml_content）。
+     * @brief 带过滤器的列表查询：statusFilter=-1 全部，0 禁用，1 启用（含 xml_path）。
      * @param keyword      搜索关键词。
      * @param statusFilter 状态过滤（-1=全部，0=禁用，1=启用）。
      * @param offset       分页偏移（0 基）。

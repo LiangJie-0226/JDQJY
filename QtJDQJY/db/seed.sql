@@ -176,7 +176,7 @@ INSERT OR IGNORE INTO template_item (template_item_id, item_bit, item_name, unit
     (1, 0, '线圈功率',   'W',  NULL, 6),
     (2, 1, '线圈阻抗',   'Ω',  70,   100),
     (3, 2, '吸合电压',   'V',  NULL, 19.2),
-    (4, 3, '保持电压',   'V',  NULL, 19.2),
+    (4, 3, '保持电压',   'V',  2.4,  26.4),
     (5, 4, '释放电压',   'V',  2.4,  NULL),
     (6, 5, '接触电阻',   'mΩ', NULL, 100),
     (7, 6, '吸合时间',   'ms', NULL, 10),
@@ -196,7 +196,7 @@ WHERE template_item_id = 9;
 UPDATE template_item SET description = 'NMOS闭合稳定后由线圈电压×电流计算，MCU内部采样U/I' WHERE item_bit = 0 AND description IS NULL;
 UPDATE template_item SET description = '线圈电压÷电流；电流不足1mA时整轮判无效' WHERE item_bit = 1 AND description IS NULL;
 UPDATE template_item SET description = '步进升压中目标触点首次确认吸合瞬间的线圈电压' WHERE item_bit = 2 AND description IS NULL;
-UPDATE template_item SET description = '带电降压过程中，四组触点释放前仍全部稳定保持NO闭合的最低实测线圈电压' WHERE item_bit = 3 AND (description IS NULL OR description = '吸合/释放电压区间中值，非实测最低保持电压');
+UPDATE template_item SET description = '保持电压区间[释放电压,吸合电压]，由步进试验两端实测直接取值' WHERE item_bit = 3 AND (description IS NULL OR description = '吸合/释放电压区间中值，非实测最低保持电压');
 UPDATE template_item SET description = '线圈断电后目标触点首次确认复位瞬间的线圈电压' WHERE item_bit = 4 AND description IS NULL;
 UPDATE template_item SET description = '100mA恒流源下触点电压÷电流，按组×NC/NO分通道' WHERE item_bit = 5 AND description IS NULL;
 UPDATE template_item SET description = 'NO首次确认闭合时刻−NMOS闭合命令时刻，0.5µs硬件时基' WHERE item_bit = 6 AND description IS NULL;
@@ -228,7 +228,7 @@ JOIN (
     SELECT 0 item_bit, '' channel, NULL std_min, 0.9 std_max, 1 enabled, 0 required
     UNION ALL SELECT 1,  '', 540.6, 731.4, 1, 1
     UNION ALL SELECT 2,  '', NULL, 19.2,  1, 1
-    UNION ALL SELECT 3,  '', NULL, NULL,  1, 0
+    UNION ALL SELECT 3,  '', 2.4,  26.4, 1, 1
     UNION ALL SELECT 4,  '', 2.4,  NULL,  1, 1
     UNION ALL SELECT 5,  'NC', NULL, 100.0, 1, 1
     UNION ALL SELECT 5,  'NO', NULL, 100.0, 1, 1
@@ -252,7 +252,7 @@ JOIN (
     SELECT 0 item_bit, '' channel, NULL std_min, 0.96 std_max, 1 enabled, 0 required
     UNION ALL SELECT 1,  '', 600.0, 600.0, 1, 0
     UNION ALL SELECT 2,  '', NULL, NULL, 1, 0
-    UNION ALL SELECT 3,  '', NULL, NULL, 1, 0
+    UNION ALL SELECT 3,  '', 2.4, 26.4, 1, 1
     UNION ALL SELECT 4,  '', NULL, NULL, 1, 0
     UNION ALL SELECT 5,  'NC', NULL, NULL, 1, 0
     UNION ALL SELECT 5,  'NO', NULL, NULL, 1, 0
@@ -269,76 +269,19 @@ WHERE rt.code = '55.34.9.024.0040';
 -- ============================================================
 -- 5. 测试案例
 -- ============================================================
-INSERT OR IGNORE INTO test_case (test_case_id, name, version, description, scope, status) VALUES
-    (1, 'JZC32F-24DC额定电压综合测试', '1.0', '24V额定电压下的线圈、触点、吸合和释放综合测试', 'JZC32F-24DC', 1),
-    (2, 'JZC32F-24DC步进升压测试',     '1.0', '逐步升压测量吸合电压并验证保持能力',             'JZC32F-24DC', 1),
-    (3, 'JZC32F-24DC老化测试',         '1.0', '24V额定电压下循环吸合释放并统计性能漂移',       'JZC32F-24DC', 1);
-
--- XML只保存可读测试流程和RelayTestRule流程参数。
--- 指标由型号—案例三元关联选择，阈值以template_item_link为唯一来源。
-UPDATE test_case SET
-    name = 'JZC32F-24DC额定电压综合测试',
-    description = '24V额定电压下的线圈、触点、吸合和释放综合测试',
-    scope = 'JZC32F-24DC', status = 1,
-    xml_content = '<TCGL schemaVersion="1.0"><Header basic="继电器智能校验装置测试案例" name="JZC32F-24DC额定电压综合测试" desc="在24V额定电压下完成线圈、触点、吸合和释放动态测试" scope="JZC32F-24DC" tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/><Preparation><step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/><step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/><step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/><step id="4" content="确认4组NC闭合且NO断开"/></Preparation><RelayTestRule mode="RATED" ratedVoltageMv="24000"/><Workflow mode="RATED"><Step order="1" code="SAFE_CHECK" owner="MCU" action="确认K0和NMOS断开并检查初始触点"/><Step order="2" code="SET_POWER" owner="Qt" voltageSource="ratedVoltageMv" action="程控电源直接设置24V并使用系统保护限值"/><Step order="3" code="ARM_ACQUISITION" owner="MCU" action="启动100mA电流源、统一计时、ADC DMA和比较器捕获"/><Step order="4" code="SET_K0" owner="MCU" state="1" action="闭合K0"/><Step order="5" code="SET_NMOS" owner="MCU" state="1" timestamp="t0" action="闭合NMOS并记录线圈上电时刻"/><Step order="6" code="MEASURE_PICKUP" owner="MCU" action="计算线圈、4组触点、吸合断开、吸合和吸合回跳指标"/><Step order="7" code="SET_NMOS" owner="MCU" state="0" timestamp="t2" action="断开NMOS并记录线圈断电时刻"/><Step order="8" code="MEASURE_RELEASE" owner="MCU" action="计算释放断开、释放和释放回跳指标"/><Step order="9" code="SAFE_FINISH" owner="Qt+MCU" action="关闭100mA电流源、电源归零、断开K0并汇总结果"/></Workflow><SafetyFinalize order="NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF"/></TCGL>',
-    file_name = 'JZC32F-24DC-rated.xml'
-WHERE test_case_id = 1 AND (xml_content IS NULL OR TRIM(xml_content) = '');
-
-UPDATE test_case SET
-    name = 'JZC32F-24DC步进升压测试',
-    description = '步进升压测量吸合电压，额定预励磁后带电降压测量保持及释放电压',
-    scope = 'JZC32F-24DC', status = 1,
-    xml_content = '<TCGL schemaVersion="1.0"><Header basic="继电器智能校验装置测试案例" name="JZC32F-24DC步进升压测试" desc="步进升压测量吸合电压，额定预励磁后带电降压测量保持及释放电压" scope="JZC32F-24DC" tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/><Preparation><step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/><step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/><step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/><step id="4" content="确认4组NC闭合且NO断开"/></Preparation><RelayTestRule mode="STEP_UP" startVoltageMv="0" maxVoltageMv="24000" stepVoltageMv="100"/><Workflow mode="STEP_UP"><Step order="1" code="SAFE_CHECK" owner="MCU" action="确认K0和NMOS断开并检查初始触点"/><Step order="2" code="SET_POWER" owner="Qt" voltageSource="startVoltageMv" action="程控电源设置起始电压并使用系统保护限值"/><Step order="3" code="ARM_ACQUISITION" owner="MCU" action="启动统一计时、ADC DMA和比较器边沿捕获"/><Step order="4" code="SET_K0" owner="MCU" state="1" action="闭合K0"/><Step order="5" code="SET_NMOS" owner="MCU" state="1" action="闭合NMOS"/><Step order="6" code="LOOP_STEP_VOLTAGE" owner="Qt+MCU" startSource="startVoltageMv" stepSource="stepVoltageMv" maxSource="maxVoltageMv" action="步进升压确认四组吸合，额定预励磁后保持NMOS闭合并步进降压"/><Step order="7" code="CAPTURE_PICKUP_VOLTAGE" owner="MCU" action="四组触点均由NC稳定切换到NO时记录实际线圈电压"/><Step order="8" code="SET_NMOS" owner="MCU" state="0" action="带电降压测量完成后断开NMOS"/><Step order="9" code="CAPTURE_RELEASE_VOLTAGE" owner="MCU" action="带电降压至四组均稳定恢复NC时记录实际线圈电压"/><Step order="10" code="CALCULATE_HOLD_VOLTAGE" owner="MCU" formula="lastStableBeforeRelease" action="记录四组触点释放前仍全部保持NO闭合的最低线圈电压"/><Step order="11" code="SAFE_FINISH" owner="Qt+MCU" action="电源归零、断开K0并汇总结果"/></Workflow><SafetyFinalize order="NMOS_OFF,POWER_ZERO,K0_OFF"/></TCGL>',
-    file_name = 'JZC32F-24DC-step-up.xml'
-WHERE test_case_id = 2
-  AND (
-      xml_content IS NULL
-      OR TRIM(xml_content) = ''
-      OR INSTR(xml_content, 'code="LOOP_STEP_VOLTAGE" owner="Qt"') > 0
-      OR INSTR(xml_content, 'formula="(pickupVoltageMv+releaseVoltageMv)/2"') > 0
-  );
-
-UPDATE test_case SET
-    name = 'JZC32F-24DC老化测试',
-    description = '24V额定电压下循环吸合释放并统计性能漂移',
-    scope = 'JZC32F-24DC', status = 1,
-    xml_content = '<TCGL schemaVersion="1.0"><Header basic="继电器智能校验装置测试案例" name="JZC32F-24DC老化测试" desc="在24V额定电压下循环吸合与释放并统计性能漂移" scope="JZC32F-24DC" tcType="2" tcVersion="1.0" tool="继电器智能校验装置"/><Preparation><step id="1" content="匹配JZC32F-24DC型号并读取型号指标"/><step id="2" content="确认程控电源、MCU、ADC、比较器和BACP通信正常"/><step id="3" content="确认K0、NMOS及100mA触点测试电流源均断开"/><step id="4" content="确认4组NC闭合且NO断开"/></Preparation><RelayTestRule mode="AGING" ratedVoltageMv="24000" cycleCount="5" cycleDelayMs="500"/><Workflow mode="AGING"><Step order="1" code="SET_POWER" owner="Qt" targetSource="ratedVoltageMv" action="程控电源升到24V；回读电压到位并稳定后发送POWER_APPLIED"/><Step order="2" code="SET_K0" owner="MCU" state="1" action="收到电源到位确认后闭合K0，并在整个老化试验中保持"/><Cycle countSource="cycleCount"><Step order="3" code="SET_NMOS" owner="MCU" state="1" action="闭合NMOS，MCU内部记录线圈上电时刻"/><Step order="4" code="MEASURE_METRICS" owner="MCU" action="NMOS闭合后计算并上报本轮线圈、触点和动作时间指标"/><Step order="5" code="SET_NMOS" owner="MCU" state="0" action="断开NMOS，MCU内部完成释放事件捕获和本轮收尾；随后进入下一轮"/></Cycle></Workflow><Statistics items="successRate,min,max,average,outOfLimitCount,firstFaultCycle,lastFaultCycle"/><SafetyFinalize order="NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF"/></TCGL>',
-    file_name = 'JZC32F-24DC-aging.xml'
-WHERE test_case_id = 3 AND (xml_content IS NULL OR TRIM(xml_content) = '');
-
--- 三个流程由 Finder 与 OMRON 共用；scope使用逗号分隔的型号编码清单。
-UPDATE test_case
-SET name = 'DC24V四组转换触点额定电压综合测试',
-    description = '24V额定电压下的线圈、触点、吸合和释放综合测试',
-    scope = '55.34.9.024.0040,MY4N-02-DC24',
-    xml_content = REPLACE(
-        REPLACE(xml_content, 'JZC32F-24DC', 'DC24V四组转换触点'),
-        'scope="DC24V四组转换触点"',
-        'scope="55.34.9.024.0040,MY4N-02-DC24"'),
-    file_name = 'DC24V-4CO-rated.xml', status = 1
-WHERE test_case_id = 1;
-
-UPDATE test_case
-SET name = 'DC24V四组转换触点步进升压测试',
-    description = '步进升压测量吸合电压，额定预励磁后带电降压测量保持及释放电压',
-    scope = '55.34.9.024.0040,MY4N-02-DC24',
-    xml_content = REPLACE(
-        REPLACE(xml_content, 'JZC32F-24DC', 'DC24V四组转换触点'),
-        'scope="DC24V四组转换触点"',
-        'scope="55.34.9.024.0040,MY4N-02-DC24"'),
-    file_name = 'DC24V-4CO-step-up.xml', status = 1
-WHERE test_case_id = 2;
-
-UPDATE test_case
-SET name = 'DC24V四组转换触点老化测试',
-    description = '24V额定电压下循环吸合释放并统计性能漂移',
-    scope = '55.34.9.024.0040,MY4N-02-DC24',
-    xml_content = REPLACE(
-        REPLACE(xml_content, 'JZC32F-24DC', 'DC24V四组转换触点'),
-        'scope="DC24V四组转换触点"',
-        'scope="55.34.9.024.0040,MY4N-02-DC24"'),
-    file_name = 'DC24V-4CO-aging.xml', status = 1
-WHERE test_case_id = 3;
+-- 数据库只存XML相对路径（相对应用数据目录，如 testcases/DC24V-4CO-aging.xml）；
+-- XML内容以磁盘文件为唯一来源，运行时由TestCaseService按路径加载。
+INSERT OR IGNORE INTO test_case
+    (test_case_id, name, version, description, scope, xml_path, file_name, status) VALUES
+    (1, '额定电压综合测试', '1.0',
+     '24V额定电压下的线圈、触点、吸合和释放综合测试',
+     '55.34.9.024.0040,MY4N-02-DC24', 'testcases/DC24V-4CO-rated.xml', 'DC24V-4CO-rated.xml', 1),
+    (2, '步进升压测试', '1.0',
+     '步进升压测量吸合电压，额定预励磁后带电降压测量保持及释放电压',
+     '55.34.9.024.0040,MY4N-02-DC24', 'testcases/DC24V-4CO-step-up.xml', 'DC24V-4CO-step-up.xml', 1),
+    (3, '老化测试', '1.0',
+     '24V额定电压下循环吸合释放并统计性能漂移',
+     '55.34.9.024.0040,MY4N-02-DC24', 'testcases/DC24V-4CO-aging.xml', 'DC24V-4CO-aging.xml', 1);
 
 -- ============================================================
 -- 6. 型号 ↔ 测试案例 关联

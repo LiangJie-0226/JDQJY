@@ -182,6 +182,22 @@ public:
                                         quint8 applied,
                                         quint8 sequence);
 
+    /**
+     * @brief 编码 STEP_SEQUENCE_END(0x27) 帧，12 字节负载。
+     *
+     * 模式1步进扫描由Qt主控：扫描（升压全程+末点单跳0V）完成后发送本帧，
+     * 通知固件退出PH13捕获循环并进入指标发布收尾。
+     * @param taskId 非零任务号。
+     * @param flags 结束标志位；bit0=异常中止（预留）。
+     * @param lastActualMv 扫描末点电源实测电压（mV），仅供固件日志。
+     * @param sequence BACP请求序号。
+     * @return 完整BACP帧；taskId为0时返回空字节串。
+     */
+    static QByteArray buildStepSequenceEnd(quint32 taskId,
+                                           quint8 flags,
+                                           qint32 lastActualMv,
+                                           quint8 sequence);
+
     /** @brief 编码 VALIDATE_CONFIG(0x21) 帧，8 字节负载。 */
     static QByteArray buildValidateConfig(quint32 taskId,
                                           quint32 configCrc32,

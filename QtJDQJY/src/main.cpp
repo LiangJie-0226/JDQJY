@@ -26,6 +26,9 @@
 #include "ui/MainWindow.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QMessageBox>
+
+#include <cstdlib>
 
 /**
  * @brief 程序入口：按序完成运行时目录创建、日志初始化、数据库初始化、登录认证与主窗口启动。
@@ -80,7 +83,13 @@ int main(int argc, char *argv[])
         Logger::info("Main", "残留 PENDING/RUNNING 任务已恢复为 ABORTED");
     } else {
         Logger::error("Main", "数据库初始化失败：" + dbError);
-        // 数据库失败时仍继续启动，登录界面会因查询失败给出提示
+        QMessageBox::critical(
+            nullptr,
+            QStringLiteral("数据库初始化失败"),
+            QStringLiteral("无法打开或初始化本地数据库，程序不能继续登录。\n\n%1\n\n"
+                           "请关闭其他正在运行的客户端后重试。")
+                .arg(dbError));
+        return EXIT_FAILURE;
     }
 
     // ④ 登录认证：用户取消或关闭窗口则退出进程

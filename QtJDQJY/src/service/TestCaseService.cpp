@@ -1,11 +1,16 @@
 /**
  * @file TestCaseService.cpp
- * @brief TestCaseService 实现：薄包装 TestCaseRepo + 变更通知。
+ * @brief TestCaseService 实现：薄包装 TestCaseRepo + XML文件加载 + 变更通知。
  */
 #include "TestCaseService.h"
 #include "persist/Repository/TestCaseRepo.h"
 #include "persist/Repository/TemplateCaseLinkRepo.h"
 #include "model/TestCase.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 
 TestCaseService::TestCaseService(QObject *parent)
     : QObject(parent) {}
@@ -47,7 +52,7 @@ bool TestCaseService::deleteTestCase(int id)
 }
 
 /**
- * @brief 按主键查询单条测试案例（含 xml_content 大字段）。
+ * @brief 按主键查询单条测试案例。
  * @param id     test_case_id。
  * @param parent QObject 父对象。
  * @return 查到时返回 TestCase；未查到返回 nullptr。
@@ -57,14 +62,79 @@ TestCase *TestCaseService::getTestCase(int id, QObject *parent)
     return TestCaseRepo::findById(id, parent);
 }
 
-/**
- * @brief 仅查询案例的 xml_content 大字段（用于详情/编辑页）。
- * @param id test_case_id。
- * @return XML 字符串，未命中返回空。
- */
-QString TestCaseService::getXmlContent(int id)
+QString TestCaseService::loadCaseXml(int id, QString *err)
 {
-    return TestCaseRepo::getXmlContent(id);
+    TestCase *tc = TestCaseRepo::findById(id);
+    if (!tc) {
+        if (err)
+            *err = QStringLiteral("测试案例不存在（id=%1）").arg(id);
+        return QString();
+    }
+    const QString rel = tc->xmlPath();
+    delete tc;
+    return loadXmlFile(rel, err);
+}
+
+QString TestCaseService::dataDir()
+{
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/data");
+}
+
+QString TestCaseService::resolveXmlPath(const QString &rel)
+{
+    if (rel.trimmed().isEmpty())
+        return QString();
+    return QDir(dataDir()).filePath(rel);
+}
+
+QString TestCaseService::loadXmlFile(const QString &rel, QString *err)
+{
+    if (rel.trimmed().isEmpty()) {
+        if (err)
+            *err = QStringLiteral("测试案例未配置XML文件路径");
+        return QString();
+    }
+    const QString abs = resolveXmlPath(rel);
+    QFile file(abs);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        if (err)
+            *err = QStringLiteral("测试案例XML文件无法打开：%1（相对路径：%2）").arg(abs, rel);
+        return QString();
+    }
+    const QString xml = QString::fromUtf8(file.readAll());
+    file.close();
+    if (xml.trimmed().isEmpty() && err)
+        *err = QStringLiteral("测试案例XML文件为空：%1").arg(abs);
+    return xml;
+}
+
+QString TestCaseService::importXmlFile(const QString &sourceAbs, QString *err)
+{
+    const QFileInfo info(sourceAbs);
+    if (!info.isFile()) {
+        if (err)
+            *err = QStringLiteral("源XML文件不存在：%1").arg(sourceAbs);
+        return QString();
+    }
+    const QDir targetDir = QDir(dataDir());
+    if (!targetDir.mkpath(QStringLiteral("testcases"))) {
+        if (err)
+            *err = QStringLiteral("无法创建案例目录：%1").arg(targetDir.filePath(QStringLiteral("testcases")));
+        return QString();
+    }
+    const QString rel = QStringLiteral("testcases/%1").arg(info.fileName());
+    const QString dest = resolveXmlPath(rel);
+    if (QFile::exists(dest) && !QFile::remove(dest)) {
+        if (err)
+            *err = QStringLiteral("无法覆盖既有案例文件：%1").arg(dest);
+        return QString();
+    }
+    if (!QFile::copy(sourceAbs, dest)) {
+        if (err)
+            *err = QStringLiteral("复制案例文件失败：%1 → %2").arg(sourceAbs, dest);
+        return QString();
+    }
+    return rel;
 }
 
 QStringList TestCaseService::linkedTemplateCodes(int id) const
@@ -73,7 +143,7 @@ QStringList TestCaseService::linkedTemplateCodes(int id) const
 }
 
 /**
- * @brief 多条件过滤 + 分页查询案例列表（不含 xml_content 以避免大字段 IO）。
+ * @brief 多条件过滤 + 分页查询案例列表（含 xml_path，无大字段IO）。
  * @param keyword      关键词模糊匹配。
  * @param statusFilter 状态过滤（0=禁用,1=启用,-1=全部）。
  * @param page         页码（1基）。

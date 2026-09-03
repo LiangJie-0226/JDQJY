@@ -50,10 +50,10 @@
 
 /* ENET启动阶段串口跟踪；定位完成后可改为0，正常网络功能不依赖该日志。 */
 
-/* 本机静态IPv4地址：192.168.111.30。 */
+/* 本机静态IPv4地址：192.168.100.30。 */
 #define APP_NET_RMII_IP0                        192U
 #define APP_NET_RMII_IP1                        168U
-#define APP_NET_RMII_IP2                        111U
+#define APP_NET_RMII_IP2                        100U
 #define APP_NET_RMII_IP3                        30U
 
 /* 子网掩码：255.255.255.0。 */
@@ -62,17 +62,17 @@
 #define APP_NET_RMII_NETMASK2                   255U
 #define APP_NET_RMII_NETMASK3                   0U
 
-/* 默认网关：192.168.111.1。 */
+/* 默认网关：192.168.100.1。 */
 #define APP_NET_RMII_GATEWAY0                   192U
 #define APP_NET_RMII_GATEWAY1                   168U
-#define APP_NET_RMII_GATEWAY2                   111U
+#define APP_NET_RMII_GATEWAY2                   100U
 #define APP_NET_RMII_GATEWAY3                   1U
 
-/* Qt上位机TCP服务端：PC网卡固定为192.168.111.100，监听6000端口。 */
+/* Qt上位机TCP服务端：PC网卡固定为192.168.100.100，监听6000端口。 */
 #define APP_NET_REMOTE_IP0                      192U
 #define APP_NET_REMOTE_IP1                      168U
-#define APP_NET_REMOTE_IP2                      111U
-#define APP_NET_REMOTE_IP3                      100U
+#define APP_NET_REMOTE_IP2                      100U
+#define APP_NET_REMOTE_IP3                      131U
 #define APP_NET_TCP_REMOTE_PORT                 6000U
 
 /* 链路维护：断线后每2秒尝试重新连接Qt服务端。 */
@@ -89,7 +89,14 @@
 #define APP_NET_HEARTBEAT_TIMEOUT_MS            6000U
 
 /* 发送队列最多8条消息，每条二进制负载最多512字节。 */
-#define APP_NET_TX_QUEUE_LENGTH                 8U
+/*
+ * 发送队列深度：2026-09-02由8加深至32。步进试验启动时计划步骤状态
+ * 事件（约10条）在数毫秒内集中入队，8深度满后xQueueSend零超时静默
+ * 丢弃第9条起的帧，实测丢掉LOOP_STEP_VOLTAGE状态与首个POWER_REQUEST
+ * （0x31），固件3秒超时中止任务（故障0x0202）。32深度约17KB，可
+ * 吸收整轮计划状态+电源请求突发。
+ */
+#define APP_NET_TX_QUEUE_LENGTH                 32U
 #define APP_NET_TX_PAYLOAD_SIZE                 512U
 /* 指标结果使用紧凑专用队列，避免每项结果占用512字节通用消息缓冲。 */
 /*

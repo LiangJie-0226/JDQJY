@@ -117,7 +117,6 @@ HEADERS += \
     src/service/AuthService.h \
     src/service/HistoryService.h \
     src/service/PowerSupplyService.h \
-    src/service/RelayTestDebugConfig.h \
     src/service/RelayTestProfileService.h \
     src/service/RelayTestCommandService.h \
     src/service/RelayTestWorkflowService.h \
@@ -180,6 +179,19 @@ OBJECTS_DIR = $$BUILD_ROOT/.obj
 MOC_DIR     = $$BUILD_ROOT/.moc
 RCC_DIR     = $$BUILD_ROOT/.rcc
 UI_DIR      = $$BUILD_ROOT/.ui
+
+# 测试案例XML部署：仓库 data/testcases 随编译同步到输出根目录 data/testcases/。
+# 数据库只存相对路径（testcases/xxx.xml），运行时按 exe 所在目录解析，
+# 因此输出根目录缺这些文件时案例加载会失败。逐文件依赖跟踪：XML 更新或
+# 输出缺失时下一次 make 即自动补齐，无需重新链接。
+DEPLOY_TESTCASE_XMLS = $$files($$PWD/data/testcases/*.xml)
+testcaseXmlDeploy.name = deployTestcaseXml
+testcaseXmlDeploy.input = DEPLOY_TESTCASE_XMLS
+testcaseXmlDeploy.output = $$BUILD_ROOT/data/testcases/${QMAKE_FILE_NAME}
+testcaseXmlDeploy.commands = $$QMAKE_COPY ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+testcaseXmlDeploy.CONFIG += no_link
+testcaseXmlDeploy.variable_out = PRE_TARGETDEPS
+QMAKE_EXTRA_COMPILERS += testcaseXmlDeploy
 
 # 发布模式额外优化
 CONFIG(release, debug|release) {

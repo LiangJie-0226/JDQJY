@@ -29,10 +29,28 @@ extern "C" {
  *  14ms，叠加1ms稳定确认后15ms窗口贴边，导致稳定组被判0x20未稳定。
  */
 #define BSP_EDGE_CAPTURE_CONFIG_WINDOW_US              25000U
-/** @brief 捕获中断优先级；捕获ISR不调用FreeRTOS接口。 */
-#define BSP_EDGE_CAPTURE_CONFIG_IRQ_PRIORITY           5U
-/** @brief 环形缓冲长度必须为2的整数次幂，实际最多保存255条事件。 */
-#define BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE             256U
+/** @brief 捕获中断优先级；捕获ISR不调用FreeRTOS接口。
+ *  2026-09-02由5提到1：ADS1278 DMA(2)/DRDY(3)会抢占捕获ISR，拖延超过
+ *  3.4us滤波最小边沿间隔造成零星过捕获（实测每窗1~3次，缓冲仅用20%）。
+ *  提到1后仅让位于硬Fault；ISR只读CCR+写环形队列，不会反向饿死ADC。
+ */
+#define BSP_EDGE_CAPTURE_CONFIG_IRQ_PRIORITY           1U
+/** @brief 输入捕获数字滤波（GD32 CAPFLT 4位）。
+ *  2026-09-02开启：比较器在触点分断/弹跳瞬间的振铃每条都触发捕获
+ *  中断，密集时造成过捕获（0x8故障）。CAPFLT=0xF 表示 fDTS/32 采样
+ *  连续8次一致才认边沿；从定时器CKDIV=DIV4（见bsp_edge_capture.c
+ *  Note 31）使 fDTS=75MHz，滤波宽度约3.4us：滤除微秒级比较器振铃簇，
+ *  保留真实触点弹跳（脉宽通常≥10us），且全部通道统一延迟、相对时序
+ *  （差值计算）不受影响。
+ */
+#define BSP_EDGE_CAPTURE_CONFIG_IC_FILTER              0xFU
+/** @brief 环形缓冲长度必须为2的整数次幂，实际最多保存1023条事件。
+ *  演进：256→512（2026-09-02上午，前1~2轮释放整窗溢出）→1024（同日，
+ *  0.85us滤波+512缓冲后仍偶发单窗溢出，极端释放弹跳抖动边沿数可达
+ *  千级）。驱动与应用镜像两块数组合计约24KB静态RAM，RW_IRAM1（约
+ *  500KB）可容纳。
+ */
+#define BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE             1024U
 #define BSP_EDGE_CAPTURE_EVENT_BUFFER_MASK             \
     (BSP_EDGE_CAPTURE_EVENT_BUFFER_SIZE - 1U)
 
@@ -53,7 +71,7 @@ extern "C" {
 #define BSP_EDGE_CAPTURE_CMP4_2_BIT                    (1UL << 13U)
 #define BSP_EDGE_CAPTURE_CMP4_3_BIT                    (1UL << 14U)
 #define BSP_EDGE_CAPTURE_CMP4_4_BIT                    (1UL << 15U)
-/** @brief PH13线圈比较器诊断位，不作为正式动作时间零点。 */
+/** @brief PH13线圈比较器位；模式1用于电压判据，模式2/3仅作时间诊断。 */
 #define BSP_EDGE_CAPTURE_COIL_CMP_BIT                  (1UL << 16U)
 
 /** @brief 比较器硬件捕获接口返回状态。 */
@@ -114,6 +132,10 @@ uint32_t bsp_edge_capture_read_state(void);
 uint16_t bsp_edge_capture_event_count(void);
 /** @brief 返回环形缓冲溢出和定时器过捕获的累计次数。 */
 uint32_t bsp_edge_capture_overflow_count(void);
+/** @brief 返回环形缓冲写满丢边沿次数（容量不足诊断）。 */
+uint32_t bsp_edge_capture_ring_full_count(void);
+/** @brief 返回硬件过捕获次数（中断负载诊断）。 */
+uint32_t bsp_edge_capture_overcapture_count(void);
 /** @brief 返回同步窗口内当前时间；运行时读取TIMER0，停止后返回冻结值。 */
 uint32_t bsp_edge_capture_timestamp_us(void);
 /** @brief 返回捕获状态，1为运行，0为停止。 */

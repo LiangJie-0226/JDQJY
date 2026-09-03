@@ -36,6 +36,8 @@ $('page').innerHTML = `<div class="page"><div class="panel report-panel">
     <div class="fld"><label>报告编号</label><input placeholder="RPT-20260828-..."></div>
     <div class="fld"><label>型号</label><select><option value="">全部型号</option>
       ${WB_MODELS.map(m=>`<option value="${m.code}">${m.code} · ${m.name}</option>`).join('')}</select></div>
+    <div class="fld"><label>测试案例</label><input placeholder="案例名称或版本"></div>
+    <div class="fld"><label>DUT 序列号</label><input placeholder="如 DUT-AUTO"></div>
     <div class="fld"><label>批次号</label><input placeholder="如 LOT-20260426"></div>
     <div class="fld report-time-range"><label>开始时间范围</label><div class="time-range-box">
       <input type="datetime-local" value="2026-07-29T00:00"><span>至</span>

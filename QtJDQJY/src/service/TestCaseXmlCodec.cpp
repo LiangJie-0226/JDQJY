@@ -115,7 +115,7 @@ bool TestCaseXmlCodec::parse(const QByteArray &data, TestCase *out, QString *err
     out->setVersion(header.attribute(QStringLiteral("tcVersion"), QStringLiteral("1.0")));
     out->setDescription(header.attribute(QStringLiteral("desc")));
     out->setScope(header.attribute(QStringLiteral("scope")));
-    out->setXmlContent(QString::fromUtf8(data));
+    /* XML内容不入库：调用方负责通过TestCaseService::importXmlFile落盘并回填xml_path。 */
     return true;
 }
 

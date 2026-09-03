@@ -53,6 +53,19 @@ public:
                           quint8 applied,
                           QString *errorText = nullptr);
 
+    /**
+     * @brief 向指定槽位发送 STEP_SEQUENCE_END(0x27)，结束Qt主控步进扫描。
+     * @param slot 零基设备槽位。
+     * @param taskId 非零任务号。
+     * @param lastActualMv 扫描末点电源实测电压（mV），仅供固件日志。
+     * @param errorText 失败时返回可显示的中文原因，可为空。
+     * @return 成功写入TCP发送缓冲区返回true。
+     */
+    bool sendStepSequenceEnd(int slot,
+                             quint32 taskId,
+                             qint32 lastActualMv,
+                             QString *errorText = nullptr);
+
     /** @brief 向指定槽位发送幂等停止命令。 */
     bool stopTest(int slot, quint32 taskId, quint8 reason,
                   QString *errorText = nullptr);

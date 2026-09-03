@@ -33,7 +33,7 @@ public:
     /**
      * @brief 解析指定型号和案例，生成启动任务所需的完整配置快照。
      * @param templateId 继电器型号 ID
-     * @param testCaseId 测试案例 ID（必须已关联且案例scope包含该型号编码）
+     * @param testCaseId 测试案例 ID（必须通过template_case_link与型号关联）
      * @param profile [out] 输出的任务配置快照
      * @param error [out] 失败原因说明，可为空
      * @return 配置合法返回true；失败时不会留下半完整快照。
@@ -46,8 +46,8 @@ public:
 private:
     /**
      * @brief 解析并校验案例XML中的规则和Workflow执行计划。
-     * @param xml 案例 xml_content（TCGL 格式文本）
-     * @param scope [out] Header.scope 型号编码
+     * @param xml 案例 TCGL 格式文本（来自磁盘文件）
+     * @param scope [out] Header.scope 说明元数据（不参与型号适用性判定）
      * @param rule [out] 解析出的执行规则
      * @param workflow [out] 解析出的 Workflow 执行计划
      * @param error [out] 校验失败原因

@@ -320,6 +320,37 @@ bool testMetricResult()
                   QStringLiteral("METRIC_RESULT faultFlags"));
 }
 
+/** 保持电压区间双帧：bit3 通道0xFE/0xFD 透传，Qt按通道区分LO/HI。 */
+bool testHoldRangeMetricResult()
+{
+    QByteArray low(24, char(0));
+    writeLe32(low, 0, 0x11223344U);
+    low[7] = 3U;                       /* itemBit = 保持电压 */
+    low[8] = 0xFEU;                    /* 通道 = 区间低值 */
+    low[10] = 1U;
+    writeLe32(low, 12, 3483653U);      /* 释放电压端 */
+
+    QByteArray high(24, char(0));
+    writeLe32(high, 0, 0x11223344U);
+    high[7] = 3U;
+    high[8] = 0xFDU;                   /* 通道 = 区间高值 */
+    high[10] = 1U;
+    writeLe32(high, 12, 5461266U);    /* 吸合电压端 */
+
+    BacpRelayTestCodec codec;
+    const auto decoded = codec.process(makeFrame(0x34U, low)
+                                       + makeFrame(0x34U, high));
+    if (!expect(decoded.metricResults.size() == 2,
+                QStringLiteral("保持区间双帧数量")))
+        return false;
+    const bool lowOk = decoded.metricResults.at(0).channel == 0xFEU
+        && decoded.metricResults.at(0).value == 3483653U;
+    const bool highOk = decoded.metricResults.at(1).channel == 0xFDU
+        && decoded.metricResults.at(1).value == 5461266U;
+    return expect(lowOk, QStringLiteral("保持区间低值帧通道/取值"))
+        && expect(highOk, QStringLiteral("保持区间高值帧通道/取值"));
+}
+
 bool testStateChanged()
 {
     QByteArray payload(16, char(0));
@@ -451,7 +482,27 @@ bool testBuildControlCommands()
                     && quint8(status.at(2)) == 0x24U,
                 QStringLiteral("GET_TEST_STATUS 帧")))
         return false;
-    return true;
+
+    /* 模式1 Qt主控扫描：taskId=0必须拒绝；正常帧校验命令字、flags与实测值。 */
+    if (!expect(BacpRelayTestCodec::buildStepSequenceEnd(0U, 0U, 0, 1U).isEmpty(),
+                QStringLiteral("STEP_SEQUENCE_END 零任务号拒绝")))
+        return false;
+    const QByteArray seqEnd = BacpRelayTestCodec::buildStepSequenceEnd(
+        0x7007U, 0U, -123, 0x0DU);
+    const quint32 seqEndTaskId = quint32(quint8(seqEnd.at(18)))
+        | (quint32(quint8(seqEnd.at(19))) << 8U)
+        | (quint32(quint8(seqEnd.at(20))) << 16U)
+        | (quint32(quint8(seqEnd.at(21))) << 24U);
+    const qint32 seqEndActualMv = qint32(quint32(quint8(seqEnd.at(18 + 8)))
+        | (quint32(quint8(seqEnd.at(18 + 9))) << 8U)
+        | (quint32(quint8(seqEnd.at(18 + 10))) << 16U)
+        | (quint32(quint8(seqEnd.at(18 + 11))) << 24U));
+    return expect(seqEnd.size() == 18 + 12 + 2
+                      && quint8(seqEnd.at(2)) == 0x27U
+                      && quint8(seqEnd.at(18 + 4)) == 0U
+                      && seqEndTaskId == 0x7007U
+                      && seqEndActualMv == -123,
+                  QStringLiteral("STEP_SEQUENCE_END 帧"));
 }
 
 } // namespace
@@ -464,6 +515,7 @@ int main(int argc, char *argv[])
         || !testPlanEncoding()
         || !testBadFrameCrcRejected()
         || !testMetricResult()
+        || !testHoldRangeMetricResult()
         || !testStateChanged()
         || !testTestFinished()
         || !testPowerRequest()

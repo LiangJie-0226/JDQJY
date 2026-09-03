@@ -203,13 +203,13 @@ void DeviceConnectionService::onClientDataReceived(QTcpSocket *socket, const QBy
                        .arg(parsedSlot).arg(parsedSlot + 1);
             emit connectionStateChanged(parsedSlot, true);
         }
-    } else {
-        qDebug().noquote()
-            << QStringLiteral("[DevConn] 收到%1字节 但未解析出有效槽位（非心跳/CRC失败/boardId越界）")
-                   .arg(data.size());
     }
 
-    /* 转发原始业务数据，按当前已识别slot路由（未识别时以-1标记）。 */
+    /*
+     * Note 1: 非心跳BACP帧不会携带认槽信息，takeSlot()返回-1属于正常情况。
+     * 连接一经心跳识别，状态、指标和完成帧继续沿用会话slot原样上传，禁止
+     * 把正常业务帧记录为“槽位解析失败”；真实CRC和boardId错误由codec单独报告。
+     */
     emit rawDataReceived(it.value().slot, data);
 }
 

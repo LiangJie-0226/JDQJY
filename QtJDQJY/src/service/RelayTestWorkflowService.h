@@ -156,6 +156,44 @@ private:
         quint32 timeoutMs = 0U;
     };
 
+    /**
+     * @brief 模式1步进扫描的Qt主控状态机。
+     *
+     * Qt按案例参数逐点升压（start→max全程），末点驻留后单次命令电源降回
+     * 0V；0V到压后发送STEP_SEQUENCE_END，固件侧PH13捕获循环随后收尾。
+     */
+    struct SweepContext
+    {
+        quint32 taskId = 0U;       ///< 关联的BACP任务号。
+        int phase = 0;             ///< 0=升压逐点，1=单次降0V。
+        int pointIndex = 0;        ///< 当前升压点在ascentMv中的下标。
+        qint32 lastActualMv = 0;   ///< 最近一次到压实测值（mV）。
+        quint32 dwellSerial = 0U;  ///< 驻留定时器代号，用于丢弃过期的单发回调。
+        quint32 dwellMs = 500U;    ///< 每点驻留时间，取案例stable_time_ms。
+        QList<qint32> ascentMv;    ///< 升压目标点表（mV，末点已钳位到max）。
+    };
+
+    /** @brief MCU接受模式1任务后启动本槽的步进扫描状态机。 */
+    void beginSweep(int slot, quint32 taskId, const RelayCaseRule &caseRule);
+
+    /** @brief 下发当前扫描点的电源目标并等待到压。 */
+    void issueSweepPoint(int slot);
+
+    /** @brief 扫描点到压且驻留结束后推进到下一点或序列结束。 */
+    void advanceSweepAfterDwell(int slot, quint32 dwellSerial);
+
+    /** @brief 扫描点到压回调；非本状态机管理的到压事件直接忽略。 */
+    void handleSweepPointReady(int slot, double targetVoltageV, double measuredVoltageV);
+
+    /** @brief 扫描点电源准备失败回调；发送停止命令并清理状态机。 */
+    void handleSweepPointFailed(int slot, const QString &reason);
+
+    /** @brief 以停止命令中止扫描并清理本槽状态机。 */
+    void abortSweep(int slot, quint32 taskId, const QString &reason);
+
+    /** @brief 任务结束、断连或重连空闲时清理本槽扫描状态机。 */
+    void clearSweepForSlot(int slot);
+
     /** @brief 指定卡槽电源到压后，仅向该卡槽下发BACP START_TEST命令。 */
     void sendPendingStartCommand(int slot);
 
@@ -215,6 +253,7 @@ private:
     QHash<quint32, PendingStartContext> m_waitingStarts; ///< 已下发、等待ACK的任务。
     QHash<quint32, ActiveTaskContext> m_activeTasks;     ///< MCU已接受的运行任务。
     QHash<int, PendingPowerRequest> m_powerRequests;     ///< 运行中等待电源到位的请求。
+    QHash<int, SweepContext> m_activeSweeps;             ///< 模式1各槽的Qt主控扫描状态机。
 };
 
 #endif // RELAYTESTWORKFLOWSERVICE_H

@@ -291,6 +291,31 @@ bool RelayTestCommandService::sendPowerApplied(int slot,
     return true;
 }
 
+bool RelayTestCommandService::sendStepSequenceEnd(int slot,
+                                                   quint32 taskId,
+                                                   qint32 lastActualMv,
+                                                   QString *errorText)
+{
+    if (m_connection == nullptr || !m_connection->isConnected(slot)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("当前工位的嵌入式客户端未连接");
+        return false;
+    }
+    const QByteArray frame = BacpRelayTestCodec::buildStepSequenceEnd(
+        taskId, 0U, lastActualMv, ++m_sequence);
+    if (frame.isEmpty()) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("STEP_SEQUENCE_END 编码失败");
+        return false;
+    }
+    if (!m_connection->sendRawData(slot, frame)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("STEP_SEQUENCE_END 发送失败");
+        return false;
+    }
+    return true;
+}
+
 bool RelayTestCommandService::stopTest(int slot,
                                        quint32 taskId,
                                        quint8 reason,

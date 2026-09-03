@@ -24,6 +24,8 @@
 #define BUS_RELAY_CMD_POWER_APPLIED               0x25U
 /** @brief 下发 XML 白名单编译后的执行计划命令码。 */
 #define BUS_RELAY_CMD_SET_TEST_PLAN               0x26U
+/** @brief Qt 通知步进电压扫描序列结束命令码（模式1，Qt主控扫描）。 */
+#define BUS_RELAY_CMD_STEP_SEQUENCE_END           0x27U
 /** @brief MCU 异步上报试验状态事件命令码。 */
 #define BUS_RELAY_CMD_STATE_CHANGED               0x30U
 /** @brief MCU 请求 Qt 设置程控电源命令码。 */
@@ -66,6 +68,8 @@
 #define BUS_RELAY_STATUS_PAYLOAD_SIZE              4U
 /** @brief POWER_APPLIED 负载长度。 */
 #define BUS_RELAY_POWER_APPLIED_PAYLOAD_SIZE       20U
+/** @brief STEP_SEQUENCE_END 负载长度：task_id/flags+保留/last_actual_mv。 */
+#define BUS_RELAY_STEP_SEQ_END_PAYLOAD_SIZE       12U
 /** @brief STATE_CHANGED 负载长度。 */
 #define BUS_RELAY_STATE_PAYLOAD_SIZE               16U
 /** @brief POWER_REQUEST 负载长度。 */
@@ -86,6 +90,13 @@
 #define BUS_RELAY_PLAN_MAX_STEP_COUNT               32U
 /** @brief 保持电压公式枚举：带电降压释放前最后一个四组稳定吸合点。 */
 #define BUS_RELAY_HOLD_FORMULA_LAST_STABLE           2U
+/*
+ * METRIC_RESULT通道码扩展（保持电压区间双帧，2026-09-02）：
+ * bit3保持电压拆低/高两帧发布，低值=释放电压(0xFE)，高值=吸合电压(0xFD)。
+ * 0xFF=全局单值（其余指标），0~3=时间指标分组，均不冲突。
+ */
+#define BUS_RELAY_RESULT_CHANNEL_RANGE_LOW          0xFEU
+#define BUS_RELAY_RESULT_CHANNEL_RANGE_HIGH         0xFDU
 /** @brief VALIDATE_CONFIG ACK固定负载长度。 */
 #define BUS_RELAY_VALIDATE_ACK_PAYLOAD_SIZE          16U
 

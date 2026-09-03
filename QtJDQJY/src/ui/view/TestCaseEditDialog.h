@@ -37,11 +37,11 @@ private:
     QLineEdit *m_editName = nullptr;    ///< 案例名称输入框
     QLineEdit *m_editVersion = nullptr; ///< 版本输入框（默认 1.0）
     QTextEdit *m_editDesc = nullptr;    ///< 描述多行文本
-    QLineEdit *m_editScope = nullptr;   ///< 适用范围输入框
+    QLineEdit *m_editScope = nullptr;   ///< XML Header.scope说明字段（不参与关联判定）
     QCheckBox *m_chkActive = nullptr;   ///< 是否启用复选框
 
     QLabel    *m_lblXmlFile = nullptr;   ///< 显示当前 XML 文件名（或"无"）
-    QString   m_xmlContent;              ///< 临时存储新上传的 XML 内容
+    QString   m_xmlPath;                 ///< 已导入XML的相对路径（testcases/xxx.xml）
     QString   m_fileName;                ///< 临时存储新上传的文件名
 };
 

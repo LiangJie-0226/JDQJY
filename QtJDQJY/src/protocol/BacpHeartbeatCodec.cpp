@@ -95,9 +95,6 @@ QByteArray BacpHeartbeatCodec::process(const QByteArray &data)
             if (parseSlot(frame, slot)) {
                 m_lastSlot = slot;
                 m_slotPending = true;
-                qDebug().noquote()
-                    << QStringLiteral("[Codec] 心跳帧解析成功 boardId=%1 → slot=%2")
-                           .arg(slot + 1).arg(slot);
             } else {
                 const int rawParam0 = quint8(frame.at(8));
                 qDebug().noquote()

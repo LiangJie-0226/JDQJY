@@ -36,11 +36,38 @@ public:
     TestCase *getTestCase(int id, QObject *parent = nullptr);
 
     /**
-     * @brief 单独取 xml_content（决策 2A：列表不带 xml_content，下载时按需查询）。
-     * @param id 案例主键。
-     * @return XML 配置字符串。
+     * @brief 按案例主键从磁盘加载 XML 内容。
+     * @param id   案例主键。
+     * @param err  [out] 失败原因（路径为空/文件缺失/读取失败）。
+     * @return XML 文本；失败返回空串并填充 err。
      */
-    QString getXmlContent(int id);
+    QString loadCaseXml(int id, QString *err = nullptr);
+
+    /** @brief 案例 XML 的基准目录（应用数据目录，即 exe目录/data）。 */
+    static QString dataDir();
+
+    /**
+     * @brief 把相对路径解析为磁盘绝对路径。
+     * @param rel 数据库中存储的相对路径（如 testcases/xxx.xml）。
+     * @return 绝对路径；rel 为空返回空串。
+     */
+    static QString resolveXmlPath(const QString &rel);
+
+    /**
+     * @brief 按相对路径读取 XML 文件内容。
+     * @param rel 相对路径。
+     * @param err [out] 失败原因。
+     * @return XML 文本；失败返回空串。
+     */
+    static QString loadXmlFile(const QString &rel, QString *err = nullptr);
+
+    /**
+     * @brief 导入一份外部 XML 文件到案例目录（data/testcases/）。
+     * @param sourceAbs 外部文件绝对路径；同名则覆盖。
+     * @param err       [out] 失败原因。
+     * @return 入库应保存的相对路径（testcases/文件名）；失败返回空串。
+     */
+    static QString importXmlFile(const QString &sourceAbs, QString *err = nullptr);
     /** @brief 查询案例当前关联的型号编码。 */
     QStringList linkedTemplateCodes(int id) const;
 

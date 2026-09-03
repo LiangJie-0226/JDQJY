@@ -9,8 +9,7 @@
 <script src="assets/app.js"></script>
 <script>
 $('page').innerHTML = `<div class="page management-page"><div class="panel management-panel">
-  <div class="panel-heading"><div><b>案例列表</b><span>XML流程、版本与关联型号</span></div>
-    <span class="sechint">全部 8 条 / 1 页</span></div>
+  <div class="panel-heading"><div><b>案例列表</b></div></div>
   <hr class="div">
   <div class="management-toolbar"><input class="management-search" placeholder="搜索案例名称、描述或适用范围（回车）">
     <select><option>全部状态</option><option>启用</option><option>禁用</option></select>
@@ -32,8 +31,6 @@ $('page').innerHTML = `<div class="page management-page"><div class="panel manag
       <td><span class="pill ok">启用</span></td>
       <td><span style="color:#45d7ff;cursor:pointer" onclick="toast('下载 ${r[3]}')">${r[3]}</span></td></tr>`).join('')}
   </table>
-  <div class="management-pager"><span class="sechint">共 8 条</span><span class="flex1"></span>
-    <button class="btn ghost small" disabled>上一页</button><span class="sechint">第 1 / 1 页</span><button class="btn ghost small" disabled>下一页</button></div>
 </div></div>` + statusbarHTML();
 mountChrome('case');
 </script>

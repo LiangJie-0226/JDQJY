@@ -207,7 +207,7 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     auto *placeholderLayout = new QVBoxLayout(placeholderPage);
     placeholderLayout->setContentsMargins(0, 0, 0, 0);
     placeholderLayout->addStretch(1);
-    m_placeholder = new QLabel(QStringLiteral("⌗\n\n未识别"), placeholderPage);
+    m_placeholder = new QLabel(QStringLiteral("⌗\n\n等待客户端连接"), placeholderPage);
     m_placeholder->setObjectName(QStringLiteral("WorkstationPlaceholder"));
     m_placeholder->setAlignment(Qt::AlignCenter);
     placeholderLayout->addWidget(m_placeholder);
@@ -344,8 +344,8 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
 }
 
 /**
- * @brief 切换已识别/未识别状态。
- * @param recognized true 显示详情页，false 显示占位页并复位状态为 Idle
+ * @brief 切换客户端已连接/等待连接状态。
+ * @param recognized true显示工位详情，false显示等待客户端连接占位页
  */
 void RelayWorkstationCard::setRecognized(bool recognized)
 {
@@ -353,7 +353,7 @@ void RelayWorkstationCard::setRecognized(bool recognized)
     m_bodyStack->setCurrentIndex(recognized ? 1 : 0);
     setProperty("recognized", recognized);
     if (!recognized)
-        setState(State::Idle, QStringLiteral("未识别"));
+        setState(State::Idle, QStringLiteral("未连接"));
     refreshStyle();
 }
 

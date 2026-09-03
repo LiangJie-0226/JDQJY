@@ -4,6 +4,8 @@ CONFIG -= app_bundle
 TEMPLATE = app
 TARGET = workbench_report_ui_test
 
+win32: LIBS += -ldwmapi
+
 INCLUDEPATH += ../../src
 
 SOURCES += \
@@ -15,7 +17,8 @@ SOURCES += \
     ../../src/persist/Repository/SubTaskMetricRuleRepo.cpp \
     ../../src/service/TaskMetricService.cpp \
     ../../src/ui/view/TaskMetricDialog.cpp \
-    ../../src/ui/widget/RelayWorkstationCard.cpp
+    ../../src/ui/widget/RelayWorkstationCard.cpp \
+    ../../src/util/WindowChrome.cpp
 
 HEADERS += \
     ../../src/model/MeasureRecord.h \
@@ -30,7 +33,8 @@ HEADERS += \
     ../../src/service/TaskMetricService.h \
     ../../src/ui/Theme.h \
     ../../src/ui/view/TaskMetricDialog.h \
-    ../../src/ui/widget/RelayWorkstationCard.h
+    ../../src/ui/widget/RelayWorkstationCard.h \
+    ../../src/util/WindowChrome.h
 
 isEmpty(BUILD_ROOT) {
     BUILD_ROOT = $$clean_path($$PWD/../../build/6.10.2)

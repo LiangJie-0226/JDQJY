@@ -14,6 +14,8 @@ SOURCES += \
     ../../src/persist/Repository/CalibTaskRepo.cpp \
     ../../src/persist/Repository/MeasureRecordRepo.cpp \
     ../../src/persist/Repository/SubTaskRepo.cpp \
+    ../../src/persist/Repository/UserRepo.cpp \
+    ../../src/service/AuthService.cpp \
     ../../src/util/Logger.cpp
 
 HEADERS += \
@@ -28,6 +30,8 @@ HEADERS += \
     ../../src/persist/Repository/CalibTaskRepo.h \
     ../../src/persist/Repository/MeasureRecordRepo.h \
     ../../src/persist/Repository/SubTaskRepo.h \
+    ../../src/persist/Repository/UserRepo.h \
+    ../../src/service/AuthService.h \
     ../../src/util/Logger.h
 
 RESOURCES += ../../resource/relay.qrc

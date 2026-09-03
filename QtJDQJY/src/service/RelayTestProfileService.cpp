@@ -7,11 +7,10 @@
  */
 #include "RelayTestProfileService.h"
 
-#include "service/RelayTestDebugConfig.h"
-
 #include "model/RelayTemplate.h"
 #include "model/TemplateItemConfig.h"
 #include "model/TestCase.h"
+#include "service/TestCaseService.h"
 #include "persist/Repository/TemplateCaseLinkRepo.h"
 #include "persist/Repository/TemplateMetricRepo.h"
 #include "persist/Repository/TemplateRepo.h"
@@ -330,11 +329,23 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
 
-    // ===== 解析案例 XML（TCGL）并核对 scope 包含当前型号编码 =====
+    // ===== 解析案例 XML（TCGL）；型号适用性只以template_case_link关联为准 =====
+    /* XML 内容不入库：按 xml_path 相对路径从应用数据目录加载磁盘文件。 */
+    QString loadErr;
+    const QString caseXml = TestCaseService::loadXmlFile(testCase->xmlPath(), &loadErr);
     QString caseScope;
     RelayCaseRule caseRule;
     RelayWorkflow workflow;
-    if (!parseCaseDefinition(testCase->xmlContent(),
+    if (caseXml.trimmed().isEmpty()) {
+        delete testCase;
+        delete relay;
+        if (error)
+            *error = loadErr.isEmpty()
+                         ? QStringLiteral("测试案例未配置XML文件路径")
+                         : loadErr;
+        return false;
+    }
+    if (!parseCaseDefinition(caseXml,
                              &caseScope,
                              &caseRule,
                              &workflow,
@@ -344,27 +355,9 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
 
-    /* 联调开关启用时，仅覆盖步进升压模式；额定和老化模式仍严格使用XML参数。 */
-    if (caseRule.mode == RelayCaseRule::Mode::StepUp
-        && RelayTestDebugConfig::kStepVoltageOverrideEnabled) {
-        caseRule.startVoltageMv = RelayTestDebugConfig::kStepStartVoltageMv;
-        caseRule.maxVoltageMv = RelayTestDebugConfig::kStepEndVoltageMv;
-        caseRule.stepVoltageMv = RelayTestDebugConfig::kStepIncrementVoltageMv;
-    }
-    QStringList applicableModels;
-    for (const QString &scopeItem : caseScope.split(',', Qt::SkipEmptyParts)) {
-        const QString modelCode = scopeItem.trimmed();
-        if (!modelCode.isEmpty())
-            applicableModels.append(modelCode);
-    }
-    if (!applicableModels.contains(relay->code())) {
-        delete testCase;
-        delete relay;
-        if (error)
-            *error = QStringLiteral("测试案例scope=%1不包含继电器型号%2")
-                         .arg(caseScope, relay->code());
-        return false;
-    }
+    /* Header.scope保留为XML说明元数据，不再参与运行时授权，避免型号编码改名后
+     * 与数据库关联表产生第二套相互冲突的适用范围。 */
+    Q_UNUSED(caseScope);
 
     // ===== 读取关联案例选择的指标（为空说明尚未配置） =====
     const auto caseMetrics = TemplateCaseLinkRepo::findMetricSelections(
@@ -502,15 +495,15 @@ bool RelayTestProfileService::resolve(int templateId,
         return false;
     }
     if (resolved.caseRule.mode == RelayCaseRule::Mode::StepUp
-        && (resolved.caseRule.startVoltageMv < 0
-            || resolved.caseRule.maxVoltageMv > 300000
+        && (resolved.caseRule.maxVoltageMv > 300000
             || resolved.caseRule.stepVoltageMv <= 0
+            || resolved.caseRule.startVoltageMv < 0
             || resolved.caseRule.startVoltageMv >= resolved.caseRule.maxVoltageMv
             || resolved.caseRule.stepVoltageMv
                    > resolved.caseRule.maxVoltageMv - resolved.caseRule.startVoltageMv)) {
         if (error)
             *error = QStringLiteral(
-                "步进升压参数不合法：要求0<=起始电压<结束电压<=300V，且步长不超过电压范围");
+                "步进升压参数不合法：起始电压须为非负且小于结束电压，结束电压不超过300V，步长不超过电压范围");
         return false;
     }
 
@@ -647,7 +640,8 @@ bool RelayTestProfileService::parseCaseDefinition(
             || parsed.stepVoltageMv <= 0
             || parsed.stepVoltageMv > parsed.maxVoltageMv - parsed.startVoltageMv) {
             if (error)
-                *error = QStringLiteral("步进测试的起始电压、最高电压或步长不合法");
+                *error = QStringLiteral(
+                    "步进测试参数不合法：起始电压须为非负值且低于最高电压，步长须为有效正值");
             return false;
         }
     } else {

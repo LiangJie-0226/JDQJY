@@ -178,7 +178,7 @@ function taskMetricRoundCardsHTML(options){
     const rStd = model.resistanceStd || [0, Infinity];
     const rVal = model.ratedResistance + 3.720 + cycle*.118;
     const rOk = rVal >= rStd[0] && rVal <= rStd[1];
-    return `<fieldset class="metric-round-card ${current?'current':''}"><legend>第${cycle}轮</legend>
+    return `<fieldset class="metric-round-card ${current?'current':''}" id="task-round-${cycle}"><legend>第${cycle}轮</legend>
       <div class="metric-coil-row"><div class="coil-metric"><span>线圈功率<small>标准 ≤ 6.000 W</small></span>
         <b class="ok">${(model.ratedPower-0.009+cycle*.001).toFixed(3)} <small>W</small></b></div>
         <div class="coil-metric"><span>线圈阻抗<small>标准 ${rStd[0]} ~ ${rStd[1]} Ω</small></span>
@@ -186,14 +186,22 @@ function taskMetricRoundCardsHTML(options){
         ${current?'<em>实时刷新</em>':''}</div>${metricTableHTML(cycle)}</fieldset>`;
   }).join('');
 }
+function scrollToRound(cycle){
+  const el = $('task-round-' + cycle);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 function showTaskMetricDialog(options, hostId){
   const host = $(hostId);
   if (!host) return;
   const liveStatus = options.liveText ? `<span>${options.liveText}</span>` : '';
+  const chips = (options.cycleCount || 1) > 1
+    ? `<div class="task-round-chips">${Array.from({length: options.cycleCount}, (_,i) =>
+        `<span class="pill ${i===0?'info':'dim'}" style="cursor:pointer" onclick="scrollToRound(${i+1})">第${i+1}轮</span>`).join('')}</div>`
+    : '';
   host.innerHTML = `<div class="modeless-layer" onclick="closeTaskMetricDialog('${hostId}')"><section class="task-metric-dialog" role="dialog" aria-label="工位任务详情" onclick="event.stopPropagation()">
     <div class="task-dialog-titlebar"><strong>工位 #${options.slot} · ${options.model.code} · ${options.testCaseName}</strong>${liveStatus}
       <button class="config-close" onclick="closeTaskMetricDialog('${hostId}')">×</button></div>
-    <div class="task-dialog-body"><div class="task-round-scroll">${taskMetricRoundCardsHTML(options)}</div>
+    <div class="task-dialog-body">${chips}<div class="task-round-scroll">${taskMetricRoundCardsHTML(options)}</div>
       <div class="task-dialog-actions"><button class="btn ghost" onclick="closeTaskMetricDialog('${hostId}')">关闭</button></div>
     </div></section></div>`;
 }

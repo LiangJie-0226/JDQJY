@@ -21,6 +21,7 @@ constexpr quint8 kStopTest = 0x23U;          ///< 请求停止试验。
 constexpr quint8 kGetTestStatus = 0x24U;     ///< 查询试验状态。
 constexpr quint8 kPowerApplied = 0x25U;      ///< Qt 回送电源到位结果。
 constexpr quint8 kSetTestPlan = 0x26U;       ///< 下发编译后的执行计划。
+constexpr quint8 kStepSequenceEnd = 0x27U;   ///< Qt 通知步进扫描序列结束。
 constexpr quint8 kStateChanged = 0x30U;      ///< MCU 上报状态事件。
 constexpr quint8 kPowerRequest = 0x31U;      ///< MCU 请求设置电源。
 constexpr quint8 kSampleSnapshot = 0x32U;    ///< MCU 上报降采样曲线。
@@ -42,6 +43,7 @@ constexpr qsizetype kTestFinishedSize = 16;  ///< TEST_FINISHED负载长度。
 constexpr qsizetype kPowerRequestSize = 16;  ///< POWER_REQUEST负载长度。
 constexpr qsizetype kFaultEventSize = 16;    ///< FAULT_EVENT负载长度。
 constexpr qsizetype kPowerAppliedSize = 20;  ///< POWER_APPLIED负载长度。
+constexpr qsizetype kStepSeqEndSize = 12;    ///< STEP_SEQUENCE_END负载长度。
 constexpr qsizetype kValidateSize = 8;       ///< VALIDATE_CONFIG负载长度。
 constexpr qsizetype kValidateAckSize = 16;   ///< VALIDATE_CONFIG_ACK负载长度。
 constexpr qsizetype kStopSize = 8;           ///< STOP_TEST负载长度。
@@ -271,6 +273,20 @@ QByteArray BacpRelayTestCodec::buildValidateConfig(quint32 taskId,
     writeLe32(payload, 0, taskId);
     writeLe32(payload, 4, configCrc32);
     return buildCommandFrame(kValidateConfig, payload, sequence);
+}
+
+QByteArray BacpRelayTestCodec::buildStepSequenceEnd(quint32 taskId,
+                                                    quint8 flags,
+                                                    qint32 lastActualMv,
+                                                    quint8 sequence)
+{
+    if (taskId == 0U)
+        return QByteArray();
+    QByteArray payload(kStepSeqEndSize, char(0));
+    writeLe32(payload, 0, taskId);
+    payload[4] = char(flags);
+    writeLe32(payload, 8, quint32(lastActualMv));
+    return buildCommandFrame(kStepSequenceEnd, payload, sequence);
 }
 
 QByteArray BacpRelayTestCodec::buildStopTest(quint32 taskId,

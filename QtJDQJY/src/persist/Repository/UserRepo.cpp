@@ -173,7 +173,7 @@ void UserRepo::seedDefaultUsers()
             "INSERT OR IGNORE INTO user"
             " (username, password_hash, display_name, role, created_at, updated_at)"
             " VALUES ('admin', ?, '系统管理员', 'admin', ?, ?)",
-            QVariantList{sha256("admin"),
+            QVariantList{sha256("admin123"),
                          QDateTime::currentDateTime().toString(Qt::ISODate),
                          QDateTime::currentDateTime().toString(Qt::ISODate)}) < 0)
     {

@@ -146,12 +146,16 @@ void TestCaseView::buildUi()
         if (!tc) return;
 
         if (!tc->fileName().isEmpty()) {
-            // 有 XML → 下载（xmlContent 在列表查询中未携带，需按需取）
-            QString xml = tc->xmlContent();
-            if (xml.isEmpty())
-                xml = m_svc->getXmlContent(id);
+            // 有 XML → 下载：内容存于磁盘文件，按 xml_path 加载；缺失时回退为模型渲染
+            QString err;
+            QString xml = m_svc->loadCaseXml(id, &err);
             if (xml.isEmpty())
                 xml = TestCaseXmlCodec::renderFromTestCase(tc);
+            if (xml.isEmpty()) {
+                QMessageBox::warning(this, QStringLiteral("下载失败"), err);
+                tc->deleteLater();
+                return;
+            }
 
             const QString suggest = tc->fileName().isEmpty()
                 ? QStringLiteral("测试案例_%1.xml").arg(tc->name())
@@ -189,7 +193,14 @@ void TestCaseView::buildUi()
                 QMessageBox::warning(this, QStringLiteral("解析失败"), err);
                 tc->deleteLater(); return;
             }
+            /* 文件复制进数据目录 testcases/，数据库只保存相对路径。 */
+            const QString rel = TestCaseService::importXmlFile(fileName, &err);
+            if (rel.isEmpty()) {
+                QMessageBox::warning(this, QStringLiteral("导入失败"), err);
+                tc->deleteLater(); return;
+            }
             tc->setFileName(QFileInfo(fileName).fileName());
+            tc->setXmlPath(rel);
             m_svc->updateTestCase(tc);
         }
         tc->deleteLater();

@@ -3,6 +3,7 @@
  * @brief 测试案例新增/编辑对话框实现。
  */
 #include "TestCaseEditDialog.h"
+#include "service/TestCaseService.h"
 #include "model/TestCase.h"
 
 #include <QVBoxLayout>
@@ -33,7 +34,7 @@ TestCaseEditDialog::TestCaseEditDialog(TestCase *tc, QWidget *parent)
         m_editDesc->setPlainText(tc->description());
         m_editScope->setText(tc->scope());
         m_chkActive->setChecked(tc->status() == 1);
-        m_xmlContent = tc->xmlContent();
+        m_xmlPath   = tc->xmlPath();
         m_fileName   = tc->fileName();
         m_lblXmlFile->setText(m_fileName.isEmpty() ? QStringLiteral("无") : m_fileName);
     }
@@ -89,10 +90,11 @@ void TestCaseEditDialog::buildUi()
         "}");
     form->addWidget(m_editDesc, 2, 1);
 
-    // 适用范围
-    form->addWidget(makeLabel(QStringLiteral("适用范围")), 3, 0);
+    // XML说明范围；实际型号适用性由型号-案例关联表维护
+    form->addWidget(makeLabel(QStringLiteral("XML范围说明")), 3, 0);
     m_editScope = new QLineEdit(this);
-    m_editScope->setPlaceholderText(QStringLiteral("如：24VDC继电器"));
+    m_editScope->setPlaceholderText(QStringLiteral("从XML Header.scope读取，仅用于说明"));
+    m_editScope->setToolTip(QStringLiteral("型号适用范围以型号管理中的案例关联为准"));
     form->addWidget(m_editScope, 3, 1);
 
     // 状态
@@ -134,11 +136,20 @@ void TestCaseEditDialog::buildUi()
                     .arg(parseResult.errorMessage));
             return;
         }
-        if (doc.documentElement().firstChildElement(QStringLiteral("Header")).isNull()) {
+        const QDomElement header = doc.documentElement().firstChildElement(QStringLiteral("Header"));
+        if (header.isNull()) {
             QMessageBox::warning(this, QStringLiteral("格式错误"), QStringLiteral("未找到 <Header> 元素。"));
             return;
         }
-        m_xmlContent = QString::fromUtf8(data);
+        /* 解析通过即导入数据目录并记录相对路径；数据库不保存XML内容。 */
+        QString err;
+        const QString rel = TestCaseService::importXmlFile(filePath, &err);
+        if (rel.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("导入失败"), err);
+            return;
+        }
+        m_editScope->setText(header.attribute(QStringLiteral("scope")).trimmed());
+        m_xmlPath = rel;
         m_fileName = QFileInfo(filePath).fileName();
         m_lblXmlFile->setText(m_fileName);
     });
@@ -147,7 +158,8 @@ void TestCaseEditDialog::buildUi()
     btnClear->setObjectName(QStringLiteral("DangerBtn"));
     btnClear->setFixedSize(72, 26);
     connect(btnClear, &QPushButton::clicked, this, [this]() {
-        m_xmlContent.clear();
+        /* 仅解除关联；数据目录中的文件保留，供其他案例或人工复用。 */
+        m_xmlPath.clear();
         m_fileName.clear();
         m_lblXmlFile->setText(QStringLiteral("无"));
     });
@@ -181,6 +193,6 @@ void TestCaseEditDialog::fillTo(TestCase *tc) const
     tc->setDescription(m_editDesc->toPlainText().trimmed());
     tc->setScope(m_editScope->text().trimmed());
     tc->setStatus(m_chkActive->isChecked() ? 1 : 0);
-    tc->setXmlContent(m_xmlContent);
+    tc->setXmlPath(m_xmlPath);
     tc->setFileName(m_fileName);
 }

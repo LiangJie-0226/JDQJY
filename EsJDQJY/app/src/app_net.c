@@ -151,8 +151,10 @@ static void app_net_relay_result_handler(const app_relay_test_result_t *result,
     }
 }
 
-/** @brief 从紧凑结果队列取一项并编码为BACP METRIC_RESULT。 */
-static void app_net_process_relay_result_queue(void)
+/** @brief 把结果队首的一项编码为BACP METRIC_RESULT并投递发送队列。
+ *  @return 1表示已成功投递一帧；0表示结果队列为空或发送队列暂满。
+ */
+static uint8_t app_net_process_relay_result_queue(void)
 {
     app_relay_test_result_t result;
     bus_frame_header_t header;
@@ -161,8 +163,8 @@ static void app_net_process_relay_result_queue(void)
     int32_t frame_length;
 
     if((s_relay_result_queue == NULL) ||
-       (xQueueReceive(s_relay_result_queue, &result, 0U) != pdPASS)) {
-        return;
+       (xQueuePeek(s_relay_result_queue, &result, 0U) != pdPASS)) {
+        return 0U;
     }
     (void)memset(payload, 0, sizeof(payload));
     bus_relay_write_le32(&payload[0], result.task_id);
@@ -187,9 +189,48 @@ static void app_net_process_relay_result_queue(void)
     header.payload_len = BUS_RELAY_METRIC_RESULT_PAYLOAD_SIZE;
     frame_length = bus_protocol_pack(&header, payload, frame,
                                      (uint16_t)sizeof(frame));
-    if(frame_length > 0) {
-        (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
-                                 (uint16_t)frame_length);
+    if((frame_length <= 0) ||
+       (app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
+                           (uint16_t)frame_length) != 0)) {
+        /*
+         * Note 31: 发送队列暂满时保留结果队首，下一次网络轮询重试。
+         * 禁止先出队再忽略发送失败，否则突发上报会形成不可恢复的指标缺口。
+         */
+        return 0U;
+    }
+
+    /* 仅当完整BACP帧已进入发送队列后，才从结果队列确认删除。 */
+    (void)xQueueReceive(s_relay_result_queue, &result, 0U);
+    return 1U;
+}
+
+/*
+ * Note 30: TEST_FINISHED 必须晚于全部 METRIC_RESULT 发送。
+ * 完成回调在继电器任务上下文直发会插队到结果队列之前，Qt 先判定
+ * 任务结束并忽略随后到达的尾部指标（实测每次丢最后一轮释放指标
+ * 尾部9条）。这里改为：回调仅缓存完成帧并挂起，由网络任务排空
+ * 结果队列后补发。发送队列拥塞时保留结果与完成帧，等待链路恢复。
+ */
+static volatile uint8_t s_finished_pending;              /**< 跨任务共享的完成帧待发标志。 */
+static uint8_t s_finished_frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_TEST_FINISHED_PAYLOAD_SIZE];
+static uint16_t s_finished_frame_length;                 /**< 缓存完成帧长度。 */
+
+/** @brief 排空结果队列后补发挂起的TEST_FINISHED。 */
+static void app_net_flush_pending_finished(void)
+{
+    uint8_t budget = 8U;
+
+    /* 挂起期间加速搬运：每次轮询最多8条，尽快让位给完成帧。 */
+    while((budget > 0U) && (app_net_process_relay_result_queue() != 0U)) {
+        budget--;
+    }
+    if((s_relay_result_queue != NULL) &&
+       (uxQueueMessagesWaiting(s_relay_result_queue) == 0U)) {
+        /* 完成帧也必须确认进入发送队列；队列满则保留到下次轮询。 */
+        if(app_net_send_bytes(APP_NET_PORT_ACTIVE, s_finished_frame,
+                              s_finished_frame_length) == 0) {
+            s_finished_pending = 0U;
+        }
     }
 }
 #endif /* APP_NET_RELAY_METRIC_UPLOAD_ENABLE */
@@ -265,41 +306,21 @@ static void app_net_relay_finished_handler(uint32_t task_id,
     header.payload_len = BUS_RELAY_TEST_FINISHED_PAYLOAD_SIZE;
     frame_length = bus_protocol_pack(&header, payload, frame,
                                      (uint16_t)sizeof(frame));
+#if (APP_NET_RELAY_METRIC_UPLOAD_ENABLE != 0U)
+    /* Note 30: 不直发，缓存后等结果队列排空再发（见flush_pending_finished）。
+     * 完成标志最后置位并加DMB，保证网络任务看到挂起时帧数据已完整。 */
+    if((frame_length > 0) && (s_finished_pending == 0U)) {
+        (void)memcpy(s_finished_frame, frame, (size_t)frame_length);
+        s_finished_frame_length = (uint16_t)frame_length;
+        __DMB();
+        s_finished_pending = 1U;
+    }
+#else
     if(frame_length > 0) {
         (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
                                  (uint16_t)frame_length);
     }
-}
-
-/** @brief 将试验任务的运行时调压请求编码为POWER_REQUEST并交给网络发送队列。 */
-static void app_net_relay_power_request_handler(uint32_t task_id,
-                                                uint32_t request_id,
-                                                int32_t target_voltage_mv,
-                                                uint32_t timeout_ms,
-                                                void *user_context)
-{
-    bus_frame_header_t header;
-    uint8_t payload[BUS_RELAY_POWER_REQUEST_PAYLOAD_SIZE];
-    uint8_t frame[BUS_PROTOCOL_OVERHEAD + BUS_RELAY_POWER_REQUEST_PAYLOAD_SIZE];
-    int32_t frame_length;
-
-    (void)user_context;
-    (void)memset(payload, 0, sizeof(payload));
-    bus_relay_write_le32(&payload[0], task_id);
-    bus_relay_write_le32(&payload[4], request_id);
-    bus_relay_write_le32(&payload[8], (uint32_t)target_voltage_mv);
-    bus_relay_write_le32(&payload[12], timeout_ms);
-    (void)memset(&header, 0, sizeof(header));
-    header.cmd = BUS_RELAY_CMD_POWER_REQUEST;
-    header.channel_id = BUS_PROTOCOL_GLOBAL_CHANNEL;
-    header.seq_no = ++s_relay_event_sequence;
-    header.payload_len = BUS_RELAY_POWER_REQUEST_PAYLOAD_SIZE;
-    frame_length = bus_protocol_pack(&header, payload, frame,
-                                     (uint16_t)sizeof(frame));
-    if(frame_length > 0) {
-        (void)app_net_send_bytes(APP_NET_PORT_ACTIVE, frame,
-                                 (uint16_t)frame_length);
-    }
+#endif
 }
 
 /** @brief 将统一故障事件编码为FAULT_EVENT；该回调不执行任何硬件动作。 */
@@ -829,6 +850,18 @@ static void app_net_bacp_frame_handler(const bus_frame_header_t *header,
         return;
     }
 
+    /*
+     * STEP_SEQUENCE_END是Qt主控步进扫描的结束信号（模式1）。网络层只
+     * 校验长度并转交业务标志，回调内不执行延时、擦写等耗时操作。
+     */
+    if((header->cmd == BUS_RELAY_CMD_STEP_SEQUENCE_END) &&
+       (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL) &&
+       (header->payload_len == BUS_RELAY_STEP_SEQ_END_PAYLOAD_SIZE) &&
+       (payload != NULL)) {
+        (void)app_relay_test_notify_sequence_end(bus_relay_read_le32(&payload[0]));
+        return;
+    }
+
     /* STOP_TEST仅投递停止通知；重复停止由业务模块按任务号幂等处理。 */
     if((header->cmd == BUS_RELAY_CMD_STOP_TEST) &&
        (header->channel_id == BUS_PROTOCOL_GLOBAL_CHANNEL) &&
@@ -1308,7 +1341,6 @@ uint8_t app_net_init(void)
 #endif
     app_relay_test_set_state_handler(app_net_relay_state_handler, NULL);
     app_relay_test_set_finished_handler(app_net_relay_finished_handler, NULL);
-    app_relay_test_set_power_request_handler(app_net_relay_power_request_handler, NULL);
     app_relay_test_set_fault_handler(app_net_relay_fault_handler, NULL);
 
     return 1U;
@@ -1326,8 +1358,13 @@ void app_net_poll(void)
 {
     app_net_tick_lwip();
 #if (APP_NET_RELAY_METRIC_UPLOAD_ENABLE != 0U)
-    /* 每次轮询只搬运一项，限制突发指标上报对心跳和TCP接收的占用。 */
-    app_net_process_relay_result_queue();
+    if(s_finished_pending != 0U) {
+        /* Note 30: 有挂起的完成帧时优先排空指标队列再补发完成事件。 */
+        app_net_flush_pending_finished();
+    } else {
+        /* 每次轮询只搬运一项，限制突发指标上报对心跳和TCP接收的占用。 */
+        (void)app_net_process_relay_result_queue();
+    }
 #endif
 
 #if (APP_NET_ENABLE_RMII != 0)

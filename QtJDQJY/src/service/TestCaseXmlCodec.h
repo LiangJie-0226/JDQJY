@@ -39,7 +39,7 @@ public:
     /**
      * @brief 宽松解析：仅校验 XML 语法 + 提取 Header 元数据。
      * @param data    XML 原始字节
-     * @param out     [out] 写入 name/version/description/scope/xmlContent
+     * @param out     [out] 写入 name/version/description/scope 元数据
      * @param errMsg  [out] 语法错误时填写错误信息
      * @return 语法合法返回 true；out 字段尽力填充，缺失节点不视为失败
      */

@@ -35,8 +35,9 @@
 | `0x24` | Qt→MCU | `GET_TEST_STATUS` | 查询当前任务状态 |
 | `0x25` | Qt→MCU | `POWER_APPLIED` | 确认程控电源目标值、实测值及到位结果 |
 | `0x26` | Qt→MCU | `SET_TEST_PLAN` | 下发由XML白名单工作流编译的执行计划 |
+| `0x27` | Qt→MCU | `STEP_SEQUENCE_END` | 通知步进扫描序列结束（模式1 Qt主控；负载12字节：task_id/flags+保留/last_actual_mv；无ACK，最终确认由TEST_FINISHED承担） |
 | `0x30` | MCU→Qt | `STATE_CHANGED` | 上报状态、步骤、轮次及进度 |
-| `0x31` | MCU→Qt | `POWER_REQUEST` | 请求Qt设置程控电源 |
+| `0x31` | MCU→Qt | `POWER_REQUEST` | 请求Qt设置程控电源（模式1已停用，链路保留兼容） |
 | `0x32` | MCU→Qt | `SAMPLE_SNAPSHOT` | 上报降采样曲线数据；格式在波形阶段单独冻结 |
 | `0x33` | MCU→Qt | `CONTACT_EVENT` | 上报触点边沿及持续时间 |
 | `0x34` | MCU→Qt | `METRIC_RESULT` | 上报单项指标、单位、有效性及故障信息 |

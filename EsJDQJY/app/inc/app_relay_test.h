@@ -11,7 +11,8 @@
  * Note 1: app_net解析START_TEST后调用app_relay_test_submit_start，不直接控制硬件。
  * Note 2: submit接口只做参数校验、幂等判断和队列投递，因此不会阻塞网络任务。
  * Note 3: app_relay_test_task是唯一业务执行入口，负责按模式串联K0、NMOS和采集。
- * Note 4: 模式1为NMOS持续闭合的单向步进升压，不包含程控电源步进降压。
+ * Note 4: 模式1保持NMOS闭合完成步进升/降压；PH13上升/下降沿分别判定
+ *         吸合/释放，并记录对应步进点的AMC131M02 CH1线圈电压。
  * Note 5: 模式2在额定电压下执行一次NC测量、吸合、NO测量和释放流程。
  * Note 6: 模式3重复模式2的单轮动作，并使用cycle_index区分每轮指标。
  * Note 7: 所有物理量使用带单位整数，避免不同编译器之间的浮点线路差异。
@@ -31,7 +32,7 @@ extern "C" {
 /** @brief 三种继电器试验模式；数值与Qt RelayCaseRule::Mode保持一致。 */
 typedef enum
 {
-    APP_RELAY_TEST_MODE_STEP_VOLTAGE = 1, /**< 单向步进升压并捕获吸合/释放电压。 */
+    APP_RELAY_TEST_MODE_STEP_VOLTAGE = 1, /**< 步进升/降压并按PH13边沿捕获电压。 */
     APP_RELAY_TEST_MODE_RATED = 2,       /**< 额定24V下执行一次综合指标测试。 */
     APP_RELAY_TEST_MODE_AGING = 3        /**< 重复额定综合单轮流程的老化测试。 */
 } app_relay_test_mode_t;
@@ -41,9 +42,9 @@ typedef enum
 {
     APP_RELAY_METRIC_COIL_POWER = 0,         /**< AMC131M02计算的线圈功率。 */
     APP_RELAY_METRIC_COIL_RESISTANCE = 1,    /**< 线圈电压除以线圈电流。 */
-    APP_RELAY_METRIC_PICKUP_VOLTAGE = 2,     /**< 步进升压发生吸合时的线圈电压。 */
+    APP_RELAY_METRIC_PICKUP_VOLTAGE = 2,     /**< PH13下降沿步进点的CH1线圈电压。 */
     APP_RELAY_METRIC_HOLD_VOLTAGE = 3,       /**< 降压时四组仍全部保持吸合的最低线圈电压。 */
-    APP_RELAY_METRIC_RELEASE_VOLTAGE = 4,    /**< 带电降压时四组全部恢复NC的线圈电压。 */
+    APP_RELAY_METRIC_RELEASE_VOLTAGE = 4,    /**< PH13上升沿步进点的CH1线圈电压。 */
     APP_RELAY_METRIC_CONTACT_RESISTANCE = 5, /**< 当前闭合NC或NO触点的接触电阻。 */
     APP_RELAY_METRIC_PICKUP_TIME = 6,        /**< NMOS闭合至NO首次确认闭合的时间。 */
     APP_RELAY_METRIC_RELEASE_TIME = 7,       /**< NMOS断开至NC首次确认闭合的时间。 */
@@ -233,14 +234,6 @@ typedef void (*app_relay_test_finished_handler_t)(
     uint16_t fault_code,
     void *user_context);
 
-/** @brief 试验任务请求Qt设置本卡槽程控电源的回调。 */
-typedef void (*app_relay_test_power_request_handler_t)(
-    uint32_t task_id,
-    uint32_t request_id,
-    int32_t target_voltage_mv,
-    uint32_t timeout_ms,
-    void *user_context);
-
 /** @brief 试验流程故障上报回调。 */
 typedef void (*app_relay_test_fault_handler_t)(
     uint32_t task_id,
@@ -285,10 +278,12 @@ void app_relay_test_set_state_handler(app_relay_test_state_handler_t handler,
 void app_relay_test_set_finished_handler(app_relay_test_finished_handler_t handler,
                                           void *user_context);
 
-/** @brief 注册程控电源请求回调；传NULL时不允许运行时调压。 */
-void app_relay_test_set_power_request_handler(
-    app_relay_test_power_request_handler_t handler,
-    void *user_context);
+/**
+ * @brief 通知当前活动任务：Qt主控的步进电压扫描序列已结束。
+ * @param task_id 发送STEP_SEQUENCE_END时携带的任务号。
+ * @return 匹配当前活动任务并已置位返回1；任务不匹配或空闲返回0。
+ */
+uint8_t app_relay_test_notify_sequence_end(uint32_t task_id);
 
 /** @brief 注册故障事件回调；传NULL时仅执行安全收尾。 */
 void app_relay_test_set_fault_handler(app_relay_test_fault_handler_t handler,

@@ -7,6 +7,8 @@
  */
 #include "RelayWorkstationCard.h"
 
+#include "ElidedLabel.h"
+
 #include "ui/Theme.h"
 #include <QDebug>
 
@@ -192,7 +194,7 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
 
     auto *slotLabel = new QLabel(QStringLiteral("#%1").arg(slotIndex + 1), this);
     slotLabel->setObjectName(QStringLiteral("WorkstationSlot"));
-    m_stateLabel = new QLabel(QStringLiteral("未识别"), this);
+    m_stateLabel = new ElidedLabel(QStringLiteral("未识别"), this);
     m_stateLabel->setObjectName(QStringLiteral("WorkstationState"));
     m_stateLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     header->addWidget(m_ledLabel);
@@ -228,7 +230,7 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     m_singleMarkLabel->setObjectName(QStringLiteral("WorkstationSingleMark"));
     m_singleMarkLabel->setAlignment(Qt::AlignCenter);
     m_singleMarkLabel->setFixedSize(38, 38);
-    m_modelLabel = new QLabel(QStringLiteral("—"), m_modelBar);
+    m_modelLabel = new ElidedLabel(QStringLiteral("—"), m_modelBar);
     m_modelLabel->setObjectName(QStringLiteral("WorkstationModel"));
     m_singleSubtitleLabel = new QLabel(QStringLiteral("当前工位 #%1").arg(slotIndex + 1), m_modelBar);
     m_singleSubtitleLabel->setObjectName(QStringLiteral("WorkstationSingleSub"));
@@ -236,9 +238,9 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     singleTitleColumn->setSpacing(1);
     singleTitleColumn->addWidget(m_modelLabel);
     singleTitleColumn->addWidget(m_singleSubtitleLabel);
-    m_voltageLabel = new QLabel(QStringLiteral("—"), m_modelBar);
+    m_voltageLabel = new ElidedLabel(QStringLiteral("—"), m_modelBar);
     m_voltageLabel->setObjectName(QStringLiteral("WorkstationVoltage"));
-    m_singleStateLabel = new QLabel(QStringLiteral("待校验"), m_modelBar);
+    m_singleStateLabel = new ElidedLabel(QStringLiteral("待校验"), m_modelBar);
     m_singleStateLabel->setObjectName(QStringLiteral("WorkstationSingleState"));
     modelLayout->addWidget(m_singleMarkLabel);
     modelLayout->addLayout(singleTitleColumn);
@@ -265,13 +267,13 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     profileHeader->setSpacing(6);
     m_profileModeLabel = new QLabel(QStringLiteral("等待解析"), m_profileFrame);
     m_profileModeLabel->setObjectName(QStringLiteral("WorkstationProfileMode"));
-    m_profileParameterLabel = new QLabel(QStringLiteral("—"), m_profileFrame);
+    m_profileParameterLabel = new ElidedLabel(QStringLiteral("—"), m_profileFrame);
     m_profileParameterLabel->setObjectName(QStringLiteral("WorkstationProfileParameter"));
     m_profileParameterLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     profileHeader->addWidget(m_profileModeLabel);
     profileHeader->addStretch(1);
     profileHeader->addWidget(m_profileParameterLabel);
-    m_profileMetricLabel = new QLabel(QStringLiteral("指标：—"), m_profileFrame);
+    m_profileMetricLabel = new ElidedLabel(QStringLiteral("指标：—"), m_profileFrame);
     m_profileMetricLabel->setObjectName(QStringLiteral("WorkstationProfileMetrics"));
     m_profileMetricLabel->setToolTip(QStringLiteral("尚未生成任务快照"));
     profileLayout->addLayout(profileHeader);
@@ -292,12 +294,12 @@ RelayWorkstationCard::RelayWorkstationCard(int slotIndex, QWidget *parent)
     auto *configLayout = new QHBoxLayout(m_configFrame);
     configLayout->setContentsMargins(10, 6, 8, 6);
     configLayout->setSpacing(8);
-    const auto valueColumn = [this](const QString &caption, QLabel **value) {
+    const auto valueColumn = [this](const QString &caption, ElidedLabel **value) {
         auto *column = new QVBoxLayout();
         column->setSpacing(1);
         auto *captionLabel = new QLabel(caption, this->m_configFrame);
         captionLabel->setObjectName(QStringLiteral("WorkstationConfigCaption"));
-        *value = new QLabel(QStringLiteral("未配置"), this->m_configFrame);
+        *value = new ElidedLabel(QStringLiteral("未配置"), this->m_configFrame);
         (*value)->setObjectName(QStringLiteral("WorkstationConfigValue"));
         (*value)->setTextInteractionFlags(Qt::NoTextInteraction);
         column->addWidget(captionLabel);

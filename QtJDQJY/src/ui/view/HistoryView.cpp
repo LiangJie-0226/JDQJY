@@ -272,12 +272,17 @@ void HistoryView::reload()
                                                    QStringLiteral("查看详情"));
         QToolButton *exportButton = makeActionButton(QStringLiteral(":/icons/action-export.svg"),
                                                      QStringLiteral("导出报告"));
+        QToolButton *deleteButton = makeActionButton(QStringLiteral(":/icons/action-delete.svg"),
+                                                     QStringLiteral("删除任务"));
         operationLayout->addWidget(viewButton);
         operationLayout->addWidget(exportButton);
+        operationLayout->addWidget(deleteButton);
         connect(viewButton, &QToolButton::clicked, this,
                 [this, id = record.subTaskId]() { openDetail(id); });
         connect(exportButton, &QToolButton::clicked, this,
                 [this, id = record.subTaskId]() { exportReport(id); });
+        connect(deleteButton, &QToolButton::clicked, this,
+                [this, id = record.subTaskId]() { deleteRecord(id); });
         m_table->setCellWidget(row, OperationColumn, operations);
     }
 }
@@ -308,7 +313,7 @@ void HistoryView::updateColumnWidths()
     const int width = qMax(980, m_table->viewport()->width());
     constexpr int sequenceWidth = 52;
     constexpr int cycleWidth = 64;
-    constexpr int operationWidth = 94;
+    constexpr int operationWidth = 130;
     const int flexible = qMax(720, width - sequenceWidth - cycleWidth - operationWidth);
     m_table->setColumnWidth(SequenceColumn, sequenceWidth);
     const int reportWidth = flexible * 18 / 100;
@@ -369,6 +374,42 @@ void HistoryView::exportReport(const QString &subTaskId)
                                  QStringLiteral("报告已保存到\n%1").arg(path));
     else
         QMessageBox::warning(this, QStringLiteral("导出失败"), QStringLiteral("PDF报告生成失败。"));
+}
+
+void HistoryView::deleteRecord(const QString &subTaskId)
+{
+    if (!m_historyService || subTaskId.isEmpty())
+        return;
+    HistoryRecord record;
+    if (!m_historyService->recordById(subTaskId, &record)) {
+        QMessageBox::warning(this, QStringLiteral("删除失败"),
+                             QStringLiteral("历史记录不存在或已被删除。"));
+        return;
+    }
+    const QString identity = record.reportNo.isEmpty()
+        ? record.taskNo : record.reportNo;
+    const QMessageBox::StandardButton choice = QMessageBox::question(
+        this,
+        QStringLiteral("删除任务"),
+        QStringLiteral("确定删除记录 %1 吗？\n\n"
+                       "将级联删除该试验的全部测量记录与判定规则快照，"
+                       "操作不可恢复。")
+            .arg(identity),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (choice != QMessageBox::Yes)
+        return;
+    QString errorText;
+    if (!m_historyService->deleteRecord(subTaskId, &errorText)) {
+        QMessageBox::warning(this, QStringLiteral("删除失败"),
+                             errorText.isEmpty()
+                                 ? QStringLiteral("数据库删除失败。")
+                                 : errorText);
+        return;
+    }
+    /* 删除后关闭该记录仍打开的详情弹窗，避免弹窗继续查询已删除数据。 */
+    if (TaskMetricDialog *detail = m_detailDialogs.value(subTaskId))
+        detail->deleteLater();
+    reload();
 }
 
 void HistoryView::onSearchClicked()

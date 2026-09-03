@@ -72,6 +72,18 @@ public:
 
     /** @brief 按 sub_task UUID 取单条历史记录。 */
     bool recordById(const QString &subTaskId, HistoryRecord *out) const;
+
+    /**
+     * @brief 删除一条历史记录及其全部关联数据。
+     *
+     * 级联范围：sub_task 本行、其全部 measure_record 测量记录和
+     * sub_task_metric_rule 判定规则快照；若所属批次再无其他子任务，
+     * 一并删除 calib_task 批次记录。
+     * @param subTaskId 子任务UUID。
+     * @param errorText 失败时返回可显示的中文原因，可为空。
+     * @return 删除成功返回true；记录不存在或删除失败返回false。
+     */
+    bool deleteRecord(const QString &subTaskId, QString *errorText = nullptr);
 };
 
 #endif // HISTORYSERVICE_H

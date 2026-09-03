@@ -44,6 +44,20 @@ QString rangeText(const std::optional<double> &minimum,
     return QStringLiteral("%1 ~ %2").arg(min, max);
 }
 
+/** @brief 把批次状态码映射为报告展示的任务状态文本。 */
+QString taskStatusText(const QString &calibStatus)
+{
+    if (calibStatus == QStringLiteral("PENDING"))
+        return QStringLiteral("待执行");
+    if (calibStatus == QStringLiteral("RUNNING"))
+        return QStringLiteral("执行中");
+    if (calibStatus == QStringLiteral("COMPLETED"))
+        return QStringLiteral("已完成");
+    if (calibStatus == QStringLiteral("ABORTED"))
+        return QStringLiteral("已中止");
+    return dash();
+}
+
 } // namespace
 
 static const char *s_htmlTemplate = R"templateStr(<!DOCTYPE html>
@@ -84,6 +98,7 @@ th { background: #f2f2f2; font-weight: bold; }
       <tr><td>DUT SN</td><td>{{dutSn}}</td><td>槽位</td><td>{{slot}}</td></tr>
       <tr><td>操作员</td><td>{{operator}}</td><td>开始时间</td><td>{{startedAt}}</td></tr>
       <tr><td>结束时间</td><td>{{finishedAt}}</td><td>测试结论</td><td class="{{resultClass}}">{{overallResult}}</td></tr>
+      <tr><td>任务状态</td><td colspan="3" class="pending">{{taskStatus}}</td></tr>
       <tr><td>计划轮次</td><td>{{plannedCycles}}</td><td>完成轮次</td><td>{{completedCycles}}</td></tr>
       <tr><td>合格轮次</td><td>{{passCycles}}</td><td>不合格轮次</td><td>{{failCycles}}</td></tr>
     </table>
@@ -244,6 +259,8 @@ QString ReportService::generateHtml(const QString &subTaskId)
             ? QStringLiteral("pass")
             : (row.result == QStringLiteral("PENDING") || row.result.isEmpty()
                    ? QStringLiteral("pending") : QStringLiteral("fail"));
+    /* 任务状态取批次生命周期（待执行/执行中/已完成/已中止），与单槽判定结果互补。 */
+    data[QStringLiteral("taskStatus")] = taskStatusText(row.calibStatus);
     data[QStringLiteral("plannedCycles")] = QString::number(row.plannedCycleCount);
     data[QStringLiteral("completedCycles")] = QString::number(row.completedCycleCount);
     data[QStringLiteral("passCycles")] = QString::number(row.passCount);

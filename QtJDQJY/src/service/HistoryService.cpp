@@ -4,6 +4,7 @@
  */
 #include "HistoryService.h"
 
+#include "persist/Repository/CalibTaskRepo.h"
 #include "persist/Repository/SubTaskRepo.h"
 
 HistoryService::HistoryService(QObject *parent)
@@ -93,5 +94,28 @@ bool HistoryService::recordById(const QString &subTaskId,
     out->failCount = row.failCount;
     out->startedAt = row.startedAt;
     out->finishedAt = row.finishedAt;
+    return true;
+}
+
+bool HistoryService::deleteRecord(const QString &subTaskId, QString *errorText)
+{
+    if (subTaskId.isEmpty()) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("记录编号为空");
+        return false;
+    }
+    HistoryRecord record;
+    if (!recordById(subTaskId, &record)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("历史记录不存在或已被删除");
+        return false;
+    }
+    if (!SubTaskRepo::removeById(subTaskId)) {
+        if (errorText != nullptr)
+            *errorText = QStringLiteral("删除试验记录失败");
+        return false;
+    }
+    /* 批次再无其他子任务时清掉空批次，避免历史页遗留孤儿任务。 */
+    (void)CalibTaskRepo::deleteIfEmpty(record.calibTaskId);
     return true;
 }

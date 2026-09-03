@@ -30,11 +30,25 @@ public:
     static bool markFinished(const QString &taskId, int passCount, int failCount);
 
     /**
-     * @brief 将运行中的批次任务标记为中止。
+     * @brief 将批次任务标记为中止。
      * @param taskId 批次任务UUID。
      * @return 成功执行更新返回true。
      */
     static bool markAborted(const QString &taskId);
+
+    /**
+     * @brief 把待执行批次推进为执行中；已完成/已中止批次不受影响。
+     * @param taskId 批次任务UUID。
+     * @return 成功执行更新返回true。
+     */
+    static bool markRunning(const QString &taskId);
+
+    /**
+     * @brief 删除已没有任何子任务的批次记录。
+     * @param taskId 批次任务UUID。
+     * @return 成功执行删除返回true（无匹配行也返回true）。
+     */
+    static bool deleteIfEmpty(const QString &taskId);
 
     /**
      * @brief 根据全部子任务重新计算批次进度、通过数、失败数和结束状态。

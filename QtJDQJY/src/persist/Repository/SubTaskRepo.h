@@ -37,6 +37,7 @@ struct SubTaskHistoryRow
     QString relaySn;            ///< sub_task 被测继电器序列号。
     int slot = -1;              ///< 0 基槽位。
     QString result;             ///< PENDING / PASS / FAIL / ABORTED。
+    QString calibStatus;        ///< calib_task 状态 PENDING/RUNNING/COMPLETED/ABORTED。
     int plannedCycleCount = 1;  ///< 计划轮次数。
     int completedCycleCount = 0;///< 实际完成轮次数。
     int passCount = 0;          ///< 合格轮次数。
@@ -110,6 +111,16 @@ public:
     /** @brief 按子任务 UUID 查询历史行；未找到返回 false。 */
     static bool findHistoryById(const QString &subTaskId,
                                 SubTaskHistoryRow *out);
+
+    /**
+     * @brief 删除一条 sub_task 记录。
+     *
+     * measure_record 与 sub_task_metric_rule 通过外键 ON DELETE CASCADE
+     * 同步清除，调用方无需按表逐条删除。
+     * @param subTaskId 子任务UUID。
+     * @return 成功删除返回true；参数为空或SQL失败返回false。
+     */
+    static bool removeById(const QString &subTaskId);
 
     /**
      * @brief 标记子任务完成并写入结果与时间。

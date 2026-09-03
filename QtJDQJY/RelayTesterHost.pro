@@ -70,6 +70,7 @@ SOURCES += \
     src/ui/view/TestCaseEditDialog.cpp \
     src/ui/view/TestCaseView.cpp \
     src/ui/widget/GlassPanel.cpp \
+    src/ui/widget/ElidedLabel.cpp \
     src/ui/widget/PaginationBar.cpp \
     src/ui/widget/RelayWorkstationCard.cpp \
     src/util/Logger.cpp \
@@ -138,6 +139,7 @@ HEADERS += \
     src/ui/view/TestCaseEditDialog.h \
     src/ui/view/TestCaseView.h \
     src/ui/widget/PaginationBar.h \
+    src/ui/widget/ElidedLabel.h \
     src/util/Logger.h \
     src/util/SettingMeta.h \
     src/util/Settings.h \

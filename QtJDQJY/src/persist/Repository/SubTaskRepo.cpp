@@ -79,6 +79,7 @@ void hydrateHistoryRow(const QSqlQuery &q, SubTaskHistoryRow *out)
     out->relaySn = q.value("relay_sn").toString();
     out->slot = q.value("slot").toInt();
     out->result = q.value("result").toString();
+    out->calibStatus = q.value("calib_status").toString();
     out->plannedCycleCount = q.value("planned_cycle_count").toInt();
     out->completedCycleCount = q.value("cycle_count").toInt();
     out->passCount = q.value("pass_count").toInt();
@@ -391,6 +392,7 @@ bool SubTaskRepo::findHistoryById(const QString &subTaskId,
         " COALESCE(NULLIF(tc.version,''),st.test_case_version_snap) AS test_case_version,"
         " st.test_case_name_snap,st.test_case_version_snap,"
         " ct.operator AS operator_name,st.relay_sn,st.slot,st.result,"
+        " ct.status AS calib_status,"
         " st.planned_cycle_count,st.cycle_count,st.pass_count,st.fail_count,"
         " st.started_at,st.finished_at"
         " FROM sub_task AS st"
@@ -408,6 +410,20 @@ bool SubTaskRepo::findHistoryById(const QString &subTaskId,
         return false;
     hydrateHistoryRow(q, out);
     return true;
+}
+
+/**
+ * @brief 删除一条 sub_task；外键级联同步清除其测量记录与判定规则快照。
+ * @param subTaskId 子任务UUID。
+ * @return 成功删除返回 true；记录不存在或SQL失败返回 false。
+ */
+bool SubTaskRepo::removeById(const QString &subTaskId)
+{
+    if (subTaskId.isEmpty())
+        return false;
+    return DaoHelper::execUpdate(Database::instance(),
+        QStringLiteral("DELETE FROM sub_task WHERE sub_task_id=?"),
+        {subTaskId});
 }
 
 /**

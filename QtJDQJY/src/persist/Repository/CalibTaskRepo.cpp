@@ -79,6 +79,36 @@ bool CalibTaskRepo::markAborted(const QString &taskId)
 }
 
 /**
+ * @brief 批次任务从待执行推进到执行中。
+ *
+ * 仅在当前状态为 PENDING 时生效，避免把 COMPLETED/ABORTED 拉回运行态。
+ */
+bool CalibTaskRepo::markRunning(const QString &taskId)
+{
+    if (taskId.isEmpty())
+        return false;
+    return DaoHelper::execUpdate(
+        Database::instance(),
+        "UPDATE calib_task SET status='RUNNING', updated_at=CURRENT_TIMESTAMP"
+        " WHERE calib_task_id=? AND status='PENDING'",
+        {taskId});
+}
+
+/**
+ * @brief 删除已没有任何子任务的批次记录，避免历史页遗留空批次。
+ */
+bool CalibTaskRepo::deleteIfEmpty(const QString &taskId)
+{
+    if (taskId.isEmpty())
+        return false;
+    return DaoHelper::execUpdate(
+        Database::instance(),
+        "DELETE FROM calib_task WHERE calib_task_id=?"
+        " AND NOT EXISTS (SELECT 1 FROM sub_task WHERE calib_task_id=?)",
+        {taskId, taskId});
+}
+
+/**
  * @brief 从sub_task实时汇总批次状态，只有全部卡槽结束后才闭合主任务。
  */
 bool CalibTaskRepo::refreshSummary(const QString &taskId)
@@ -105,12 +135,22 @@ bool CalibTaskRepo::refreshSummary(const QString &taskId)
     if (total <= 0)
         return false;
 
+    QString currentStatus;
+    QSqlQuery statusQuery = Database::instance()->prepare(
+        "SELECT status FROM calib_task WHERE calib_task_id=?");
+    statusQuery.addBindValue(taskId);
+    if (statusQuery.exec() && statusQuery.next())
+        currentStatus = statusQuery.value(0).toString();
+
     const int completed = total - pending;
     const int progress = completed * 100 / total;
     QString status = QStringLiteral("RUNNING");
     if (pending == 0)
         status = aborted == total ? QStringLiteral("ABORTED")
                                   : QStringLiteral("COMPLETED");
+    else if (currentStatus == QStringLiteral("PENDING"))
+        /* 还有卡槽未启动时保持待执行，避免汇总把准备中的批次误写成执行中。 */
+        status = QStringLiteral("PENDING");
 
     return DaoHelper::execUpdate(
         Database::instance(),

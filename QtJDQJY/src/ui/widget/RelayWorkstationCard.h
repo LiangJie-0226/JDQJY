@@ -11,6 +11,8 @@
 #include <QFrame>
 #include <QStringList>
 
+#include "widget/ElidedLabel.h"
+
 class QLabel;
 class QComboBox;
 class QGridLayout;
@@ -143,23 +145,23 @@ private:
     int m_contactGroups = 4;          ///< 当前型号转换触点组数
 
     QFrame *m_headerFrame = nullptr;   ///< 紧凑卡片顶部工位号与状态
-    QLabel *m_stateLabel = nullptr;   ///< 卡片顶部状态
+    ElidedLabel *m_stateLabel = nullptr;   ///< 卡片顶部状态
     QLabel *m_ledLabel = nullptr;     ///< 连接状态指示灯（绿=在线，灰=离线）
-    QLabel *m_modelLabel = nullptr;   ///< 继电器型号
-    QLabel *m_voltageLabel = nullptr; ///< 额定电压
+    ElidedLabel *m_modelLabel = nullptr;   ///< 继电器型号
+    ElidedLabel *m_voltageLabel = nullptr; ///< 额定电压
     QLabel *m_singleMarkLabel = nullptr; ///< 单工位视图R序号标识
     QLabel *m_singleSubtitleLabel = nullptr; ///< 单工位视图当前工位说明
-    QLabel *m_singleStateLabel = nullptr; ///< 单工位视图右侧状态
+    ElidedLabel *m_singleStateLabel = nullptr; ///< 单工位视图右侧状态
     QLabel *m_sketchTitleLabel = nullptr; ///< 单工位视图“触点示意图”标题
     QLabel *m_profileModeLabel = nullptr;      ///< 快照测试模式
-    QLabel *m_profileParameterLabel = nullptr; ///< 快照电压和循环参数
-    QLabel *m_profileMetricLabel = nullptr;    ///< 快照指标摘要
+    ElidedLabel *m_profileParameterLabel = nullptr; ///< 快照电压和循环参数
+    ElidedLabel *m_profileMetricLabel = nullptr;    ///< 快照指标摘要
     QLabel *m_placeholder = nullptr;  ///< 未识别占位内容
     QComboBox *m_typeCombo = nullptr; ///< 原型阶段的型号选择器
     QComboBox *m_planCombo = nullptr; ///< 测试方案选择器
     QFrame *m_configFrame = nullptr; ///< 可点击的型号与案例配置区域
-    QLabel *m_configModelLabel = nullptr; ///< 配置区域型号值
-    QLabel *m_configCaseLabel = nullptr; ///< 配置区域案例值
+    ElidedLabel *m_configModelLabel = nullptr; ///< 配置区域型号值
+    ElidedLabel *m_configCaseLabel = nullptr; ///< 配置区域案例值
     QPushButton *m_configButton = nullptr; ///< 型号与案例配置入口
     QPushButton *m_progressButton = nullptr; ///< 单工位任务详情入口
     QGridLayout *m_recognizedLayout = nullptr; ///< 可在紧凑/展开模式间重排的主体布局

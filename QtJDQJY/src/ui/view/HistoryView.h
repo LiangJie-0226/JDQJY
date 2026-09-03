@@ -55,6 +55,8 @@ private:
     void reloadModelOptions();
     void openDetail(const QString &subTaskId);
     void exportReport(const QString &subTaskId);
+    /** @brief 确认后级联删除一条历史记录（测量记录与规则快照一并清除）。 */
+    void deleteRecord(const QString &subTaskId);
     QString subTaskIdAt(int row) const;
     void updateColumnWidths();
 

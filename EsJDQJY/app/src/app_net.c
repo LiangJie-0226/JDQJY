@@ -17,6 +17,7 @@
 #include "bus_protocol.h"                   /* BACP心跳帧封装、CRC和流式解析。 */
 #include "bus_relay_test.h"                 /* 继电器测试业务命令和负载定义。 */
 #include "app_relay_test.h"                 /* 三种试验START_TEST异步投递入口。 */
+#include "app_waveform_net.h"               /* 波形协议FEFEFE68分流器。 */
 #include "usb_debug.h"
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -997,6 +998,12 @@ static void app_net_raw_cb(const uint8_t *data, uint16_t len)
     if((data == NULL) || (len == 0U)) {
         return;
     }
+
+    /*
+     * 波形协议(FE FE FE 68)与BACP(0xBA)在同一字节流上按帧头分流：
+     * 分流器只匹配自己的帧头并按长度截取，BACP解析输入逐字节不变。
+     */
+    app_waveform_net_feed(data, len);
 
     link = app_net_get_link(app_net_from_tcp_port(s_rx_port));
     if(link != NULL) {

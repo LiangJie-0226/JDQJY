@@ -4,6 +4,8 @@
 #include "app_storage.h"
 #include "app_coil_measure.h"
 #include "app_relay_test.h"
+#include "app_waveform.h"
+#include "app_waveform_net.h"
 #include "bsp_ads1278.h"
 #include "bsp_amc131m02.h"
 #include "bsp_sdram.h"
@@ -28,6 +30,7 @@ static const char *app_storage_status_text(app_storage_status_t status);
 #define APP_TASK_CREATE_ERROR_ADC                (1UL << 3U)
 #define APP_TASK_CREATE_ERROR_AMC131M02          (1UL << 4U)
 #define APP_TASK_CREATE_ERROR_RELAY_TEST         (1UL << 5U)
+#define APP_TASK_CREATE_ERROR_WAVEFORM          (1UL << 6U)
 
 static uint32_t s_task_create_error_mask;
 static size_t s_task_create_free_heap;
@@ -155,6 +158,26 @@ void app_tasks_create(void)
                                 NULL);
     if(create_status != pdPASS) {
         s_task_create_error_mask |= APP_TASK_CREATE_ERROR_AMC131M02;
+        bsp_led_error_on();
+    }
+
+    /*
+     * 16路波形校准：命令队列先行创建（网络分流器依赖），任务默认静默，
+     * 仅0x08命令开启上送；试验忙时自动暂停，不影响既有采样与试验。
+     */
+    if(app_waveform_net_init() != 0U) {
+        create_status = xTaskCreate(app_waveform_task,
+                                    "waveform",
+                                    APP_TASK_WAVEFORM_STACK_SIZE,
+                                    NULL,
+                                    APP_TASK_WAVEFORM_PRIORITY,
+                                    NULL);
+        if(create_status != pdPASS) {
+            s_task_create_error_mask |= APP_TASK_CREATE_ERROR_WAVEFORM;
+            bsp_led_error_on();
+        }
+    } else {
+        s_task_create_error_mask |= APP_TASK_CREATE_ERROR_WAVEFORM;
         bsp_led_error_on();
     }
 
@@ -576,6 +599,8 @@ static void app_ads1278_task(void *argument)
                 (void)app_adc_buffer_push(
                     &frame,
                     (uint32_t)(now * (TickType_t)portTICK_PERIOD_MS));
+                /* 波形上送tap：默认静默时立即返回，不影响采样路径。 */
+                app_waveform_on_frame(&frame);
 
 #if ((APP_TASK_ADS1278_LOG_ENABLE != 0U) && \
      (APP_TASK_ADS1278_CHANNEL_LOG_ENABLE != 0U))

@@ -23,6 +23,8 @@
 #define APP_TASK_AMC131M02_STACK_SIZE           1024U
 /* 试验任务包含多层指标计算及vsnprintf；预留6KB避免诊断/格式化峰值越界。 */
 #define APP_TASK_RELAY_TEST_STACK_SIZE           1536U
+/* 波形任务包含Q12.20换算、int24打包与命令处理；预留4KB。 */
+#define APP_TASK_WAVEFORM_STACK_SIZE             1024U
 
 /* 各任务优先级，数值越大优先级越高。 */
 #define APP_TASK_LED_PRIORITY                   2U
@@ -31,6 +33,7 @@
 #define APP_TASK_ADS1278_PRIORITY               2U
 #define APP_TASK_AMC131M02_PRIORITY             2U
 #define APP_TASK_RELAY_TEST_PRIORITY             2U
+#define APP_TASK_WAVEFORM_PRIORITY             2U
 
 /* 周期参数，单位ms。 */
 #define APP_TASK_LED_BLINK_PERIOD_MS            500U

@@ -420,6 +420,21 @@
               <FilePath>..\\..\app\src\app_net.c</FilePath>
             </File>
             <File>
+              <FileName>app_waveform.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\app\src\app_waveform.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_waveform_net.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\app\src\app_waveform_net.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_waveform_calib.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\app\src\app_waveform_calib.c</FilePath>
+            </File>
+            <File>
               <FileName>bus_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\\..\app\src\bus_protocol.c</FilePath>

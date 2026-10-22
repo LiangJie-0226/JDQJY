@@ -8,6 +8,7 @@
  */
 
 #include "app_adc_buffer.h"
+#include "app_waveform_calib.h"
 #include "bsp_amc131m02.h"
 #include <stdint.h>
 
@@ -26,6 +27,9 @@ extern "C" {
 #define APP_STORAGE_METADATA_SIZE               0x00010000UL
 #define APP_STORAGE_AMC_CALIBRATION_ADDRESS     0x00000000UL
 #define APP_STORAGE_AMC_CALIBRATION_SIZE        0x00001000UL
+/* 16路ADS1278波形通道分段校准表，占用元数据分区第2个4KB扇区。 */
+#define APP_STORAGE_WAVEFORM_CALIB_ADDRESS      0x00001000UL
+#define APP_STORAGE_WAVEFORM_CALIB_SIZE         0x00001000UL
 #define APP_STORAGE_TEST_BASE                   0x00010000UL
 #define APP_STORAGE_TEST_SIZE                   0x00400000UL
 #define APP_STORAGE_TEST_SLOT_SIZE              0x00001000UL
@@ -124,6 +128,15 @@ app_storage_status_t app_storage_amc_calibration_load(
     bsp_amc131m02_calibration_segment_t *segments,
     uint32_t capacity,
     uint32_t *count);
+
+/*
+ * 16路ADS1278波形分段校准整表固化：擦除元数据区第2个4KB扇区后整体写入，
+ * magic最后提交；装载时校验magic/版本/通道数/CRC。
+ */
+app_storage_status_t app_storage_waveform_calibration_save(
+    const app_waveform_calib_store_t *record);
+app_storage_status_t app_storage_waveform_calibration_load(
+    app_waveform_calib_store_t *record);
 
 #ifdef __cplusplus
 }

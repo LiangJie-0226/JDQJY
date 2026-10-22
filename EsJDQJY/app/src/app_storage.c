@@ -620,3 +620,81 @@ app_storage_status_t app_storage_amc_calibration_load(
     app_storage_unlock();
     return status;
 }
+
+app_storage_status_t app_storage_waveform_calibration_save(
+    const app_waveform_calib_store_t *record)
+{
+    app_storage_status_t status;
+    uint32_t committed_magic = APP_WAVEFORM_CALIB_MAGIC;
+
+    if(NULL == record) {
+        return APP_STORAGE_ERROR_ARGUMENT;
+    }
+    if(0U == s_storage_ready) {
+        return APP_STORAGE_ERROR_NOT_READY;
+    }
+    status = app_storage_lock();
+    if(APP_STORAGE_OK != status) {
+        return status;
+    }
+
+    status = app_storage_erase_range(APP_STORAGE_WAVEFORM_CALIB_ADDRESS,
+                                     APP_STORAGE_WAVEFORM_CALIB_SIZE);
+    if(APP_STORAGE_OK == status) {
+        /* magic最后提交；掉电时记录仍保持未提交状态。 */
+        status = (BSP_DATA_FLASH_OK == bsp_data_flash_program(
+            APP_STORAGE_WAVEFORM_CALIB_ADDRESS + sizeof(record->magic),
+            ((const uint8_t *)record) + sizeof(record->magic),
+            sizeof(*record) - sizeof(record->magic))) ?
+            APP_STORAGE_OK : APP_STORAGE_ERROR_WRITE;
+    }
+    if(APP_STORAGE_OK == status) {
+        status = app_storage_verify_crc(
+            APP_STORAGE_WAVEFORM_CALIB_ADDRESS +
+                (uint32_t)offsetof(app_waveform_calib_store_t, channels),
+            sizeof(record->channels), record->payload_crc32);
+    }
+    if(APP_STORAGE_OK == status) {
+        status = (BSP_DATA_FLASH_OK == bsp_data_flash_program(
+            APP_STORAGE_WAVEFORM_CALIB_ADDRESS,
+            (const uint8_t *)&committed_magic,
+            sizeof(committed_magic))) ? APP_STORAGE_OK : APP_STORAGE_ERROR_WRITE;
+    }
+    app_storage_unlock();
+    return status;
+}
+
+app_storage_status_t app_storage_waveform_calibration_load(
+    app_waveform_calib_store_t *record)
+{
+    app_storage_status_t status;
+
+    if(NULL == record) {
+        return APP_STORAGE_ERROR_ARGUMENT;
+    }
+    /* 即使启动擦写自检失败，已存在的只读校准记录仍可安全加载。 */
+    if((0U == bsp_data_flash_ready()) || (NULL == s_storage_mutex)) {
+        return APP_STORAGE_ERROR_NOT_READY;
+    }
+    status = app_storage_lock();
+    if(APP_STORAGE_OK != status) {
+        return status;
+    }
+    status = (BSP_DATA_FLASH_OK == bsp_data_flash_read(
+        APP_STORAGE_WAVEFORM_CALIB_ADDRESS,
+        (uint8_t *)record,
+        sizeof(*record))) ? APP_STORAGE_OK : APP_STORAGE_ERROR_READ;
+    if((APP_STORAGE_OK == status) &&
+       ((record->magic != APP_WAVEFORM_CALIB_MAGIC) ||
+        (record->version != APP_WAVEFORM_CALIB_FORMAT_VERSION) ||
+        (record->channel_count != APP_WAVEFORM_CALIB_CHANNEL_COUNT))) {
+        status = APP_STORAGE_ERROR_FORMAT;
+    }
+    if((APP_STORAGE_OK == status) &&
+       (app_storage_crc32(record->channels, sizeof(record->channels)) !=
+        record->payload_crc32)) {
+        status = APP_STORAGE_ERROR_CRC;
+    }
+    app_storage_unlock();
+    return status;
+}

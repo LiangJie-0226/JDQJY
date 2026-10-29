@@ -1,0 +1,2 @@
+blank_flash: init=0 enable=255 segments=255 (expected enable=0 segments=0)
+single_segment: write=0 input=101 last_breakpoint=100 output=0 (expected identity output=101)

@@ -1,0 +1,2 @@
+fresh CALIB_READ: queued=0 (expected 1)
+CALIB_WRITE after CONFIG ch=3: queued=1 length=7 (expected 24)

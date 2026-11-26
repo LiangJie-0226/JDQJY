@@ -1,0 +1,61 @@
+<RCC>
+    <qresource prefix="/qml">
+        <file>Main.qml</file>
+        <file>pages/BoardIdentityPage.qml</file>
+        <file>components/ActionButton.qml</file>
+        <file>icons/save.svg</file>
+        <file>icons/export.svg</file>
+        <file>icons/image.svg</file>
+        <file>components/RunStatusBar.qml</file>
+        <file alias="icons/app.png">../assets/app.png</file>
+        <file>Theme.qml</file>
+        <file>icons/pause.svg</file>
+        <file>icons/zoom-in.svg</file>
+        <file>icons/zoom-out.svg</file>
+        <file>icons/autoscale.svg</file>
+        <file>icons/cursors.svg</file>
+        <file>icons/reset.svg</file>
+        <file>icons/trigger.svg</file>
+        <file>icons/channels.svg</file>
+        <file>icons/spectrum.svg</file>
+        <file>icons/trend.svg</file>
+        <file>icons/clock.svg</file>
+        <file>icons/relative-time.svg</file>
+        <file>icons/sample-index.svg</file>
+        <file>icons/left.svg</file>
+        <file>icons/right.svg</file>
+
+        <file>components/IconButton.qml</file>
+        <file>icons/play.svg</file>
+        <file>icons/stop.svg</file>
+        <file>icons/more.svg</file>
+        <file>icons/wave.svg</file>
+        <file>icons/digital.svg</file>
+        <file>icons/calibrate.svg</file>
+        <file>icons/bell.svg</file>
+        <file>icons/settings.svg</file>
+        <file>icons/fullscreen.svg</file>
+        <file>icons/restore.svg</file>
+        <file>icons/moon.svg</file>
+        <file>icons/language.svg</file>
+        <file>icons/info.svg</file>
+        <file>icons/alert.svg</file>
+        <file>icons/check.svg</file>
+        <file>icons/lock.svg</file>
+        <file>icons/chevron.svg</file>
+
+        <file>components/TouchKeyboard.qml</file>
+        <file>components/TouchButton.qml</file>
+        <file>components/TouchComboBox.qml</file>
+        <file>components/TouchSpinBox.qml</file>
+        <file>components/TouchTextField.qml</file>
+        <file>components/TouchCheckBox.qml</file>
+
+        <file>components/PageNavBar.qml</file>
+        <file>pages/AnalogPage.qml</file>
+        <file>pages/DiPage.qml</file>
+        <file>pages/CalibrationPage.qml</file>
+        <file>pages/AlarmPage.qml</file>
+    </qresource>
+</RCC>
+

@@ -1,0 +1,6 @@
+Makefile*
+release/
+debug/
+.qmake.stash
+
+long-release/

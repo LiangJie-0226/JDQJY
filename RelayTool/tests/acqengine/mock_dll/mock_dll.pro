@@ -1,0 +1,6 @@
+CONFIG -= qt
+TEMPLATE = lib
+TARGET = JY5320Core
+DEFINES += JY5320_EXPORTS
+INCLUDEPATH += ../../../Lib/JY5320/include
+SOURCES += mock_dll.cpp

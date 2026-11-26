@@ -1,0 +1,7 @@
+# Docker 构建上下文（GsDsasTool/）：只带源码与脚本，构建产物/IDE文件不进镜像
+build/
+.qtcreator/
+*.pro.user
+tests/
+Lib/JY5320/bin/
+.git/

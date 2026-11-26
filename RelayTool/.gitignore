@@ -1,0 +1,29 @@
+bin/
+release/
+debug/
+Makefile*
+.qmake.stash
+*.pro.user
+
+.qm/
+*_resource.rc
+
+# UI verification captures, never application assets
+/layout-*.png
+/alarm-*.png
+/calibration-*.png
+/channel-selection-current.png
+/spin-style-*.png
+/status-details-*.png
+/two-point-*.png
+/page-*.png
+/drawer.png
+/keyboard.png
+/data/logs/
+/data/csv/
+/data/alarm.ini
+/data/calibration.ini
+
+# Vendor runtime DLL is an intentional project dependency, not a build output
+!Lib/JY5320/bin/
+!Lib/JY5320/bin/JY5320Core.dll

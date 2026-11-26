@@ -1,0 +1,17 @@
+artifacts/
+
+*.o
+*.moc
+moc_*.cpp
+moc_predefs.h
+qrc_*.cpp
+tst_*.exe
+.qm/
+data/
+
+# qmake-generated launchers and render/diagnostic outputs
+target_wrapper.sh
+object_script.*
+qmake_qmake_qm_files.qrc
+results*.txt
+*.png

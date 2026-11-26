@@ -3,7 +3,7 @@
  * @brief 继电器试验启动流程编排服务。
  *
  * 本服务位于界面与底层设备服务之间，统一执行“校验业务快照、准备程控
- * 各卡槽独立电源、等待各自电压稳定、下发BACP开始命令、等待MCU确认”的
+ * 共享电源、等待公共电压稳定、下发BACP开始命令、等待MCU确认”的
  * 启动状态机。
  * MainWindow和TaskExecuteView只提交高层启动意图，不保存流程中间状态，
  * 也不接触SCPI命令、BACP字节流、应答匹配或超时细节。
@@ -14,6 +14,7 @@
 #include <QObject>
 #include <QHash>
 #include <QList>
+#include <QSet>
 
 #include "model/RelayTestProfile.h"
 #include "protocol/BacpRelayTestCodec.h"
@@ -25,8 +26,8 @@ class RelayTestCommandService;
 /**
  * @brief 三种继电器试验共用的启动流程编排器。
  *
- * 每个卡槽绑定一台独立程控电源。一个批次共享calib_task，但各卡槽的
- * sub_task、电源准备、START_TEST应答和指标记录彼此独立。
+ * 全部卡槽共用一台程控电源和兼容的电压流程；各槽独立控制K0/NMOS，
+ * 保留独立的sub_task、START_TEST应答和指标记录。
  */
 class RelayTestWorkflowService final : public QObject
 {
@@ -37,7 +38,7 @@ public:
      * @brief 构造流程编排服务并建立内部服务信号连接。
      * @param connection TCP设备连接服务，不转移所有权。
      * @param command BACP继电器命令服务，不转移所有权。
-     * @param powerSupplies 按零基卡槽排列的独立程控电源服务，不转移所有权。
+     * @param powerSupplies 仅包含一台公共程控电源的列表，不转移所有权。
      * @param parent Qt父对象。
      */
     explicit RelayTestWorkflowService(DeviceConnectionService *connection,
@@ -64,6 +65,9 @@ public:
 
     /** @brief 重新加载程控电源串口和稳定判定设置。 */
     void reloadPowerSupplySettings();
+
+    /** @brief 停止指定槽；确认板端关断前保留公共输出，停止超时按整组故障处理。 */
+    bool stopTest(int slot);
 
     /** @brief 返回当前是否存在等待程控电源稳定的启动任务。 */
     bool isPreparing() const;
@@ -125,6 +129,7 @@ signals:
     void errorOccurred(const QString &message);
 
 private:
+    friend class SharedPowerWorkflowTest;
     /** @brief 一个卡槽在批次启动期间使用的持久化和协议上下文。 */
     struct PendingStartContext
     {
@@ -133,7 +138,7 @@ private:
         quint8 testMode = 0U;      ///< 1步进、2额定、3老化。
         QString calibTaskId;       ///< 本批次共享的calib_task UUID。
         QString subTaskId;         ///< 本卡槽唯一的sub_task UUID。
-        double targetVoltageV = 0.0; ///< 本卡槽独立程控电源的目标电压，单位V。
+        double targetVoltageV = 0.0; ///< 公共程控电源的目标电压，单位V。
         RelayTestProfile profile;  ///< 下发配置快照所需的完整业务配置。
     };
 
@@ -244,9 +249,33 @@ private:
     /** @brief 运行中电源准备失败后回送 applied=0。 */
     void handlePowerRequestFailed(int slot, const QString &reason);
 
+    /** @brief 统一处理公共电源到压，仅向当前阶段分发。 */
+    void handleSharedVoltageReady(double targetVoltageV, double measuredVoltageV);
+    /** @brief 公共电源故障时停止整组，废弃旧回调并关断公共输出。 */
+    void failSharedPower(const QString &reason);
+    /** @brief 退出一槽；仍有参与槽时不得关闭或取消公共电源。 */
+    bool releasePowerForSlot(int slot);
+    /** @brief 所有步进槽进入采集阶段后统一开始扫描。 */
+    void tryBeginSharedSweep();
+    /** @brief 运行期调压须等全部参与槽请求同一目标，禁止抢占公共电源。 */
+    void tryPrepareSharedRequest();
+    /** @brief 判断同组任务的电压、时序及执行计划是否兼容。 */
+    static bool compatibleProfiles(const RelayTestProfile &a, const RelayTestProfile &b);
+
+    QSet<int> m_powerSlots;                   ///< 尚未确认关断的参与槽。
+    QSet<int> m_sweepReadySlots;              ///< 已进入步进采集阶段的槽。
+    SweepContext m_sharedSweep;              ///< 全组只存在一个升压序列。
+    quint64 m_groupGeneration = 0;           ///< 丢弃前批次及前阶段的延时回调。
+    bool m_sweepStarted = false;
+    bool m_sweepVoltagePending = false;
+    bool m_sharedRequestPreparing = false;
+    bool m_abortingGroup = false;
+    bool m_groupFailed = false;
+    bool m_initialDispatch = false;
+
     DeviceConnectionService *m_connection = nullptr; ///< TCP设备连接服务。
     RelayTestCommandService *m_command = nullptr;     ///< BACP开始命令服务。
-    QList<PowerSupplyService *> m_powerSupplies;       ///< 按卡槽排列的独立电源服务。
+    QList<PowerSupplyService *> m_powerSupplies;       ///< 只保存一个公共电源服务。
     QHash<int, PendingStartContext> m_pendingPowerItems; ///< 正在等待各自电源到压的卡槽。
     quint32 m_nextTaskId = 1U;                         ///< 下一个非零任务号。
     QHash<quint32, PendingStartContext> m_waitingStarts; ///< 已下发、等待ACK的任务。

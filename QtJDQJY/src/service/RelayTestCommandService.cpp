@@ -321,6 +321,13 @@ bool RelayTestCommandService::stopTest(int slot,
                                        quint8 reason,
                                        QString *errorText)
 {
+    // 停止必须撤销尚未完成的启动链，避免综合校验重试在停止之后又发START。
+    const auto validation = m_pendingValidations.constFind(slot);
+    if (validation != m_pendingValidations.cend() && validation->taskId == taskId)
+        m_pendingValidations.remove(slot);
+    const auto start = m_pendingStarts.constFind(slot);
+    if (start != m_pendingStarts.cend() && start->taskId == taskId)
+        m_pendingStarts.remove(slot);
     if (m_connection == nullptr || !m_connection->isConnected(slot)
         || taskId == 0U || reason < 1U || reason > 5U) {
         if (errorText != nullptr)

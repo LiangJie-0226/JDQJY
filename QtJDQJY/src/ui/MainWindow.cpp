@@ -294,12 +294,10 @@ void MainWindow::setupServices()
     /* 连接服务只维护TCP，不承载继电器试验业务状态。 */
     m_connection = new DeviceConnectionService(this);
 
-    /* 底层命令与8台卡槽独立电源由流程服务编排，主窗口不保存中间状态。 */
+    /* 底层命令与公共程控电源由流程服务编排，主窗口不保存中间状态。 */
     auto *relayTestCommand = new RelayTestCommandService(m_connection, this);
     QList<PowerSupplyService *> powerSupplies;
-    powerSupplies.reserve(8);
-    for (int slot = 0; slot < 8; ++slot)
-        powerSupplies.append(new PowerSupplyService(slot, this));
+    powerSupplies.append(new PowerSupplyService(0, this));
     m_testWorkflow = new RelayTestWorkflowService(
         m_connection, relayTestCommand, powerSupplies, this);
     m_templateSvc = new TemplateService(this);

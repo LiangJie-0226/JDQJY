@@ -87,7 +87,7 @@ bool PowerSupplyService::open()
     if (m_serial->isOpen())
         return true;
     if (m_portName.isEmpty()) {
-        emit errorOccurred(tr("卡槽%1程控电源串口未配置").arg(m_slot + 1));
+        emit errorOccurred(tr("共享程控电源串口未配置"));
         return false;
     }
 
@@ -98,8 +98,8 @@ bool PowerSupplyService::open()
     m_serial->setStopBits(QSerialPort::OneStop);
     m_serial->setFlowControl(QSerialPort::NoFlowControl);
     if (!m_serial->open(QIODevice::ReadWrite)) {
-        emit errorOccurred(tr("无法打开卡槽%1程控电源串口 %2：%3")
-                               .arg(m_slot + 1).arg(m_portName, m_serial->errorString()));
+        emit errorOccurred(tr("无法打开共享程控电源串口 %1：%2")
+                               .arg(m_portName, m_serial->errorString()));
         return false;
     }
 
@@ -128,7 +128,6 @@ bool PowerSupplyService::isOpen() const
 bool PowerSupplyService::prepareVoltage(double targetVoltageV)
 {
     cancelPreparation();
-    reloadSettings();
     if (targetVoltageV < 0.0 || targetVoltageV > 300.0) {
         emit preparationFailed(tr("目标电压 %1 V 超出允许范围")
                                    .arg(targetVoltageV, 0, 'f', 3));
@@ -142,8 +141,8 @@ bool PowerSupplyService::prepareVoltage(double targetVoltageV)
     const QString voltageCommand = kSetVoltageTemplate.arg(targetVoltageV, 0, 'f', 3);
     if (!writeCommand(kRemoteCommand)
         || !writeCommand(kClearStatusCommand)
-        || !writeCommand(kOutputOnCommand)
-        || !writeCommand(voltageCommand)) {
+        || !writeCommand(voltageCommand)
+        || !writeCommand(kOutputOnCommand)) {
         emit preparationFailed(tr("程控电源初始化命令发送失败"));
         return false;
     }

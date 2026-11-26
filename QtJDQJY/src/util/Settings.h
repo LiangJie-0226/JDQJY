@@ -63,17 +63,12 @@ public:
     void setDevicePort(int port) { setValue("device/port", port); }
 
     // ===== 程控电源 =====
-    /**
-     * @brief 获取指定卡槽独立程控电源的串口名称。
-     * @param slot 零基卡槽编号，合法范围为0～7。
-     * @return 卡槽专属串口；卡槽1兼容旧版power_supply/portName配置。
-     */
-    QString powerSupplyPortName(int slot) const
+    /** @brief 获取全部卡槽共享电源串口；兼容原卡槽1配置。 */
+    QString powerSupplyPortName(int slot = 0) const
     {
-        const QString legacyPort = value("power_supply/portName", "COM9").toString();
-        const QString defaultPort = slot == 0 ? legacyPort : QString();
-        return value(QString("power_supply/slot%1/portName").arg(slot + 1),
-                     defaultPort).toString();
+        Q_UNUSED(slot);
+        return value("power_supply/portName",
+                     value("power_supply/slot1/portName", "COM9")).toString();
     }
     /** @brief 获取程控电源波特率，默认9600。 */
     int powerSupplyBaudRate() const { return value("power_supply/baudRate", 9600).toInt(); }

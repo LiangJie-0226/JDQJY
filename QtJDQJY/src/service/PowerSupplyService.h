@@ -21,13 +21,13 @@ class PowerSupplyService final : public QObject
 
 public:
     /**
-     * @brief 创建一个卡槽专属电源服务并建立串口、轮询和超时信号连接。
-     * @param slot 零基卡槽编号；一个服务实例只控制该卡槽的一台电源。
+     * @brief 创建公共电源服务并建立串口、轮询和超时信号连接。
+     * @param slot 保留的配置索引，当前共用一台电源，传0。
      * @param parent Qt父对象。
      */
     explicit PowerSupplyService(int slot, QObject *parent = nullptr);
 
-    /** @brief 返回本服务绑定的零基卡槽编号。 */
+    /** @brief 返回本服务保留的配置索引。 */
     int slot() const;
 
     /** @brief 返回当前Windows系统枚举到的串口名称。 */
@@ -107,8 +107,8 @@ private:
     QTimer *m_timeoutTimer = nullptr;      ///< 电压准备总超时定时器。
     QByteArray m_receiveBuffer;            ///< 尚未形成完整行的接收缓存。
 
-    int m_slot = -1;                       ///< 本服务唯一绑定的零基卡槽编号。
-    QString m_portName;                    ///< 本卡槽独立程控电源的串口名。
+    int m_slot = -1;                       ///< 保留的配置索引。
+    QString m_portName;                    ///< 公共程控电源的串口名。
     qint32 m_baudRate = 9600;              ///< 配置的串口波特率。
     double m_voltageToleranceV = 0.05;     ///< 到达目标的允许误差，单位V。
     int m_readyTimeoutMs = 10000;          ///< 等待目标电压的最长时间。

@@ -151,48 +151,24 @@ RelayTestWorkflowService::RelayTestWorkflowService(
                 this, &RelayTestWorkflowService::handleConnectionStateChanged);
     }
 
-    /* 每台电源的无槽位底层信号在此补充槽位身份，避免UI和状态机混淆来源。 */
-    for (PowerSupplyService *powerSupply : std::as_const(m_powerSupplies)) {
-        if (powerSupply == nullptr)
-            continue;
-        const int slot = powerSupply->slot();
-        connect(powerSupply, &PowerSupplyService::measuredVoltageChanged,
-                this, [this, slot](double voltageV) {
-            emit measuredVoltageChanged(slot, voltageV);
+    // 公共电源只连接一次；同一次到压事件不能同时推进启动和扫描。
+    if (m_powerSupplies.size() == 1 && m_powerSupplies.first()) {
+        auto *power = m_powerSupplies.first();
+        connect(power, &PowerSupplyService::measuredVoltageChanged, this,
+                [this](double voltage) {
+            const auto participatingSlots = m_powerSlots;
+            for (int slot : participatingSlots) emit measuredVoltageChanged(slot, voltage);
         });
-        connect(powerSupply, &PowerSupplyService::voltageReady,
-                this, [this, slot](double targetVoltageV, double measuredVoltageV) {
-            handleVoltageReady(slot, targetVoltageV, measuredVoltageV);
-        });
-        connect(powerSupply, &PowerSupplyService::preparationFailed,
-                this, [this, slot](const QString &reason) {
-            handlePowerPreparationFailed(slot, reason);
-        });
-        connect(powerSupply, &PowerSupplyService::voltageReady,
-                this, [this, slot](double targetVoltageV, double measuredVoltageV) {
-            handlePowerRequestReady(slot, targetVoltageV, measuredVoltageV);
-        });
-        connect(powerSupply, &PowerSupplyService::preparationFailed,
-                this, [this, slot](const QString &reason) {
-            handlePowerRequestFailed(slot, reason);
-        });
-        /* 模式1步进扫描状态机同样消费到压/失败事件，各自按槽位哈希过滤。 */
-        connect(powerSupply, &PowerSupplyService::voltageReady,
-                this, [this, slot](double targetVoltageV, double measuredVoltageV) {
-            handleSweepPointReady(slot, targetVoltageV, measuredVoltageV);
-        });
-        connect(powerSupply, &PowerSupplyService::preparationFailed,
-                this, [this, slot](const QString &reason) {
-            handleSweepPointFailed(slot, reason);
-        });
-        connect(powerSupply, &PowerSupplyService::logGenerated,
-                this, [this, slot](const QString &message) {
-            emit logGenerated(QStringLiteral("卡槽%1电源").arg(slot + 1), message);
-        });
-        connect(powerSupply, &PowerSupplyService::errorOccurred,
-                this, [this, slot](const QString &message) {
-            emit logGenerated(QStringLiteral("卡槽%1电源错误").arg(slot + 1), message);
+        connect(power, &PowerSupplyService::voltageReady,
+                this, &RelayTestWorkflowService::handleSharedVoltageReady);
+        connect(power, &PowerSupplyService::preparationFailed,
+                this, &RelayTestWorkflowService::failSharedPower);
+        connect(power, &PowerSupplyService::logGenerated, this,
+                [this](const QString &message) { emit logGenerated(QStringLiteral("共享电源"), message); });
+        connect(power, &PowerSupplyService::errorOccurred, this,
+                [this](const QString &message) {
             emit errorOccurred(message);
+            if (!m_powerSlots.isEmpty()) failSharedPower(message);
         });
     }
 
@@ -318,12 +294,13 @@ bool RelayTestWorkflowService::startBatch(
     const QList<RelayTestProfile> &profiles)
 {
     /* [批次步骤01] 校验批次参数和依赖服务，禁止建立空批次。 */
-    if (m_connection == nullptr || m_command == nullptr || m_powerSupplies.isEmpty()) {
+    if (m_connection == nullptr || m_command == nullptr || (m_powerSupplies.size() != 1 || m_powerSupplies.first() == nullptr)) {
         for (int slot : slotIndices)
             emit testStartFailed(slot, QStringLiteral("试验启动服务尚未完整初始化"));
         return false;
     }
-    if (slotIndices.isEmpty() || slotIndices.size() != profiles.size()) {
+    if (slotIndices.isEmpty() || slotIndices.size() > DeviceConnectionService::kMaxSlots
+        || slotIndices.size() != profiles.size()) {
         emit errorOccurred(QStringLiteral("批次卡槽与配置快照数量不一致"));
         return false;
     }
@@ -336,7 +313,16 @@ bool RelayTestWorkflowService::startBatch(
         return false;
     }
 
-    /* [批次步骤03] 校验每个卡槽、配置和本槽独立程控电源。 */
+    // 电压与时序冲突必须在建库和上电之前拒绝，不能让后到请求覆盖先到目标。
+    for (const auto &profile : profiles) {
+        if (!compatibleProfiles(profiles.first(), profile)) {
+            for (int slot : slotIndices)
+                emit testStartFailed(slot, QStringLiteral("共享电源批次须使用相同模式、电压、时序和执行计划"));
+            return false;
+        }
+    }
+
+    /* [批次步骤03] 校验每个卡槽、配置和公共程控电源。 */
     QList<int> uniqueSlots;
     for (qsizetype index = 0; index < slotIndices.size(); ++index) {
         const int slot = slotIndices.at(index);
@@ -344,7 +330,7 @@ bool RelayTestWorkflowService::startBatch(
         const qint32 targetMv = profile.caseRule.mode == RelayCaseRule::Mode::StepUp
             ? profile.caseRule.startVoltageMv : profile.caseRule.ratedVoltageMv;
         QString reason;
-        if (slot < 0 || uniqueSlots.contains(slot))
+        if (slot < 0 || slot >= DeviceConnectionService::kMaxSlots || uniqueSlots.contains(slot))
             reason = QStringLiteral("批次包含无效或重复卡槽");
         else if (!m_connection->isConnected(slot))
             reason = QStringLiteral("当前工位未连接，无法开始任务");
@@ -352,10 +338,10 @@ bool RelayTestWorkflowService::startBatch(
             reason = QStringLiteral("型号、案例或指标配置快照无效");
         else if (profile.dutSerial.trimmed().isEmpty())
             reason = QStringLiteral("未录入DUT序列号，无法开始任务");
-        else if (targetMv < 0)
-            reason = QStringLiteral("案例中的程控电源目标电压不能为负数");
+        else if (targetMv < 0 || targetMv > 300000)
+            reason = QStringLiteral("案例电压超出0～300V范围");
         else if (powerSupplyForSlot(slot) == nullptr)
-            reason = QStringLiteral("当前卡槽未配置独立程控电源服务");
+            reason = QStringLiteral("未配置唯一的公共程控电源服务");
         if (!reason.isEmpty()) {
             for (int failedSlot : slotIndices)
                 emit testStartFailed(failedSlot, reason);
@@ -434,42 +420,35 @@ bool RelayTestWorkflowService::startBatch(
             emit testStartFailed(slot, QStringLiteral("提交实验批次数据库事务失败"));
         return false;
     }
-    for (const PendingStartContext &item : std::as_const(pendingItems))
+    m_powerSupplies.first()->reloadSettings();
+    ++m_groupGeneration;
+    m_groupFailed = false;
+    m_sweepStarted = false;
+    m_sweepVoltagePending = false;
+    m_sharedRequestPreparing = false;
+    m_sweepReadySlots.clear();
+    m_activeSweeps.clear();
+    m_powerRequests.clear();
+    for (const auto &item : std::as_const(pendingItems)) {
         m_pendingPowerItems.insert(item.slot, item);
-
-    emit statusChanged(
-        QStringLiteral("实验批次%1包含%2个卡槽，各卡槽正在独立准备程控电源")
-            .arg(task.taskNo()).arg(pendingItems.size()));
-    emit logGenerated(
-        QStringLiteral("试验流程"),
-        QStringLiteral("[流程01] 已创建批次%1，共%2个卡槽；开始独立预置程控电源")
-            .arg(task.taskNo()).arg(pendingItems.size()));
-
-    /* [批次步骤05] 并行设置各卡槽独立电源；每槽到压后立即独立下发任务。 */
-    bool anyPreparationStarted = false;
-    for (const PendingStartContext &item : std::as_const(pendingItems)) {
-        PowerSupplyService *powerSupply = powerSupplyForSlot(item.slot);
-        emit logGenerated(
-            QStringLiteral("卡槽%1任务").arg(item.slot + 1),
-            QStringLiteral("任务=%1 | [流程02] 预置程控电源至%2V")
-                .arg(item.taskId)
-                .arg(item.targetVoltageV, 0, 'f', 3));
-        if (powerSupply != nullptr && powerSupply->prepareVoltage(item.targetVoltageV)) {
-            anyPreparationStarted = true;
-            continue;
-        }
-        if (m_pendingPowerItems.contains(item.slot))
-            failPendingPowerItem(item.slot, QStringLiteral("本卡槽程控电源启动失败"));
+        m_powerSlots.insert(item.slot);
     }
-    return anyPreparationStarted;
+    emit statusChanged(QStringLiteral("批次%1：%2个卡槽共享电源，正在统一预置电压")
+                           .arg(task.taskNo()).arg(pendingItems.size()));
+    const double target = pendingItems.first().targetVoltageV;
+    const bool started = m_powerSupplies.first()->prepareVoltage(target);
+    if (!started && !m_powerSlots.isEmpty())
+        failSharedPower(QStringLiteral("共享电源预置失败"));
+    return started && !m_groupFailed;
 }
 
 void RelayTestWorkflowService::reloadPowerSupplySettings()
 {
-    for (PowerSupplyService *powerSupply : std::as_const(m_powerSupplies)) {
-        if (powerSupply != nullptr)
-            powerSupply->reloadSettings();
+    if (!m_powerSlots.isEmpty()) {
+        emit statusChanged(QStringLiteral("共享电源设置将在本批次结束后生效"));
+        return;
     }
+    if (auto *power = powerSupplyForSlot(0)) power->reloadSettings();
 }
 
 bool RelayTestWorkflowService::isPreparing() const
@@ -479,11 +458,8 @@ bool RelayTestWorkflowService::isPreparing() const
 
 PowerSupplyService *RelayTestWorkflowService::powerSupplyForSlot(int slot) const
 {
-    for (PowerSupplyService *powerSupply : m_powerSupplies) {
-        if (powerSupply != nullptr && powerSupply->slot() == slot)
-            return powerSupply;
-    }
-    return nullptr;
+    return slot >= 0 && slot < DeviceConnectionService::kMaxSlots && m_powerSupplies.size() == 1
+        ? m_powerSupplies.first() : nullptr;
 }
 
 void RelayTestWorkflowService::sendPendingStartCommand(int slot)
@@ -497,16 +473,14 @@ void RelayTestWorkflowService::sendPendingStartCommand(int slot)
                               item.profile, &errorText)) {
         SubTaskRepo::markAborted(item.subTaskId);
         CalibTaskRepo::refreshSummary(item.calibTaskId);
-        PowerSupplyService *powerSupply = powerSupplyForSlot(item.slot);
-        const bool outputDisabled = powerSupply != nullptr
-            && powerSupply->disableOutput();
+        const bool outputDisabled = releasePowerForSlot(item.slot);
         emit logGenerated(
             QStringLiteral("卡槽%1任务").arg(item.slot + 1),
-            QStringLiteral("任务=%1 | [流程失败] %2；程控电源输出关闭=%3")
+            QStringLiteral("任务=%1 | [流程失败] %2；公共输出已关闭=%3（存在其他参与槽时保持输出）")
                 .arg(item.taskId)
                 .arg(errorText)
                 .arg(outputDisabled ? QStringLiteral("成功")
-                                    : QStringLiteral("失败或串口未打开")));
+                                    : QStringLiteral("保持输出或关闭失败")));
         emit testStartFailed(item.slot, errorText);
         return;
     }
@@ -524,16 +498,14 @@ void RelayTestWorkflowService::failPendingPowerItem(int slot,
         return;
     SubTaskRepo::markAborted(item.subTaskId);
     CalibTaskRepo::refreshSummary(item.calibTaskId);
-    PowerSupplyService *powerSupply = powerSupplyForSlot(item.slot);
-    const bool outputDisabled = powerSupply != nullptr
-        && powerSupply->disableOutput();
+    const bool outputDisabled = releasePowerForSlot(item.slot);
     emit logGenerated(
         QStringLiteral("卡槽%1任务").arg(item.slot + 1),
-        QStringLiteral("任务=%1 | [流程失败] 电源准备失败：%2；输出关闭=%3")
+        QStringLiteral("任务=%1 | [流程失败] 电源准备失败：%2；公共输出已关闭=%3")
             .arg(item.taskId)
             .arg(reason)
             .arg(outputDisabled ? QStringLiteral("成功")
-                                : QStringLiteral("失败或串口未打开")));
+                                : QStringLiteral("保持输出或关闭失败")));
     emit testStartFailed(item.slot, reason);
     emit statusChanged(QStringLiteral("卡槽%1程控电源准备失败：%2")
                            .arg(slot + 1).arg(reason));
@@ -580,30 +552,9 @@ void RelayTestWorkflowService::handleConnectionStateChanged(int slot,
         return;
     }
 
-    if (m_pendingPowerItems.contains(slot)) {
-        /* 只取消掉线卡槽的电源，不影响同一批次内其他卡槽继续准备和运行。 */
-        PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-        if (powerSupply != nullptr)
-            powerSupply->cancelPreparation();
-        failPendingPowerItem(slot, QStringLiteral("电源准备期间下位机断开连接"));
-    }
-    if (m_activeSweeps.contains(slot)) {
-        /*
-         * 下位机断连后固件自行安全收尾并中止任务，Qt主控扫描无法继续。
-         * 此时批次不再会有指标产出，程控电源应随任务终止立即断开输出，
-         * 不允许停留在扫描高压点等待下一次操作。
-         */
-        clearSweepForSlot(slot);
-        PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-        const bool outputDisabled = powerSupply != nullptr
-            && powerSupply->disableOutput();
-        emit statusChanged(
-            QStringLiteral("工位 #%1 下位机断连，步进扫描已中止，电源输出关闭=%2")
-                .arg(slot + 1)
-                .arg(outputDisabled ? QStringLiteral("成功")
-                                    : QStringLiteral("失败或串口未打开")));
-    }
-    /* 运行中的任务由MCU收到断线事件后安全收尾；Qt保留关联上下文等待重连状态。 */
+    // 失联后无法确认该槽K0已经断开，继续公共调压可能重新给它加压，按整组故障处理。
+    if (m_powerSlots.contains(slot))
+        failSharedPower(QStringLiteral("卡槽%1失联，无法确认支路隔离").arg(slot + 1));
 }
 
 void RelayTestWorkflowService::handleTestStartAccepted(int slot,
@@ -640,9 +591,10 @@ void RelayTestWorkflowService::handleTestStartAccepted(int slot,
             .arg(slot + 1)
             .arg(taskId)
             .arg(testMode));
-    /* 模式1步进扫描由Qt主控：MCU接受任务后立即开始逐点驱动程控电源。 */
+    /* 模式1由Qt主控，接受任务后登记本槽，等整组进入采集阶段再统一调压。 */
     if (accepted.profile.caseRule.mode == RelayCaseRule::Mode::StepUp)
         beginSweep(slot, taskId, accepted.profile.caseRule);
+    tryBeginSharedSweep();
 }
 
 void RelayTestWorkflowService::handleTestStartRejected(
@@ -651,21 +603,26 @@ void RelayTestWorkflowService::handleTestStartRejected(
     quint8 result,
     const QString &reason)
 {
+    const auto waitingItem = m_waitingStarts.constFind(taskId);
+    if (waitingItem == m_waitingStarts.cend() || waitingItem->slot != slot) return;
+    // ACK超时不能证明未启动，先关闭公共输出并停止全组，避免未知槽继续带电。
+    if (result == 0xFFU) {
+        failSharedPower(QStringLiteral("卡槽%1启动结果未知：%2").arg(slot + 1).arg(reason));
+        return;
+    }
     const PendingStartContext rejected = m_waitingStarts.take(taskId);
     if (!rejected.subTaskId.isEmpty()) {
         SubTaskRepo::markAborted(rejected.subTaskId);
         CalibTaskRepo::refreshSummary(rejected.calibTaskId);
     }
-    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-    const bool outputDisabled = powerSupply != nullptr
-        && powerSupply->disableOutput();
+    const bool outputDisabled = releasePowerForSlot(slot);
     emit logGenerated(
         QStringLiteral("卡槽%1任务").arg(slot + 1),
-        QStringLiteral("任务=%1 | [流程失败] %2；程控电源输出关闭=%3")
+        QStringLiteral("任务=%1 | [流程失败] %2；公共输出已关闭=%3（存在其他参与槽时保持输出）")
             .arg(taskId)
             .arg(reason)
             .arg(outputDisabled ? QStringLiteral("成功")
-                                : QStringLiteral("失败或串口未打开")));
+                                : QStringLiteral("保持输出或关闭失败")));
     /* MCU拒绝或应答超时时统一恢复工作台，不让UI解释协议结果码。 */
     emit testStartFailed(slot, reason);
     emit statusChanged(
@@ -692,9 +649,7 @@ void RelayTestWorkflowService::handleStateChanged(
             m_activeTasks.erase(it);
             clearSweepForSlot(slot);
             /* 断线遗留任务在重连确认终止后收尾，同样必须先收任务再断电源。 */
-            PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-            const bool outputDisabled = powerSupply != nullptr
-                && powerSupply->disableOutput();
+            (void)releasePowerForSlot(slot);
             emit testFinished(slot, false, 0, context.profile.requiredMetricMask);
             emit statusChanged(
                 QStringLiteral("工位 #%1 重连后下位机为空闲，原任务%2已安全终止")
@@ -710,6 +665,16 @@ void RelayTestWorkflowService::handleStateChanged(
                           QStringLiteral("忽略未关联任务%1的状态事件")
                               .arg(state.taskId));
         return;
+    }
+    if (active->profile.caseRule.mode == RelayCaseRule::Mode::StepUp) {
+        for (const auto &step : active->profile.workflow.steps) {
+            if (step.code.trimmed().toUpper() == QStringLiteral("LOOP_STEP_VOLTAGE")
+                && step.order == state.stepOrder && state.state == 6U) {
+                m_sweepReadySlots.insert(slot);
+                tryBeginSharedSweep();
+                break;
+            }
+        }
     }
     emit stateChanged(slot, state.state, state.stepOrder,
                       state.cycleIndex, state.progressPermille);
@@ -800,20 +765,19 @@ void RelayTestWorkflowService::handleTestFinished(
     emit testFinished(slot, passed, int(finished.completedCycles),
                       failMetricMask);
     m_activeTasks.erase(active);
+    m_powerRequests.remove(slot);
     /* 任务已终结：无论正常收尾还是故障终止，本槽扫描状态机一并清理。 */
     clearSweepForSlot(slot);
-    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-    const bool outputDisabled = powerSupply != nullptr
-        && powerSupply->disableOutput();
+    const bool outputDisabled = releasePowerForSlot(slot);
     emit logGenerated(
         QStringLiteral("卡槽%1任务").arg(slot + 1),
-        QStringLiteral("任务=%1 | [流程完成] Qt判定=%2，完成轮次=%3，失败位图=0x%4，电源输出关闭=%5")
+        QStringLiteral("任务=%1 | [流程完成] Qt判定=%2，完成轮次=%3，失败位图=0x%4，公共输出已关闭=%5")
             .arg(finished.taskId)
             .arg(passed ? QStringLiteral("通过") : QStringLiteral("不通过"))
             .arg(finished.completedCycles)
             .arg(failMetricMask, 4, 16, QLatin1Char('0'))
             .arg(outputDisabled ? QStringLiteral("成功")
-                                : QStringLiteral("失败或串口未打开")));
+                                : QStringLiteral("保持输出或关闭失败")));
     emit statusChanged(
         QStringLiteral("工位 #%1 任务结束：%2，完成轮次=%3")
             .arg(slot + 1)
@@ -856,30 +820,17 @@ void RelayTestWorkflowService::handlePowerRequest(
     pending.timeoutMs = request.timeoutMs;
     m_powerRequests.insert(slot, pending);
 
-    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-    const double targetVoltageV = double(request.targetVoltageMv) / 1000.0;
-    if (powerSupply == nullptr
-        || !powerSupply->prepareVoltage(targetVoltageV)) {
-        m_powerRequests.remove(slot);
-        QString errorText;
-        (void)m_command->sendPowerApplied(
-            slot, request.taskId, request.requestId,
-            request.targetVoltageMv, 0, 0, &errorText);
-        emit powerAppliedRequired(slot, request.taskId, request.requestId,
-                                  request.targetVoltageMv, request.timeoutMs);
-        emit statusChanged(
-            QStringLiteral("工位 #%1 运行中电源请求启动失败：%2")
-                .arg(slot + 1)
-                .arg(errorText.isEmpty() ? QStringLiteral("电源服务不可用") : errorText));
-        return;
-    }
-
     emit powerAppliedRequired(slot, request.taskId, request.requestId,
                               request.targetVoltageMv, request.timeoutMs);
-    emit statusChanged(
-        QStringLiteral("工位 #%1 正在准备运行中电源 %2 V")
-            .arg(slot + 1)
-            .arg(targetVoltageV, 0, 'f', 3));
+    const quint64 generation = m_groupGeneration;
+    QTimer::singleShot(int(qMin<quint32>(qMax<quint32>(1, request.timeoutMs), 120000U)),
+                       this, [this, slot, taskId = request.taskId, requestId = request.requestId, generation]() {
+        const auto pending = m_powerRequests.constFind(slot);
+        if (generation == m_groupGeneration && pending != m_powerRequests.cend()
+            && pending->taskId == taskId && pending->requestId == requestId)
+            failSharedPower(QStringLiteral("共享电源同步请求超时"));
+    });
+    tryPrepareSharedRequest();
 }
 
 void RelayTestWorkflowService::handleFaultEvent(
@@ -900,6 +851,8 @@ void RelayTestWorkflowService::handleFaultEvent(
             .arg(fault.faultCode, 4, 16, QLatin1Char('0'))
             .arg(fault.state)
             .arg(fault.stepOrder);
+    if (fault.faultCode == 0x0201U || fault.faultCode == 0x0202U)
+        failSharedPower(message);
     emit faultEventOccurred(slot, fault.taskId, fault.faultCode, message);
     emit logGenerated(QStringLiteral("试验故障"), message);
 }
@@ -913,6 +866,7 @@ void RelayTestWorkflowService::handlePowerRequestReady(
     if (request == m_powerRequests.end())
         return;
     const PendingPowerRequest pending = request.value();
+    if (qAbs(double(pending.targetVoltageMv) / 1000.0 - targetVoltageV) > 0.001) return;
     m_powerRequests.erase(request);
 
     const qint32 actualVoltageMv = qint32(measuredVoltageV * 1000.0);
@@ -920,7 +874,7 @@ void RelayTestWorkflowService::handlePowerRequestReady(
     if (!m_command->sendPowerApplied(slot, pending.taskId, pending.requestId,
                                      pending.targetVoltageMv,
                                      actualVoltageMv, 1, &errorText)) {
-        emit statusChanged(
+        failSharedPower(
             QStringLiteral("工位 #%1 电源到位但 POWER_APPLIED 发送失败：%2")
                 .arg(slot + 1).arg(errorText));
         return;
@@ -952,172 +906,239 @@ void RelayTestWorkflowService::handlePowerRequestFailed(int slot,
                             QStringLiteral("运行中电源准备失败：%1").arg(reason));
 }
 
-void RelayTestWorkflowService::beginSweep(int slot,
-                                          quint32 taskId,
-                                          const RelayCaseRule &caseRule)
+void RelayTestWorkflowService::beginSweep(int slot, quint32 taskId, const RelayCaseRule &rule)
 {
-    if (m_activeSweeps.contains(slot)) {
-        emit logGenerated(
-            QStringLiteral("卡槽%1任务").arg(slot + 1),
-            QStringLiteral("任务=%1 | [步进扫描] 本槽已有扫描状态机，忽略重复启动")
-                .arg(taskId));
-        return;
-    }
-
-    /* 升压点表：start起按step递增，末点钳位到max，全程不因吸合提前停止。 */
-    QList<qint32> points;
-    const qint32 startMv = qMax<qint32>(0, caseRule.startVoltageMv);
-    const qint32 maxMv = caseRule.maxVoltageMv;
-    const qint32 stepMv = caseRule.stepVoltageMv;
-    for (qint32 mv = startMv; mv < maxMv; mv += stepMv)
-        points.append(mv);
-    points.append(maxMv);
-
     SweepContext sweep;
     sweep.taskId = taskId;
-    sweep.dwellMs = qMax<quint32>(1U, caseRule.stableTimeMs);
-    sweep.ascentMv = points;
+    sweep.dwellMs = rule.stableTimeMs;
+    for (qint64 mv = rule.startVoltageMv; mv < rule.maxVoltageMv; mv += rule.stepVoltageMv)
+        sweep.ascentMv.append(qint32(mv));
+    sweep.ascentMv.append(rule.maxVoltageMv);
     m_activeSweeps.insert(slot, sweep);
-    emit logGenerated(
-        QStringLiteral("卡槽%1任务").arg(slot + 1),
-        QStringLiteral("任务=%1 | [步进扫描] Qt主控开始：%2 -> %3 mV，步长=%4 mV，"
-                       "共%5点；末点保持电压不变，等指标上送完成后才断电")
-            .arg(taskId)
-            .arg(startMv)
-            .arg(maxMv)
-            .arg(stepMv)
-            .arg(points.size()));
-    emit statusChanged(
-        QStringLiteral("工位 #%1 步进扫描开始：%2~%3 mV / %4 mV × %5 点")
-            .arg(slot + 1).arg(startMv).arg(maxMv).arg(stepMv).arg(points.size()));
-    issueSweepPoint(slot);
+    // 任一板ACK不意味着其余板已闭合K0，须等所有参与槽到达采集步骤。
+    tryBeginSharedSweep();
 }
 
-void RelayTestWorkflowService::issueSweepPoint(int slot)
+void RelayTestWorkflowService::tryBeginSharedSweep()
 {
-    auto sweep = m_activeSweeps.find(slot);
-    if (sweep == m_activeSweeps.end())
-        return;
+    if (m_groupFailed || m_sweepStarted || m_initialDispatch || m_powerSlots.isEmpty()
+        || !m_pendingPowerItems.isEmpty() || !m_waitingStarts.isEmpty()) return;
+    for (int slot : m_powerSlots) {
+        if (!m_activeSweeps.contains(slot) || !m_sweepReadySlots.contains(slot)) return;
+    }
+    m_sweepStarted = true;
+    m_sharedSweep = m_activeSweeps.cbegin().value();
+    issueSweepPoint(-1);
+}
 
-    const double targetV =
-        double(sweep->ascentMv.at(sweep->pointIndex)) / 1000.0;
-    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-    if (powerSupply == nullptr || !powerSupply->prepareVoltage(targetV)) {
-        abortSweep(slot, sweep->taskId,
-                   QStringLiteral("步进扫描点%1 V电源启动失败")
-                       .arg(targetV, 0, 'f', 3));
+void RelayTestWorkflowService::issueSweepPoint(int)
+{
+    if (!m_sweepStarted || m_groupFailed || m_powerSlots.isEmpty()) return;
+    m_sweepVoltagePending = true;
+    const double target = double(m_sharedSweep.ascentMv.at(m_sharedSweep.pointIndex)) / 1000.0;
+    if (!m_powerSupplies.first()->prepareVoltage(target) && !m_groupFailed)
+        failSharedPower(QStringLiteral("共享步进电源设压失败"));
+}
+
+void RelayTestWorkflowService::advanceSweepAfterDwell(int, quint32 serial)
+{
+    if (!m_sweepStarted || m_groupFailed || m_sharedSweep.dwellSerial != serial) return;
+    if (++m_sharedSweep.pointIndex < m_sharedSweep.ascentMv.size()) {
+        issueSweepPoint(-1);
         return;
+    }
+    // 全组只扫一次；末点保持供电，逐槽序列结束后等板端安全收尾。
+    m_sweepStarted = false;
+    const auto sweeps = m_activeSweeps;
+    m_activeSweeps.clear();
+    for (auto it = sweeps.cbegin(); it != sweeps.cend(); ++it) {
+        QString error;
+        if (!m_command->sendStepSequenceEnd(it.key(), it->taskId, m_sharedSweep.lastActualMv, &error)) {
+            failSharedPower(QStringLiteral("步进结束通知发送失败：%1").arg(error));
+            return;
+        }
     }
 }
 
-void RelayTestWorkflowService::advanceSweepAfterDwell(int slot, quint32 dwellSerial)
+void RelayTestWorkflowService::handleSweepPointReady(int, double target, double measured)
 {
-    auto sweep = m_activeSweeps.find(slot);
-    if (sweep == m_activeSweeps.end() || sweep->dwellSerial != dwellSerial)
-        return;
-
-    if (sweep->pointIndex + 1 < sweep->ascentMv.size()) {
-        ++sweep->pointIndex;
-        issueSweepPoint(slot);
-        return;
-    }
-
-    /*
-     * 升压全程结束：末点保持电压不变，发送序列结束通知；固件发布全部
-     * 指标并TEST_FINISHED后，本服务才断开程控电源（见handleTestFinished）。
-     */
-    const quint32 taskId = sweep->taskId;
-    const qint32 lastActualMv = sweep->lastActualMv;
-    m_activeSweeps.erase(sweep);
-    QString errorText;
-    if (!m_command->sendStepSequenceEnd(slot, taskId, lastActualMv, &errorText)) {
-        emit statusChanged(
-            QStringLiteral("工位 #%1 扫描结束通知发送失败：%2")
-                .arg(slot + 1).arg(errorText));
-    }
-    emit logGenerated(
-        QStringLiteral("卡槽%1任务").arg(slot + 1),
-        QStringLiteral("任务=%2 | [步进扫描] 升压全程完成（末点实测%3 mV），"
-                       "保持电压等待固件指标上送，TEST_FINISHED后断电")
-            .arg(taskId).arg(lastActualMv));
-    emit statusChanged(
-        QStringLiteral("工位 #%1 步进扫描完成，等待下位机指标发布")
-            .arg(slot + 1));
-}
-
-void RelayTestWorkflowService::handleSweepPointReady(int slot,
-                                                     double targetVoltageV,
-                                                     double measuredVoltageV)
-{
-    auto sweep = m_activeSweeps.find(slot);
-    if (sweep == m_activeSweeps.end())
-        return;
-
-    const double expectedV =
-        double(sweep->ascentMv.at(sweep->pointIndex)) / 1000.0;
-    if (qAbs(targetVoltageV - expectedV) > 0.001) {
-        /* prepareVoltage每次重置目标，本状态机的到压事件必须匹配当前点。 */
-        return;
-    }
-
-    sweep->lastActualMv = qint32(measuredVoltageV * 1000.0);
-    emit logGenerated(
-        QStringLiteral("电源握手"),
-        QStringLiteral("工位#%1 任务=%2 [步进扫描] 第%3/%4点 目标=%5 V，实测=%6 V，"
-                       "驻留%7 ms后推进")
-            .arg(slot + 1)
-            .arg(sweep->taskId)
-            .arg(sweep->pointIndex + 1)
-            .arg(sweep->ascentMv.size())
-            .arg(targetVoltageV, 0, 'f', 3)
-            .arg(measuredVoltageV, 0, 'f', 3)
-            .arg(sweep->dwellMs));
-
-    /* 驻留stable_time后推进；代号递增用于丢弃过期单发定时器回调。 */
-    const quint32 dwellSerial = ++sweep->dwellSerial;
-    const quint32 dwellMs = sweep->dwellMs;
-    QTimer::singleShot(int(dwellMs), this, [this, slot, dwellSerial]() {
-        advanceSweepAfterDwell(slot, dwellSerial);
+    if (!m_sweepStarted || !m_sweepVoltagePending || m_groupFailed) return;
+    const qint32 expected = m_sharedSweep.ascentMv.at(m_sharedSweep.pointIndex);
+    if (qAbs(target * 1000.0 - expected) > 0.5) return;
+    m_sweepVoltagePending = false;
+    m_sharedSweep.lastActualMv = qRound(measured * 1000.0);
+    const quint32 serial = ++m_sharedSweep.dwellSerial;
+    const quint64 generation = m_groupGeneration;
+    QTimer::singleShot(int(m_sharedSweep.dwellMs), this, [this, serial, generation]() {
+        if (generation == m_groupGeneration) advanceSweepAfterDwell(-1, serial);
     });
 }
 
-void RelayTestWorkflowService::handleSweepPointFailed(int slot, const QString &reason)
+void RelayTestWorkflowService::handleSweepPointFailed(int, const QString &reason)
 {
-    const auto sweep = m_activeSweeps.constFind(slot);
-    if (sweep == m_activeSweeps.cend())
-        return;
-    const quint32 taskId = sweep->taskId;
-    abortSweep(slot, taskId, reason);
+    failSharedPower(reason);
 }
 
-void RelayTestWorkflowService::abortSweep(int slot,
-                                          quint32 taskId,
-                                          const QString &reason)
+void RelayTestWorkflowService::abortSweep(int slot, quint32, const QString &)
 {
-    if (!m_activeSweeps.contains(slot))
-        return;
-    m_activeSweeps.remove(slot);
-    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-    if (powerSupply != nullptr)
-        powerSupply->cancelPreparation();
-    QString errorText;
-    (void)m_command->stopTest(slot, taskId, 1U, &errorText);
-    emit logGenerated(
-        QStringLiteral("卡槽%1任务").arg(slot + 1),
-        QStringLiteral("任务=%2 | [步进扫描] 扫描中止：%3（已发送停止命令%4）")
-            .arg(taskId)
-            .arg(reason)
-            .arg(errorText.isEmpty() ? QStringLiteral("成功") : errorText));
-    emit statusChanged(
-        QStringLiteral("工位 #%1 步进扫描中止：%2").arg(slot + 1).arg(reason));
+    stopTest(slot);
 }
 
 void RelayTestWorkflowService::clearSweepForSlot(int slot)
 {
-    if (!m_activeSweeps.contains(slot))
-        return;
     m_activeSweeps.remove(slot);
-    PowerSupplyService *powerSupply = powerSupplyForSlot(slot);
-    if (powerSupply != nullptr)
-        powerSupply->cancelPreparation();
+    m_sweepReadySlots.remove(slot);
+}
+
+bool RelayTestWorkflowService::compatibleProfiles(const RelayTestProfile &a, const RelayTestProfile &b)
+{
+    const auto &x = a.caseRule; const auto &y = b.caseRule;
+    if (x.mode != y.mode || x.ratedVoltageMv != y.ratedVoltageMv
+        || x.currentLimitUa != y.currentLimitUa || x.stableTimeMs != y.stableTimeMs
+        || x.energizeTimeMs != y.energizeTimeMs || x.deenergizeTimeMs != y.deenergizeTimeMs
+        || x.actionTimeoutMs != y.actionTimeoutMs || x.cycleCount != y.cycleCount
+        || x.cycleDelayMs != y.cycleDelayMs) return false;
+    if (x.mode == RelayCaseRule::Mode::StepUp
+        && (x.startVoltageMv != y.startVoltageMv || x.maxVoltageMv != y.maxVoltageMv
+            || x.stepVoltageMv != y.stepVoltageMv || x.stepVoltageMv <= 0
+            || x.startVoltageMv < 0 || x.maxVoltageMv < x.startVoltageMv
+            || x.maxVoltageMv > 300000 || x.stableTimeMs == 0)) return false;
+    if (a.workflow.steps.size() != b.workflow.steps.size()) return false;
+    for (qsizetype i = 0; i < a.workflow.steps.size(); ++i) {
+        const auto &u = a.workflow.steps.at(i); const auto &v = b.workflow.steps.at(i);
+        if (u.order != v.order || u.code != v.code || u.owner != v.owner
+            || u.state != v.state || u.inCycle != v.inCycle || u.parameters != v.parameters) return false;
+    }
+    return true;
+}
+
+void RelayTestWorkflowService::handleSharedVoltageReady(double target, double measured)
+{
+    if (m_groupFailed) return;
+    if (!m_pendingPowerItems.isEmpty()) {
+        const auto participatingSlots = m_pendingPowerItems.keys();
+        m_initialDispatch = true;
+        for (int slot : participatingSlots) {
+            if (m_groupFailed) break;
+            handleVoltageReady(slot, target, measured);
+        }
+        m_initialDispatch = false;
+        const quint64 generation = m_groupGeneration;
+        QTimer::singleShot(30000, this, [this, generation]() {
+            if (generation == m_groupGeneration && !m_powerSlots.isEmpty()
+                && (!m_waitingStarts.isEmpty()
+                    || (!m_activeSweeps.isEmpty() && !m_sweepStarted)))
+                failSharedPower(QStringLiteral("共享电源组等待板卡就绪超时"));
+        });
+        tryBeginSharedSweep();
+    } else if (m_sweepVoltagePending) {
+        handleSweepPointReady(-1, target, measured);
+    } else if (m_sharedRequestPreparing) {
+        m_sharedRequestPreparing = false;
+        const auto participatingSlots = m_powerRequests.keys();
+        for (int slot : participatingSlots) handlePowerRequestReady(slot, target, measured);
+    }
+}
+
+void RelayTestWorkflowService::tryPrepareSharedRequest()
+{
+    if (m_groupFailed || m_sharedRequestPreparing || m_powerRequests.isEmpty()
+        || m_sweepStarted || !m_activeSweeps.isEmpty()
+        || !m_waitingStarts.isEmpty() || !m_pendingPowerItems.isEmpty()) return;
+    const qint32 target = m_powerRequests.cbegin()->targetVoltageMv;
+    for (int slot : m_powerSlots) {
+        const auto pending = m_powerRequests.constFind(slot);
+        if (pending == m_powerRequests.cend()) return;
+        if (pending->targetVoltageMv != target) {
+            failSharedPower(QStringLiteral("卡槽请求的公共电压不一致"));
+            return;
+        }
+    }
+    m_sharedRequestPreparing = true;
+    if (!m_powerSupplies.first()->prepareVoltage(double(target)/1000.0) && !m_groupFailed)
+        failSharedPower(QStringLiteral("公共电源运行期调压失败"));
+}
+
+bool RelayTestWorkflowService::releasePowerForSlot(int slot)
+{
+    m_powerSlots.remove(slot);
+    m_powerRequests.remove(slot);
+    if (!m_powerSlots.isEmpty()) {
+        const quint64 generation = m_groupGeneration;
+        QTimer::singleShot(0, this, [this, generation]() {
+            if (generation != m_groupGeneration) return;
+            tryBeginSharedSweep();
+            tryPrepareSharedRequest();
+        });
+        return false;
+    }
+    ++m_groupGeneration;
+    m_sweepStarted = false;
+    m_sweepVoltagePending = false;
+    m_sharedRequestPreparing = false;
+    m_activeSweeps.clear();
+    m_sweepReadySlots.clear();
+    if (auto *power = powerSupplyForSlot(slot)) return power->disableOutput();
+    return false;
+}
+
+void RelayTestWorkflowService::failSharedPower(const QString &reason)
+{
+    if (m_abortingGroup || m_powerSlots.isEmpty()) return;
+    m_abortingGroup = true;
+    m_groupFailed = true;
+    ++m_groupGeneration;
+    m_sweepStarted = false;
+    m_sweepVoltagePending = false;
+    m_sharedRequestPreparing = false;
+    const auto preparing = m_pendingPowerItems;
+    const auto waiting = m_waitingStarts;
+    const auto active = m_activeTasks;
+    m_pendingPowerItems.clear(); m_waitingStarts.clear(); m_activeTasks.clear();
+    m_activeSweeps.clear(); m_sweepReadySlots.clear(); m_powerRequests.clear();
+    m_powerSlots.clear();
+    // 先发各支路关断命令；公共故障无需等待失联支路确认，立即关闭公共输出兜底。
+    for (const auto &item : waiting) {
+        QString error; m_command->stopTest(item.slot, item.taskId, 3U, &error);
+    }
+    for (auto it = active.cbegin(); it != active.cend(); ++it) {
+        QString error; m_command->stopTest(it->slot, it.key(), 3U, &error);
+    }
+    const bool disabled = m_powerSupplies.first()->disableOutput();
+    for (const auto &item : preparing) {
+        SubTaskRepo::markAborted(item.subTaskId); CalibTaskRepo::refreshSummary(item.calibTaskId);
+        emit testStartFailed(item.slot, reason);
+    }
+    for (const auto &item : waiting) {
+        SubTaskRepo::markAborted(item.subTaskId); CalibTaskRepo::refreshSummary(item.calibTaskId);
+        emit testStartFailed(item.slot, reason);
+    }
+    for (const auto &item : active) {
+        SubTaskRepo::markAborted(item.subTaskId); CalibTaskRepo::refreshSummary(item.calibTaskId);
+        emit testFinished(item.slot, false, 0, item.profile.requiredMetricMask);
+    }
+    m_abortingGroup = false;
+    emit errorOccurred(QStringLiteral("共享电源组停止：%1；公共输出关断命令%2")
+                           .arg(reason, disabled ? QStringLiteral("已发送") : QStringLiteral("发送失败")));
+}
+
+bool RelayTestWorkflowService::stopTest(int slot)
+{
+    for (auto it = m_activeTasks.cbegin(); it != m_activeTasks.cend(); ++it) {
+        if (it->slot != slot) continue;
+        const quint32 taskId = it.key();
+        QString error;
+        if (!m_command->stopTest(slot, taskId, 1U, &error)) {
+            failSharedPower(QStringLiteral("单槽停止命令发送失败：%1").arg(error));
+            return false;
+        }
+        // 在TEST_FINISHED确认K0/NMOS已断开前仍将该槽保留在公共电源组。
+        const quint64 generation = m_groupGeneration;
+        QTimer::singleShot(5000, this, [this, taskId, generation]() {
+            if (generation == m_groupGeneration && m_activeTasks.contains(taskId))
+                failSharedPower(QStringLiteral("单槽停止未确认，无法确认支路隔离"));
+        });
+        return true;
+    }
+    return false;
 }

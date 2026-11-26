@@ -35,6 +35,10 @@ Settings::Settings()
 {
     // 首次运行时 config/ 可能不存在，提前创建避免 QSettings 写入失败
     QDir().mkpath(QCoreApplication::applicationDirPath() + "/config");
+    // 保留原卡槽1的实际串口，避免设置页以COM9缺省值覆盖已有接线配置。
+    if (!m_settings.contains("power_supply/portName")
+        && m_settings.contains("power_supply/slot1/portName"))
+        m_settings.setValue("power_supply/portName", m_settings.value("power_supply/slot1/portName"));
 }
 
 /**

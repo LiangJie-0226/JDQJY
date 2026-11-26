@@ -14,11 +14,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "D:\\WorkPlace\\2026\\Embedded\\tools\\RmiiTcpServer\\RmiiTcpServer.csproj",
+      "projectUniqueName": "D:\\WorkPlace\\2026\\JDQJY\\App\\JDQJY_V2\\EsJDQJY\\tools\\RmiiTcpServer\\RmiiTcpServer.csproj",
       "projectName": "RmiiTcpServer",
-      "projectPath": "D:\\WorkPlace\\2026\\Embedded\\tools\\RmiiTcpServer\\RmiiTcpServer.csproj",
+      "projectPath": "D:\\WorkPlace\\2026\\JDQJY\\App\\JDQJY_V2\\EsJDQJY\\tools\\RmiiTcpServer\\RmiiTcpServer.csproj",
       "packagesPath": "C:\\Users\\liang\\.nuget\\packages\\",
-      "outputPath": "D:\\WorkPlace\\2026\\Embedded\\tools\\RmiiTcpServer\\obj\\",
+      "outputPath": "D:\\WorkPlace\\2026\\JDQJY\\App\\JDQJY_V2\\EsJDQJY\\tools\\RmiiTcpServer\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
         "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
@@ -33,7 +33,9 @@
       ],
       "sources": {
         "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
-        "https://api.nuget.org/v3/index.json": {}
+        "C:\\SeeSharp\\JYTEK\\SeeSharpTools\\NugetPackage": {},
+        "https://api.nuget.org/v3/index.json": {},
+        "https://nuget.jxinst.com:2443/nuget": {}
       },
       "frameworks": {
         "net9.0": {

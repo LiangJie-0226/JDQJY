@@ -8,6 +8,7 @@
  */
 #include "TemplateService.h"
 #include "persist/Database.h"
+#include "persist/TransactionGuard.h"
 #include "persist/Repository/TemplateCaseLinkRepo.h"
 #include "persist/Repository/TemplateMetricRepo.h"
 #include "persist/Repository/TemplateRepo.h"
@@ -42,6 +43,39 @@ bool TemplateService::updateTemplate(RelayTemplate *t)
     bool ok = TemplateRepo::update(t);
     if (ok) emit templatesChanged();
     return ok;
+}
+
+bool TemplateService::saveConfiguration(RelayTemplate *model, bool creating,
+    const QList<TemplateItemConfig *> &items,
+    const QMap<int, QList<TemplateCaseMetricSelection>> &cases, QString *error)
+{
+    if (!model)
+        return false;
+    const int originalId = model->id();
+    const auto fail = [&](const QString &message) {
+        model->setId(originalId);
+        if (error)
+            *error = message;
+        return false;
+    };
+    TransactionGuard transaction(Database::instance());
+    if (!transaction)
+        return fail(tr("无法开始保存型号配置。"));
+    if (!(creating ? TemplateRepo::insert(model) : TemplateRepo::update(model)))
+        return fail(tr("无法保存型号基本信息。"));
+    const int id = model->id();
+    if (!TemplateMetricRepo::replaceByTemplate(id, items, false))
+        return fail(tr("无法保存测试项目。"));
+    if (!TemplateCaseLinkRepo::replaceCaseIds(id, cases.keys(), false))
+        return fail(tr("无法保存案例关联。"));
+    for (auto it = cases.cbegin(); it != cases.cend(); ++it) {
+        if (!TemplateCaseLinkRepo::replaceMetricSelections(id, it.key(), it.value(), false))
+            return fail(tr("无法保存案例 %1 的测试指标。").arg(it.key()));
+    }
+    if (!transaction.commit())
+        return fail(tr("无法提交型号配置。"));
+    emit templatesChanged();
+    return true;
 }
 
 /**

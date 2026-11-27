@@ -8,21 +8,16 @@
 #ifndef LOGINDIALOG_H
 #define LOGINDIALOG_H
 
-#include <QDialog>
-
-class QLineEdit;
-class QCheckBox;
-class QLabel;
-class QPushButton;
+#include <QQuickView>
 
 /**
  * @class LoginDialog
  * @brief 登录对话框。
  *
  * 显示在主窗口之前，要求用户输入账号密码完成认证。
- * 通过 AuthService 验证，成功则 accept()，关闭则终止应用。
+ * 通过 AuthService 验证，关闭窗口时返回认证结果。
  */
-class LoginDialog : public QDialog
+class LoginDialog : public QQuickView
 {
     Q_OBJECT
 public:
@@ -30,22 +25,17 @@ public:
      * @brief 构造登录对话框：构建 UI、恢复记住的账号并居中屏幕。
      * @param parent 父窗口指针
      */
-    explicit LoginDialog(QWidget *parent = nullptr);
+    explicit LoginDialog(QWindow *parent = nullptr);
 
-protected:
-    /** @brief 首次显示后应用深色标题栏（需窗口已原生化）。 */
-    void showEvent(QShowEvent *e) override;
+    /** @return true 表示认证成功，false 表示取消或界面无法加载。 */
+    bool exec();
 
 private slots:
-    /** @brief 执行登录：调用 AuthService 认证，成功则持久化账号并 accept()。 */
-    void doLogin();
+    /** @brief 执行登录：认证成功后持久化记住的账号并结束本次会话。 */
+    void doLogin(const QString &username, const QString &password, bool remember);
 
 private:
-    QLineEdit   *m_editUsername = nullptr; ///< 账号输入框
-    QLineEdit   *m_editPassword = nullptr; ///< 密码输入框（尾部带显隐切换）
-    QCheckBox   *m_chkRemember  = nullptr; ///< 「记住登录状态」复选框
-    QLabel      *m_labelError   = nullptr; ///< 错误提示标签（默认隐藏）
-    QPushButton *m_btnLogin     = nullptr; ///< 「登录系统」按钮
+    bool m_authenticated = false;
 };
 
 #endif // LOGINDIALOG_H

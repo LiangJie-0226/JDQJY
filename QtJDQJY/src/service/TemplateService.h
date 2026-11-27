@@ -14,6 +14,7 @@
 
 #include <QObject>
 #include <QList>
+#include <QMap>
 #include <QString>
 struct TemplateCaseMetricSelection;
 
@@ -39,6 +40,10 @@ public:
     bool addTemplate(RelayTemplate *t);
     /** @brief 更新型号，成功后发射 templatesChanged。 */
     bool updateTemplate(RelayTemplate *t);
+    /** @brief 原子保存型号与全部子项，失败时返回可显示的错误。 */
+    bool saveConfiguration(RelayTemplate *model, bool creating,
+        const QList<TemplateItemConfig *> &items,
+        const QMap<int, QList<TemplateCaseMetricSelection>> &cases, QString *error);
     /** @brief 删除指定型号，成功后发射 templatesChanged。 */
     bool deleteTemplate(int id, QString *errorText = nullptr);
     /** @brief 按主键取单条型号记录。 */

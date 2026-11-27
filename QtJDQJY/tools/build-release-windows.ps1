@@ -184,11 +184,22 @@ try {
 
 # ── windeployqt ────────────────────────────────────────
 Write-Step 5 "windeployqt（打包 Qt 运行时）..."
+$deployDir = $BUILD_DIR
+if (-not $SkipZip) {
+    # 发布目录独立于开发构建目录，避免把运行库、旧压缩包和验证目录混在一起。
+    $deployDir = Join-Path $BUILD_DIR ("package-" + [guid]::NewGuid().ToString("N"))
+    $caseDir = Join-Path $deployDir "data\testcases"
+    New-Item -ItemType Directory -Path $caseDir -Force | Out-Null
+    Copy-Item -LiteralPath "$BUILD_DIR\RelayTesterHost.exe" -Destination $deployDir -ErrorAction Stop
+    Get-ChildItem -LiteralPath "$PROJECT_ROOT\data\testcases" -Filter "*.xml" -File |
+        Copy-Item -Destination $caseDir -ErrorAction Stop
+}
 & "$ResolvedQtDir\bin\windeployqt.exe" `
     --release --no-translations --compiler-runtime `
-    "$BUILD_DIR\RelayTesterHost.exe" | Out-Null
+    --qmldir "$PROJECT_ROOT\resource\qml" `
+    "$deployDir\RelayTesterHost.exe" | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Fail "windeployqt 失败" }
-Write-OK "Qt 运行时已部署到 $BUILD_DIR"
+Write-OK "Qt 运行时已部署到 $deployDir"
 
 # ── 打包 zip ───────────────────────────────────────────
 if (-not $SkipZip) {
@@ -196,26 +207,24 @@ if (-not $SkipZip) {
     if (Test-Path $ZIP_PATH) { Remove-Item $ZIP_PATH -Force }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $exclude = @('.obj', '.moc', '.rcc', '.ui')
-
     $zip = [System.IO.Compression.ZipFile]::Open($ZIP_PATH, 'Create')
-    Get-ChildItem $BUILD_DIR -Recurse -File | Where-Object {
-        $rel = $_.FullName.Substring($BUILD_DIR.Length + 1)
-        -not ($exclude | Where-Object { $rel.StartsWith($_) })
-    } | ForEach-Object {
-        $entry = "RelayTesterHost/" + $_.FullName.Substring($BUILD_DIR.Length + 1)
-        $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-            $zip, $_.FullName, $entry, 'Optimal')
-    }
+    try {
+        Get-ChildItem -LiteralPath $deployDir -Recurse -File | ForEach-Object {
+            $entry = "RelayTesterHost/" + $_.FullName.Substring($deployDir.Length + 1).Replace('\', '/')
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $_.FullName, $entry, 'Optimal')
+        }
 
-    # 预建便携目录占位
-    $note = [System.Text.Encoding]::UTF8.GetBytes(
-        "此目录由程序自动管理。更新程序时只替换 exe 和 dll，此目录保持不动。`r`n")
-    foreach ($dir in @("data", "logs", "config")) {
-        $e = $zip.CreateEntry("RelayTesterHost\$dir\README.txt")
-        $s = $e.Open(); $s.Write($note, 0, $note.Length); $s.Close()
+        # 预建便携目录占位
+        $note = [System.Text.Encoding]::UTF8.GetBytes(
+            "此目录由程序自动管理。更新程序时只替换 exe 和 dll，此目录保持不动。`r`n")
+        foreach ($dir in @("data", "logs", "config")) {
+            $e = $zip.CreateEntry("RelayTesterHost/$dir/README.txt")
+            $s = $e.Open(); $s.Write($note, 0, $note.Length); $s.Close()
+        }
+    } finally {
+        $zip.Dispose()
     }
-    $zip.Dispose()
 
     $size = [math]::Round((Get-Item $ZIP_PATH).Length / 1MB, 1)
     $hash = (Get-FileHash $ZIP_PATH -Algorithm SHA256).Hash.ToLower()

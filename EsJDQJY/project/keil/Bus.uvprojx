@@ -415,6 +415,11 @@
               <FilePath>..\\..\app\src\app_storage.c</FilePath>
             </File>
             <File>
+              <FileName>app_network_config.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\\..\app\src\app_network_config.c</FilePath>
+            </File>
+            <File>
               <FileName>app_net.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\\..\app\src\app_net.c</FilePath>

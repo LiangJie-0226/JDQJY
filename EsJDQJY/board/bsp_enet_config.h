@@ -47,7 +47,7 @@
 
 /* 本地管理MAC。批量产品应由唯一序列号派生或从生产数据区读取。 */
 #define BSP_ENET_MAC0                           0x02U
-#define BSP_ENET_MAC1                           0x12U
+#define BSP_ENET_MAC1                           0x00U
 #define BSP_ENET_MAC2                           0x34U
 #define BSP_ENET_MAC3                           0x56U
 #define BSP_ENET_MAC4                           0x78U

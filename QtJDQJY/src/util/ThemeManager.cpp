@@ -9,14 +9,15 @@
  *   - 离线部署时也可直接把 qss 丢在 exe 同级 resource/qss/ 下
  */
 #include "ThemeManager.h"
+#include "Settings.h"
 #include "WindowChrome.h"
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QSettings>
-#include <QWidget>
+#include <QPalette>
+#include <QWindow>
 
 /**
  * @brief 获取 ThemeManager 单例（惰性创建，构造函数中初始化主题列表）。
@@ -64,9 +65,29 @@ bool ThemeManager::loadTheme(const QString &themeName)
     qApp->setStyleSheet(QString::fromUtf8(finalQss));
     m_currentTheme = themeName;
     const bool dark = themeName != QStringLiteral("light");
-    const auto windows = QApplication::topLevelWidgets();
-    for (QWidget *window : windows)
-        WindowChrome::applyTitleBar(window, dark);
+    // QML 和原生文件选择器以应用调色板为准，现有 QSS 继续供 Widgets 使用。
+    QPalette palette = QApplication::palette();
+    palette.setColor(QPalette::Window, QColor(dark ? "#0d182c" : "#f5f5f5"));
+    palette.setColor(QPalette::WindowText, QColor(dark ? "#ebf3ff" : "#333333"));
+    palette.setColor(QPalette::Base, QColor(dark ? "#0b1626" : "#ffffff"));
+    palette.setColor(QPalette::AlternateBase, QColor(dark ? "#16253b" : "#edf3f8"));
+    palette.setColor(QPalette::Text, palette.windowText().color());
+    palette.setColor(QPalette::Button, QColor(dark ? "#203d5c" : "#ffffff"));
+    palette.setColor(QPalette::ButtonText, palette.windowText().color());
+    palette.setColor(QPalette::PlaceholderText, QColor(dark ? "#a9bed7" : "#596b7e"));
+    palette.setColor(QPalette::Mid, QColor(dark ? "#304764" : "#cccccc"));
+    palette.setColor(QPalette::Highlight, QColor(dark ? "#55d8ff" : "#1565c0"));
+    palette.setColor(QPalette::HighlightedText, QColor(dark ? "#08111f" : "#ffffff"));
+    palette.setColor(QPalette::Accent, palette.highlight().color());
+    palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(dark ? "#93a6bd" : "#666666"));
+    palette.setColor(QPalette::Disabled, QPalette::Text, palette.color(QPalette::Disabled, QPalette::WindowText));
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, palette.color(QPalette::Disabled, QPalette::WindowText));
+    palette.setColor(QPalette::Disabled, QPalette::Button, QColor(dark ? "#243248" : "#eeeeee"));
+    QApplication::setPalette(palette);
+    for (QWindow *window : QGuiApplication::topLevelWindows()) {
+        if (window->isVisible())
+            WindowChrome::applyTitleBar(window, dark);
+    }
     return true;
 }
 
@@ -129,9 +150,8 @@ QString ThemeManager::themeFilePath(const QString &themeName) const
  */
 void ThemeManager::loadDefaultTheme()
 {
-    const QSettings s;
-    const QString name = s.value(QStringLiteral("system_config/theme"),
-                                 QStringLiteral("dark_industrial")).toString();
+    const QString name = Settings::instance()->value(QStringLiteral("system_config/theme"),
+                                      QStringLiteral("dark_industrial")).toString();
     if (!loadTheme(name))
         loadTheme(QStringLiteral("dark_industrial"));
 }

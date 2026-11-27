@@ -1,0 +1,190 @@
+// 作者 Liangjie，2026-11-26。品牌、导航和账号操作共用紧凑的返回入口和账户操作。
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "common"
+
+Rectangle {
+    id: header
+    property bool touchMode: false
+    property bool settingsAllowed: false
+    property bool homeOpen: true
+    property real topCornerRadius: 0
+    property int currentPage: 0
+    property string accountName: ""
+    property string accountRole: ""
+    property string displayMode: "auto"
+    signal pageRequested(int index)
+    signal homeRequested()
+    signal displayModeRequested(string mode)
+    signal logRequested()
+    signal logoutConfirmed()
+    UiMetrics { id: metrics; touch: header.touchMode }
+
+    component AccountMenuItem: MenuItem {
+        id: entry
+        implicitHeight: entry.enabled ? metrics.navigationHeight : metrics.controlHeight
+        leftPadding: metrics.gap
+        rightPadding: metrics.gap
+        spacing: metrics.gap
+        font.pixelSize: entry.enabled ? metrics.bodySize : metrics.captionSize
+        font.bold: entry.checked
+        palette.windowText: !entry.enabled ? metrics.secondaryText
+                            : entry.checked ? metrics.accent : metrics.text
+        background: IndustrialSurface {
+            touchMode: header.touchMode
+            highlighted: entry.enabled && (entry.highlighted || entry.checked)
+            visible: highlighted
+        }
+    }
+
+    color: metrics.surface
+    topLeftRadius: header.topCornerRadius
+    topRightRadius: header.topCornerRadius
+    gradient: Gradient {
+        orientation: Gradient.Horizontal
+        GradientStop { position: 0; color: header.homeOpen && metrics.dark ? "#102c47" : metrics.surface }
+        GradientStop { position: 1; color: metrics.surface }
+    }
+
+    Canvas {
+        visible: header.homeOpen && metrics.dark && header.width >= 700
+        width: Math.min(330, header.width * 0.31)
+        height: parent.height
+        x: parent.width * 0.44
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            ctx.strokeStyle = "#275572"
+            ctx.fillStyle = "#34708c"
+            ctx.lineWidth = 1
+            for (let i = 0; i < 4; ++i) {
+                const startX = width * (0.05 + i * 0.13)
+                const endX = width * (0.55 + i * 0.095)
+                const startY = height * (0.80 + i * 0.04)
+                const endY = height * (0.27 + i * 0.125)
+                ctx.beginPath()
+                ctx.moveTo(startX, startY)
+                ctx.lineTo(startX + 25, startY)
+                ctx.lineTo(startX + 45, endY)
+                ctx.lineTo(endX, endY)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.arc(endX, endY, 2.4, 0, Math.PI * 2)
+                ctx.fill()
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.bottom: parent.bottom
+        width: parent.width
+        height: 1
+        color: metrics.border
+    }
+    Label {
+        visible: !header.homeOpen
+        anchors.centerIn: parent
+        width: Math.max(0, header.width - 2 * (3 * metrics.gap
+                                               + Math.max(homeButton.width, account.width)))
+        horizontalAlignment: Text.AlignHCenter
+        text: (["实验工作台", "校验报告", "型号管理", "测试案例", "系统设置", "通信日志"][header.currentPage] || "")
+        color: metrics.text
+        font.pixelSize: metrics.titleSize + 3
+        font.bold: true
+        elide: Text.ElideRight
+    }
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: metrics.gap * 2
+        anchors.rightMargin: metrics.gap * 2
+        spacing: metrics.gap
+        IndustrialButton {
+            id: homeButton
+            visible: !header.homeOpen
+            touchMode: header.touchMode
+            text: "返回首页"
+            icon.source: "../icons/nav-home.svg"
+            onClicked: header.homeRequested()
+        }
+        Label {
+            Layout.fillWidth: true
+            text: header.homeOpen ? "继电器智能校验装置" : ""
+            color: metrics.text
+            font.pixelSize: header.homeOpen && header.width >= 720 ? metrics.titleSize + 7 : metrics.titleSize + 3
+            font.bold: true
+            elide: Text.ElideRight
+        }
+        IndustrialButton {
+            id: account
+            touchMode: header.touchMode
+            text: header.accountName || "账号"
+            Accessible.name: text + "，账户与显示设置"
+            icon.source: "../icons/nav-users.svg"
+            onClicked: accountMenu.open()
+            Menu {
+                id: accountMenu
+                popupType: Popup.Window
+                x: account.width - width
+                y: account.height
+                width: 206
+                padding: 5
+                palette.mid: metrics.border
+                background: IndustrialSurface {
+                    touchMode: header.touchMode
+                    color: metrics.surface
+                }
+                AccountMenuItem {
+                    enabled: false
+                    text: header.accountName + " · " + header.accountRole
+                }
+                MenuSeparator {}
+                AccountMenuItem {
+                    text: "通信日志"
+                    onTriggered: header.logRequested()
+                }
+                MenuSeparator {}
+                AccountMenuItem { enabled: false; text: "显示模式" }
+                AccountMenuItem {
+                    text: "自动"
+                    checkable: true
+                    checked: header.displayMode === "auto"
+                    onTriggered: header.displayModeRequested("auto")
+                }
+                AccountMenuItem {
+                    text: "触摸"
+                    checkable: true
+                    checked: header.displayMode === "touch"
+                    onTriggered: header.displayModeRequested("touch")
+                }
+                AccountMenuItem {
+                    text: "桌面"
+                    checkable: true
+                    checked: header.displayMode === "desktop"
+                    onTriggered: header.displayModeRequested("desktop")
+                }
+                MenuSeparator {}
+                AccountMenuItem {
+                    text: "退出登录"
+                    icon.source: "../icons/logout.svg"
+                    onTriggered: logoutDialog.open()
+                }
+            }
+        }
+    }
+    ActionDialog {
+        id: logoutDialog
+        touchMode: header.touchMode
+        popupType: Popup.Window
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(360, parent.width - 24)
+        title: "退出登录"
+        confirmText: "退出登录"
+        contentItem: Label { text: "确定要退出当前登录吗？"; wrapMode: Text.Wrap }
+        onAccepted: header.logoutConfirmed()
+    }
+}

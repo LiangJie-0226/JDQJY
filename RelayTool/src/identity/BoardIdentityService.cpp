@@ -1,6 +1,10 @@
 /** @file BoardIdentityService.cpp @brief 身份连接与回读事务。作者 Liangjie；创建日期：2026-10-29。 */
 #include "BoardIdentityService.h"
 #include <QHostAddress>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSerialPortInfo>
 #include <limits>
 #include <QtEndian>
 
@@ -9,9 +13,181 @@ BoardIdentityService::BoardIdentityService(QObject *parent):QObject(parent)
     m_timeout.setSingleShot(true);
     m_timeout.setInterval(5000);
     connect(&m_server,&QTcpServer::newConnection,this,&BoardIdentityService::acceptConnections);
+    connect(&m_serial, &QSerialPort::readyRead, this, [this] {
+        const auto frames = m_serialCodec.feed(m_serial.readAll());
+        for (const auto &frame : frames)
+            handleNetwork(frame);
+    });
+    connect(&m_serial, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError error) {
+        if (error != QSerialPort::ResourceError || !serialOpen())
+            return;
+        const QString message = m_serial.errorString();
+        closeSerial();
+        fail(tr("串口已断开：%1。写入结果请重连后读取确认。").arg(message));
+    });
     connect(&m_timeout,&QTimer::timeout,this,[this] {
         fail(QStringLiteral("请求超时，结果未知或固件不支持；请重新读取确认"));
     });
+}
+
+QStringList BoardIdentityService::serialPorts() const
+{
+    QStringList ports;
+    for (const auto &port : QSerialPortInfo::availablePorts())
+        ports.append(port.portName());
+    ports.sort();
+    return ports;
+}
+
+void BoardIdentityService::openSerial(const QString &port)
+{
+    if (serialOpen() || listening() || port.isEmpty())
+        return;
+    invalidate();
+    m_serialCodec = {};
+    m_serial.setPortName(port);
+    m_serial.setBaudRate(QSerialPort::Baud115200);
+    m_serial.setDataBits(QSerialPort::Data8);
+    m_serial.setParity(QSerialPort::NoParity);
+    m_serial.setStopBits(QSerialPort::OneStop);
+    m_serial.setFlowControl(QSerialPort::NoFlowControl);
+    if (!m_serial.open(QIODevice::ReadWrite)) {
+        fail(tr("打开串口失败：%1").arg(m_serial.errorString()));
+        return;
+    }
+    m_status = tr("%1 已打开，请读取网络配置").arg(port);
+    emit changed();
+}
+
+void BoardIdentityService::closeSerial()
+{
+    const bool uncertain = m_phase == Writing || m_phase == Verifying;
+    invalidate();
+    if (m_serial.isOpen())
+        m_serial.close();
+    m_serialCodec = {};
+    m_status = uncertain ? tr("已关闭串口，写入结果未知；请重新连接并读取") : tr("串口未打开");
+    emit changed();
+}
+
+void BoardIdentityService::readNetwork()
+{
+    if (!serialOpen() || busy())
+        return;
+    invalidate();
+    m_status = tr("正在读取网络配置…");
+    request(0x42, Reading);
+}
+
+void BoardIdentityService::writeNetwork(const QString &mac, const QString &ipv4,
+                                       const QString &netmask, const QString &gateway, int boardId)
+{
+    if (!serialOpen() || busy() || !m_readValid)
+        return;
+    const QString address = mac.trimmed().toUpper();
+    static const QRegularExpression macPattern(QStringLiteral("^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$"));
+    bool ipOk = false, maskOk = false, gatewayOk = false;
+    const quint32 ip = QHostAddress(ipv4.trimmed()).toIPv4Address(&ipOk);
+    const quint32 mask = QHostAddress(netmask.trimmed()).toIPv4Address(&maskOk);
+    const quint32 gatewayIp = QHostAddress(gateway.trimmed()).toIPv4Address(&gatewayOk);
+    const quint32 hostMask = ~mask;
+    const auto hostAddress = [hostMask](quint32 addr) {
+        const auto host = addr & hostMask;
+        return addr > 0 && addr < 0xE0000000U && host > 0 && host < hostMask;
+    };
+    if (!macPattern.match(address).hasMatch() || (address.left(2).toUInt(nullptr, 16) & 1)
+        || address == QStringLiteral("00:00:00:00:00:00")
+        || !ipOk || !maskOk || !gatewayOk || mask == 0 || (hostMask & (hostMask + 1)) != 0
+        || !hostAddress(ip) || (gatewayIp && (!hostAddress(gatewayIp) || gatewayIp == ip
+                                              || (gatewayIp & mask) != (ip & mask)))
+        || boardId < 1 || boardId > 8) {
+        m_status = tr("请检查单播 MAC、IPv4、子网掩码、同网段网关和板号（1–8）。无网关可填 0.0.0.0。");
+        emit changed();
+        return;
+    }
+    m_expected = {{"mac", address}, {"ipv4", QHostAddress(ip).toString()},
+                  {"netmask", QHostAddress(mask).toString()}, {"gateway", QHostAddress(gatewayIp).toString()},
+                  {"boardId", boardId}, {"uid", m_identity.value("uid")},
+                  {"revision", m_identity.value("revision")}, {"version", 1}};
+    m_readValid = false;
+    m_status = tr("正在写入网络配置…");
+    request(0x43, Writing, QJsonDocument(QJsonObject::fromVariantMap(m_expected)).toJson(QJsonDocument::Compact));
+}
+
+// 串口网络配置沿用 BACP 数据帧，负载为版本 1 的 UTF-8 JSON 对象。
+void BoardIdentityService::handleNetwork(const BacpBoardIdentityCodec::Frame &frame)
+{
+    if (!serialOpen() || !busy() || frame.channel != 0xff || frame.seq != m_pendingSequence
+        || frame.cmd != m_pendingCommand || frame.parameters != m_pendingToken
+        || frame.protocolType != 0 || frame.workMode != 0
+        || (frame.flags != 2 && frame.flags != 6))
+        return;
+    const auto object = QJsonDocument::fromJson(frame.payload).object();
+    const int result = object.value("result").toInt(-1);
+    if (object.value("version").toInt(-1) == 1 && (frame.flags & 4) && result > 0) {
+        switch (result) {
+        case 2:
+            fail(tr("板卡正在执行试验或维护。请等待结束，再读取配置后写入（错误码 2）。"));
+            break;
+        case 3:
+            fail(tr("板卡未通过请求校验。请重新读取配置，确认板卡身份及网络参数后再试（错误码 3）。"));
+            break;
+        case 4:
+            fail(tr("板卡 Flash 固化失败。请重新读取确认当前保存值（错误码 4）。"));
+            break;
+        case 5:
+            fail(tr("配置修订已变化或达到上限。请重新读取配置并核对修订号（错误码 5）。"));
+            break;
+        default:
+            fail(tr("板卡拒绝请求（错误码 %1）。请重新读取确认。").arg(result));
+            break;
+        }
+        return;
+    }
+    const int revision = object.value("revision").toInt(-1);
+    const int boardId = object.value("boardId").toInt(-1);
+    if ((frame.flags & 4) || object.value("version").toInt(-1) != 1
+        || result != 0 || revision < 0
+        || object.value("uid").toString().isEmpty() || boardId < 1 || boardId > 8) {
+        fail(tr("板卡应答格式不受支持，请重新读取确认。"));
+        return;
+    }
+    const auto values = object.toVariantMap();
+    for (const char *key : {"mac", "ipv4", "netmask", "gateway"}) {
+        if (object.value(key).toString().isEmpty()) {
+            fail(tr("板卡返回的网络配置不完整。"));
+            return;
+        }
+    }
+    if (m_phase == Writing || m_phase == Verifying) {
+        for (const char *key : {"uid", "mac", "ipv4", "netmask", "gateway", "boardId"}) {
+            if (values.value(key).toString() != m_expected.value(key).toString()) {
+                fail(tr("板卡应答与写入配置不一致，请重新读取确认。"));
+                return;
+            }
+        }
+        if (m_phase == Writing) {
+            if (revision <= m_expected.value("revision").toInt()) {
+                fail(tr("板卡未确认新的配置修订，请重新读取。"));
+                return;
+            }
+            m_expected.insert("revision", revision);
+            m_status = tr("正在回读已保存配置…");
+            request(0x42, Verifying);
+            return;
+        }
+        if (revision != m_expected.value("revision").toInt()) {
+            fail(tr("回读修订不一致，请重新读取确认。"));
+            return;
+        }
+    }
+    const bool verified = m_phase == Verifying;
+    invalidate();
+    m_identity = values;
+    m_readValid = true;
+    m_status = verified ? tr("已保存且回读一致，重启板卡后生效") : tr("已读取板卡保存的网络配置");
+    emit changed();
+    emit identityRead();
 }
 
 BoardIdentityService::~BoardIdentityService()
@@ -28,6 +204,7 @@ QVariantList BoardIdentityService::peers() const
         map.insert("id",it.key());
         map.insert("label",QStringLiteral("连接%1 · %2:%3").arg(it.key())
                    .arg(it->socket->peerAddress().toString()).arg(it->socket->peerPort()));
+        map.insert("boardId", it->boardId);
         list.append(map);
     }
     return list;
@@ -46,7 +223,7 @@ void BoardIdentityService::fail(const QString &message)
 
 void BoardIdentityService::startListening(int port)
 {
-    if(listening()) return;
+    if(listening() || serialOpen()) return;
     if(port<1 || port>65535) { fail(QStringLiteral("监听端口须为1～65535")); return; }
     if(!m_server.listen(QHostAddress::AnyIPv4,quint16(port))) {
         fail(QStringLiteral("启动监听失败：%1").arg(m_server.errorString())); return;
@@ -114,7 +291,7 @@ void BoardIdentityService::receive(int id)
 
 void BoardIdentityService::request(quint8 command,Phase phase,const QByteArray &payload)
 {
-    if(!m_peers.contains(m_selected)) { fail(QStringLiteral("请选择在线板卡")); return; }
+    if(!serialOpen() && !m_peers.contains(m_selected)) { fail(QStringLiteral("请选择在线板卡")); return; }
     if(m_transactionToken==std::numeric_limits<quint64>::max()) {
         fail(QStringLiteral("事务标识已耗尽，请重启工具")); return;
     }
@@ -126,7 +303,8 @@ void BoardIdentityService::request(quint8 command,Phase phase,const QByteArray &
     const QByteArray bytes=BacpBoardIdentityCodec::pack(frame);
     m_pendingPeer=m_selected; m_pendingSequence=frame.seq; m_pendingCommand=quint8(command|0x80);
     m_phase=phase;
-    if(m_peers[m_selected].socket->write(bytes)!=bytes.size()) {
+    const qint64 written = serialOpen() ? m_serial.write(bytes) : m_peers[m_selected].socket->write(bytes);
+    if(written!=bytes.size()) {
         fail(QStringLiteral("发送失败，结果未知；请重新读取")); return;
     }
     m_timeout.start(); emit changed();
@@ -134,14 +312,14 @@ void BoardIdentityService::request(quint8 command,Phase phase,const QByteArray &
 
 void BoardIdentityService::readIdentity()
 {
-    if(busy()) return;
+    if(busy() || serialOpen()) return;
     m_readValid=false; m_identity.clear(); m_expected.clear();
     m_status=QStringLiteral("正在读取身份…"); request(0x40,Reading);
 }
 
 void BoardIdentityService::writeIdentity(const QString &sn,const QString &type,const QString &hw,const QString &date)
 {
-    if(busy()) return;
+    if(busy() || serialOpen()) return;
     if(!m_readValid) { fail(QStringLiteral("请先读取当前连接的身份")); return; }
     const QString error=BacpBoardIdentityCodec::validateFields(sn,type,hw,date);
     if(!error.isEmpty()) { m_status=error; emit changed(); emit errorOccurred(error); return; }
@@ -156,7 +334,14 @@ void BoardIdentityService::handle(int id,const BacpBoardIdentityCodec::Frame &fr
     if(!m_peers.contains(id) || frame.channel!=0xff) return;
     if(frame.cmd==0x10 && frame.flags==1 && frame.payload.isEmpty()) {
         auto ack=frame; ack.cmd=0x11; ack.flags=2;
-        m_peers[id].socket->write(BacpBoardIdentityCodec::pack(ack)); return;
+        auto &peer = m_peers[id];
+        peer.socket->write(BacpBoardIdentityCodec::pack(ack));
+        const int boardId = quint8(frame.parameters.at(0));
+        if (boardId >= 1 && boardId <= 8 && peer.boardId != boardId) {
+            peer.boardId = boardId;
+            emit changed();
+        }
+        return;
     }
     if(!busy() || id!=m_pendingPeer || id!=m_selected || frame.seq!=m_pendingSequence
        || frame.cmd!=m_pendingCommand || frame.parameters!=m_pendingToken

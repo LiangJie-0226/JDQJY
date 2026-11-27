@@ -1,0 +1,152 @@
+// 作者 Liangjie，2026-11-26。运行配置按元数据生成表单，保存前统一校验。
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "common"
+
+Rectangle {
+    id: page
+    property bool touchMode: false
+    property var fields: []
+    property var edits: ({})
+    property string feedback: ""
+    property Item focusedInput
+    signal saveRequested(var edits)
+    signal resetRequested()
+    signal themePreview(string theme)
+    signal browseRequested(string key, bool directory, string currentPath)
+    UiMetrics { id: metrics; touch: page.touchMode }
+    KeyboardAvoidance {
+        id: keyboard
+        target: page
+        enabled: page.visible
+        onInsetChanged: Qt.callLater(page.revealInput)
+    }
+    color: metrics.surface
+    onFieldsChanged: edits = ({})
+
+    function sectionIcon(path) {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+                  + '<path d="' + path + '" fill="none" stroke="' + metrics.text
+                  + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        return "data:image/svg+xml," + encodeURIComponent(svg)
+    }
+
+    component ConfigGroup: IndustrialPanel {
+        id: group
+        property var definitions: []
+        touchMode: page.touchMode
+        visible: definitions.length > 0
+        Repeater {
+            model: group.definitions
+            SettingsField {
+                required property var modelData
+                Layout.fillWidth: true
+                definition: modelData
+                touchMode: page.touchMode
+                currentValue: page.edits[definition.key] ?? definition.value
+                onValueEdited: value => page.edit(definition.key, value)
+                onEditorFocused: editor => {
+                    page.focusedInput = editor
+                    Qt.callLater(page.revealInput)
+                }
+                onBrowseRequested: page.browseRequested(definition.key, definition.directory, String(currentValue ?? ""))
+            }
+        }
+    }
+
+    function revealInput() {
+        if (page.visible && focusedInput?.activeFocus)
+            keyboard.reveal(focusedInput, list.contentItem as Flickable)
+    }
+
+    function edit(key, value) {
+        edits = Object.assign({}, edits, { [key]: value })
+        feedback = ""
+        if (key === "system_config/theme")
+            themePreview(value)
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: metrics.gap
+        anchors.bottomMargin: metrics.gap + keyboard.inset
+        spacing: metrics.gap
+        ScrollView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            onHeightChanged: Qt.callLater(page.revealInput)
+
+            ColumnLayout {
+                width: list.availableWidth
+                spacing: metrics.gap
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: width >= (page.touchMode ? 960 : 850) ? 2 : 1
+                    columnSpacing: metrics.gap
+                    rowSpacing: metrics.gap
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 1
+                        Layout.alignment: Qt.AlignTop
+                        spacing: metrics.gap
+                        ConfigGroup {
+                            Layout.fillWidth: true
+                            heading: "设备通信"
+                            iconSource: page.sectionIcon("M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4m-6 4v-4h12v4")
+                            definitions: page.fields.filter(entry => entry.group === "设备通信")
+                        }
+                        ConfigGroup {
+                            Layout.fillWidth: true
+                            heading: "报告存储"
+                            iconSource: page.sectionIcon("M3 19V5h6l2 3h9v3M3 19l4-8h15l-4 8z")
+                            definitions: page.fields.filter(entry => entry.key === "system_config/report_output_dir")
+                        }
+                        ConfigGroup {
+                            Layout.fillWidth: true
+                            heading: "应用行为"
+                            iconName: "home-gear.svg"
+                            definitions: page.fields.filter(entry => entry.group === "应用行为"
+                                && entry.key !== "system_config/lockIntervalSeconds")
+                        }
+                    }
+                    ConfigGroup {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 1
+                        Layout.alignment: Qt.AlignTop
+                        heading: "程控电源"
+                        hint: "所有工位共用一台程控电源"
+                        iconSource: page.sectionIcon("M12 3v8M7 6a8 8 0 1 0 10 0")
+                        definitions: page.fields.filter(entry => entry.group === "程控电源")
+                    }
+                }
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: page.feedback
+            color: metrics.secondaryText
+            wrapMode: Text.WrapAnywhere
+        }
+        IndustrialButton {
+            Layout.alignment: Qt.AlignRight
+            touchMode: page.touchMode
+            primary: true
+            text: "保存"
+            icon.source: "../icons/check.svg"
+            Layout.minimumHeight: metrics.controlHeight
+            onClicked: {
+                Qt.inputMethod.hide()
+                page.saveRequested(page.edits)
+            }
+        }
+    }
+}

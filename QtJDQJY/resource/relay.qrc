@@ -6,6 +6,11 @@
         <file>icons/eye-open.svg</file>
         <file>icons/eye-closed.svg</file>
         <file>icons/action-view.svg</file>
+        <file>icons/action-edit.svg</file>
+        <file>icons/home-lab.svg</file>
+        <file>icons/home-layers.svg</file>
+        <file>icons/home-gear.svg</file>
+        <file>icons/home-arrow.svg</file>
         <file>icons/action-export.svg</file>
         <file>icons/action-delete.svg</file>
         <file>icons/check.svg</file>
@@ -16,6 +21,7 @@
         <file>icons/tab-testcase.svg</file>
         <file>icons/tab-system.svg</file>
         <file>icons/nav-config.svg</file>
+        <file>icons/nav-home.svg</file>
         <file>icons/nav-users.svg</file>
         <file>icons/nav-about.svg</file>
     </qresource>

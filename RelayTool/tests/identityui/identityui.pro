@@ -1,5 +1,5 @@
 # 作者 Liangjie；创建日期：2026-10-29。身份弹窗资源与交互验证。
-QT += core gui qml quick quickcontrols2 network testlib
+QT += core gui qml quick quickcontrols2 network serialport testlib
 CONFIG += console testcase c++17
 CONFIG -= debug_and_release
 TARGET = tst_identityui

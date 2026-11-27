@@ -13,6 +13,7 @@
  */
 
 #include "app_net.h"
+#include "app_network_config.h"
 #include "app_task.h"                       /* 网络日志和任务级公共配置。 */
 #include "bus_protocol.h"                   /* BACP心跳帧封装、CRC和流式解析。 */
 #include "bus_relay_test.h"                 /* 继电器测试业务命令和负载定义。 */
@@ -34,9 +35,6 @@
  * 实际部署中每块 GD32H7 物理板应填入各自拨码/配置对应的 1..8，
  * 建议在 app_net_config.h 中按板卡分别定义。
  */
-#ifndef APP_NET_BOARD_ID
-#define APP_NET_BOARD_ID 1U
-#endif
 
 #if (APP_NET_ENABLE_RMII != 0)
 #include "netconf.h"
@@ -720,9 +718,10 @@ static uint8_t app_net_link_init(app_net_link_t *link, tcp_client_port_t port, c
     link->last_logged_state = link->client.state;
     link->last_tcp_enable = (g_app_net_tcp_client_enable != 0U) ? 1U : 0U;
     link->last_reconnect_tick = xTaskGetTickCount() - pdMS_TO_TICKS(APP_NET_TCP_RECONNECT_MS);
+    const uint8_t *local_ip = app_network_config_active()->ip;
     app_net_log("[网络][%s] 初始化成功，本机=%u.%u.%u.%u，服务器=%u.%u.%u.%u:%u\r\n",
                 name,
-                APP_NET_RMII_IP0, APP_NET_RMII_IP1, APP_NET_RMII_IP2, APP_NET_RMII_IP3,
+                local_ip[0], local_ip[1], local_ip[2], local_ip[3],
                 config.remote_ip[0], config.remote_ip[1], config.remote_ip[2], config.remote_ip[3],
                 config.remote_port);
     app_net_log("[网络][%s][TCP] 客户端启动开关=%u（0=关闭，1=启动）\r\n",
@@ -1064,7 +1063,7 @@ static void app_net_poll_heartbeat(app_net_link_t *link)
     header.seq_no = link->heartbeat_seq;
     header.payload_len = 0U;
     /* 板卡 ID 写入 param[0]，供上位机按槽位路由（约定 1..8，1 基）。 */
-    header.param[0] = (uint8_t)APP_NET_BOARD_ID;
+    header.param[0] = app_network_config_active()->board_id;
 
     frame_len = bus_protocol_pack(&header, NULL, frame, (uint16_t)sizeof(frame));
     if((frame_len > 0) &&

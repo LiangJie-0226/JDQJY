@@ -633,6 +633,11 @@ bool RelayWorkstationCard::eventFilter(QObject *watched, QEvent *event)
  * 对卡片本体与状态标签执行 unpolish/polish，使 selected/state/recognized
  * 等动态属性对应的新样式立即生效。
  */
+QString RelayWorkstationCard::statusText() const
+{
+    return m_stateLabel->text();
+}
+
 void RelayWorkstationCard::refreshStyle()
 {
     style()->unpolish(this);
@@ -644,6 +649,7 @@ void RelayWorkstationCard::refreshStyle()
     m_ledLabel->style()->unpolish(m_ledLabel);
     m_ledLabel->style()->polish(m_ledLabel);
     update();
+    emit presentationChanged();
 }
 
 /**

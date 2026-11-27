@@ -126,6 +126,12 @@ static void low_level_init(struct netif *netif)
     netif->hwaddr[3] = BSP_ENET_MAC3;
     netif->hwaddr[4] = BSP_ENET_MAC4;
     netif->hwaddr[5] = BSP_ENET_MAC5;
+    /* RMII 应用传入本次开机生效的 MAC，其他调用保留驱动默认值。 */
+    if(netif->state != NULL) {
+        for(i = 0U; i < ETHARP_HWADDR_LEN; ++i) {
+            netif->hwaddr[i] = ((const uint8_t *)netif->state)[i];
+        }
+    }
 
     /* set netif maximum transfer unit */
     netif->mtu = 1500;

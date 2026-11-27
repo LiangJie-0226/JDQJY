@@ -171,8 +171,10 @@ int main(int argc, char *argv[])
                 QStringLiteral("外键未拒绝孤立子任务")))
         return 14;
 
-    /* 一个卡槽完成时主任务仍应运行；全部卡槽结束后才允许闭合主任务。 */
-    if (!expect(SubTaskRepo::markFinished(subTasks[0].id(), QStringLiteral("PASS"), 2, 0, 0)
+    /* 实际流程收到启动应答后才进入运行状态，测试也要经过同一状态转换。 */
+    if (!expect(SubTaskRepo::markStarted(subTasks[0].id())
+                    && CalibTaskRepo::markRunning(batchTask.id())
+                    && SubTaskRepo::markFinished(subTasks[0].id(), QStringLiteral("PASS"), 2, 0, 0)
                     && CalibTaskRepo::refreshSummary(batchTask.id())
                     && scalarText(database,
                                   QStringLiteral("SELECT status FROM calib_task WHERE calib_task_id='%1'")

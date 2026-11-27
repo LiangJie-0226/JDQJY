@@ -325,6 +325,10 @@ uint8_t app_relay_test_apply_power(uint32_t task_id,
 
 /** @brief 读取当前任务状态快照。 */
 void app_relay_test_get_status(app_relay_test_status_t *status);
+/** @brief 原子占用空闲试验窗口，成功返回 1，忙返回 0。 */
+uint8_t app_relay_test_begin_maintenance(void);
+/** @brief 固化完成后释放试验启动窗口。 */
+void app_relay_test_end_maintenance(void);
 
 /**
  * @brief 从网络任务异步投递三种模式共用的START_TEST请求。

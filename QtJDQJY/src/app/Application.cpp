@@ -7,49 +7,33 @@
 #include "Application.h"
 #include "util/ThemeManager.h"
 #include "util/WindowChrome.h"
-#include <QAbstractButton>
+#include "ui/widget/IndustrialFilePicker.h"
 #include <QIcon>
 #include <QFile>
 #include <QCoreApplication>
-#include <QDialogButtonBox>
 #include <QEvent>
-#include <QWidget>
+#include <QPalette>
+#include <QQuickItem>
+#include <QQuickView>
+#include <QWindow>
+#include <QtQml/qqml.h>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace {
-
-/** @brief 仅替换Qt默认英文标准按钮，不覆盖页面已设置的中文业务文案。 */
-void localizeStandardButtons(QWidget *window)
+QColor quickViewBackground(const QQuickView *view)
 {
-    if (!window)
-        return;
-    const QHash<QString, QString> translations = {
-        {QStringLiteral("OK"), QStringLiteral("确定")},
-        {QStringLiteral("Save"), QStringLiteral("保存")},
-        {QStringLiteral("Cancel"), QStringLiteral("取消")},
-        {QStringLiteral("Close"), QStringLiteral("关闭")},
-        {QStringLiteral("Yes"), QStringLiteral("是")},
-        {QStringLiteral("No"), QStringLiteral("否")},
-        {QStringLiteral("Apply"), QStringLiteral("应用")},
-        {QStringLiteral("Reset"), QStringLiteral("重置")},
-        {QStringLiteral("Open"), QStringLiteral("打开")},
-        {QStringLiteral("Help"), QStringLiteral("帮助")},
-        {QStringLiteral("Retry"), QStringLiteral("重试")},
-        {QStringLiteral("Abort"), QStringLiteral("中止")},
-        {QStringLiteral("Ignore"), QStringLiteral("忽略")}
-    };
-    const auto boxes = window->findChildren<QDialogButtonBox *>();
-    for (QDialogButtonBox *box : boxes) {
-        const auto buttons = box->buttons();
-        for (QAbstractButton *button : buttons) {
-            QString key = button->text();
-            key.remove(QLatin1Char('&'));
-            if (translations.contains(key))
-                button->setText(translations.value(key));
-        }
-    }
+    const auto *page = view->rootObject();
+    const QColor pageColor = page ? page->property("color").value<QColor>() : QColor();
+    return pageColor.isValid() && pageColor.alpha() == 255
+        ? pageColor : QGuiApplication::palette().color(QPalette::Window);
 }
 
-} // namespace
+#ifdef Q_OS_WIN
+constexpr auto firstFramePainted = "_relayFirstFramePainted";
+#endif
+}
 
 /**
  * @brief 构造函数
@@ -64,6 +48,8 @@ Application::Application(int &argc, char **argv)
 {
     setApplicationName("RelayTesterHost");
     setOrganizationName("Relabo");
+    qmlRegisterSingletonType<IndustrialFilePicker>("Relay.Ui", 1, 0, "IndustrialFilePicker",
+        [](QQmlEngine *, QJSEngine *) -> QObject * { return new IndustrialFilePicker; });
 
     // 文件优先加载图标：静态文件可替换，QRC 内嵌作备用
     const QString icoFile = QCoreApplication::applicationDirPath() + "/app.ico";
@@ -73,19 +59,72 @@ Application::Application(int &argc, char **argv)
 
     // Load industrial deep-blue theme by default
     ThemeManager::instance()->loadDefaultTheme();
+#ifdef Q_OS_WIN
+    installNativeEventFilter(this);
+#endif
 }
 
 bool Application::notify(QObject *receiver, QEvent *event)
 {
+    const bool showing = event && event->type() == QEvent::Show;
+    if (showing) {
+        if (auto *view = qobject_cast<QQuickView *>(receiver); view && view->isTopLevel()) {
+            view->setColor(quickViewBackground(view));
+#ifdef Q_OS_WIN
+            if (!view->property(firstFramePainted).isValid()) {
+                view->setProperty(firstFramePainted, false);
+                connect(view, &QQuickWindow::frameSwapped, view, [view] {
+                    view->setProperty(firstFramePainted, true);
+                }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+            }
+#endif
+        }
+    }
     const bool handled = QApplication::notify(receiver, event);
-    if (event && event->type() == QEvent::Show) {
-        auto *widget = qobject_cast<QWidget *>(receiver);
-        if (widget && widget->isWindow()) {
+    if (showing) {
+        auto *window = qobject_cast<QWindow *>(receiver);
+        if (window && window->isTopLevel() && window->type() != Qt::Popup && window->type() != Qt::ToolTip) {
             const bool dark = ThemeManager::instance()->currentTheme()
                               != QStringLiteral("light");
-            WindowChrome::applyTitleBar(widget, dark);
-            localizeStandardButtons(widget);
+            WindowChrome::applyTitleBar(window, dark);
         }
     }
     return handled;
 }
+
+#ifdef Q_OS_WIN
+bool Application::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
+{
+    if (eventType != "windows_generic_MSG" || !message)
+        return false;
+
+    const auto *msg = static_cast<const MSG *>(message);
+    if (msg->message != WM_ERASEBKGND || !msg->wParam)
+        return false;
+
+    for (QWindow *window : topLevelWindows()) {
+        auto *view = qobject_cast<QQuickView *>(window);
+        if (!view || !view->handle() || reinterpret_cast<HWND>(view->winId()) != msg->hwnd)
+            continue;
+        if (view->property(firstFramePainted).toBool())
+            return false;
+
+        // 首帧提交前 Windows 可能先擦除客户区，直接用相同底色填充。
+        RECT clientRect{};
+        if (!GetClientRect(msg->hwnd, &clientRect))
+            return false;
+        const QColor color = quickViewBackground(view);
+        const HBRUSH brush = CreateSolidBrush(RGB(color.red(), color.green(), color.blue()));
+        if (!brush)
+            return false;
+        const bool painted = FillRect(reinterpret_cast<HDC>(msg->wParam), &clientRect, brush) != 0;
+        DeleteObject(brush);
+        if (!painted)
+            return false;
+        if (result)
+            *result = 1;
+        return true;
+    }
+    return false;
+}
+#endif

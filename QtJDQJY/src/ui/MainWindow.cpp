@@ -27,38 +27,14 @@
 #include "service/RelayTestWorkflowService.h"
 #include "util/Logger.h"
 #include "util/Settings.h"
-#include "util/ThemeManager.h"
-#include "util/WindowChrome.h"
 #include "protocol/BacpProtocolFormatter.h"
 
-#include <QHBoxLayout>
-#include <QVBoxLayout>
-#include <QFrame>
-#include <QStatusBar>
-#include <QMessageBox>
-#include <QCloseEvent>
 #include <QTimer>
 #include <QDateTime>
-#include <QPainter>
-#include <QLinearGradient>
-#include <QWidget>
-#include <QButtonGroup>
-#include <QAbstractButton>
+#include <QQuickItem>
+#include "ui/DisplayMode.h"
 #include <QScreen>
 #include <QGuiApplication>
-#include <QFile>
-#include <QMenu>
-#include <QWidgetAction>
-#include <QDialog>
-#include <QPlainTextEdit>
-#include <QFontDatabase>
-#include <QComboBox>
-#include <QLineEdit>
-#include <QTableWidget>
-#include <QHeaderView>
-#include <QTabWidget>
-#include <QAbstractItemView>
-#include <QBrush>
 #include "protocol/BacpHeartbeatCodec.h"
 
 // 顶栏左侧的品牌方块图标（青→蓝→紫渐变 + 圆角 8px）。
@@ -73,26 +49,7 @@ namespace {
  *
  * 将 SVG 内的占位色替换为目标色后渲染，为不同交互状态生成独立 pixmap。
  */
-QIcon makeNavIcon(const QString &path, const QSize &size = QSize(18, 18))
-{
-    auto loadWithColor = [&](const QColor &color) -> QPixmap {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly)) return QPixmap();
-        QByteArray data = f.readAll();
-        const QByteArray hex = color.name(QColor::HexRgb).toUtf8();
-        data.replace("#8ea6c7", hex);
-        data.replace("#7fb8d8", hex);
-        QPixmap pixmap;
-        if (!pixmap.loadFromData(data, "SVG")) return QPixmap();
-        return pixmap.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    };
-    QIcon icon;
-    icon.addPixmap(loadWithColor(QColor("#7fb8d8")), QIcon::Normal, QIcon::Off);
-    icon.addPixmap(loadWithColor(QColor("#45d7ff")), QIcon::Normal, QIcon::On);
-    icon.addPixmap(loadWithColor(QColor("#b8f4ff")), QIcon::Active, QIcon::Off);
-    icon.addPixmap(loadWithColor(QColor("#58e1ff")), QIcon::Active, QIcon::On);
-    return icon;
-}
+
 
 /**
  * @brief 取用户菜单显示名。
@@ -139,65 +96,25 @@ bool canOpenSystemSettings()
  * @param name 用户名，取首字符大写；为空显示 "?"
  * @return 24×24 自绘头像 QIcon
  */
-QIcon makeUserAvatarIcon(const QString &name)
-{
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
 
-    QPainter p(&pixmap);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor("#45d7ff"));
-    p.drawEllipse(QRectF(0.5, 0.5, 23, 23));
-
-    QFont font = p.font();
-    font.setBold(true);
-    font.setPointSize(9);
-    p.setFont(font);
-    p.setPen(QColor("#062033"));
-
-    const QString trimmed = name.trimmed();
-    const QString letter = trimmed.isEmpty()
-        ? QStringLiteral("?")
-        : trimmed.left(1).toUpper();
-    p.drawText(pixmap.rect(), Qt::AlignCenter, letter);
-    return QIcon(pixmap);
-}
 
 /** @brief 顶栏品牌图标：32×32 圆角方块，青色渐变底 + "R" 字母（自绘）。 */
-class BrandMark : public QWidget {
-public:
-    explicit BrandMark(QWidget *parent = nullptr) : QWidget(parent) { setFixedSize(32, 32); }
-protected:
-    /** @brief 绘制渐变圆角底、描边与居中 "R" 字母。 */
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        // 青色渐变背景（UIv3 --accent rgba(69,215,255)）
-        QLinearGradient g(0, 0, 32, 32);
-        g.setColorAt(0, QColor(69, 215, 255, 51));   // rgba(69,215,255,0.20)
-        g.setColorAt(1, QColor(30, 166, 255, 15));   // rgba(30,166,255,0.06)
-        p.setPen(QPen(QColor(69, 215, 255, 66), 1)); // rgba(69,215,255,0.26)
-        p.setBrush(g);
-        p.drawRoundedRect(QRectF(0.5, 0.5, 31, 31), 10, 10);
-        // R 字母
-        p.setPen(QColor("#45d7ff"));
-        QFont f = p.font();
-        f.setPointSize(11);
-        f.setBold(true);
-        p.setFont(f);
-        p.drawText(rect(), Qt::AlignCenter, "R");
-    }
-};
+
 }
 
 /**
  * @brief 构造函数：装配服务与 UI、启动 TCP 服务端并自适应屏幕尺寸。
- * @param parent 父窗口指针
  */
-MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent)
+MainWindow::MainWindow()
 {
+    setResizeMode(QQuickView::SizeRootObjectToView);
+    setInitialProperties({{"touchMode", DisplayMode::touchEnabled()}});
+    setSource(QUrl(QStringLiteral("qrc:/qml/MainPage.qml")));
+    if (!rootObject()) {
+        Logger::error("MainWindow", tr("无法加载主界面。"));
+        return;
+    }
+
     setupServices();
     setupTopBar();
     setupViews();
@@ -205,8 +122,7 @@ MainWindow::MainWindow(QWidget *parent)
     setupStatusBar();
     setupConnections();
 
-    ThemeManager::instance()->loadDefaultTheme();
-    setWindowTitle(tr("继电器智能校验装置"));
+    setTitle(tr("继电器智能校验装置"));
 
     // 10.1寸屏幕适配：根据可用屏幕尺寸自动调整窗口大小
     // Windows 缩放（DPI）已在 main() 中通过 HighDpiScaleFactorRoundingPolicy 处理
@@ -215,30 +131,27 @@ MainWindow::MainWindow(QWidget *parent)
         const int w = avail.width();
         const int h = avail.height();
 
-        // 最小窗口限制：保证导航、表格、图表等核心 UI 不被压扁
-        setMinimumSize(860, 540);
+        // 按逻辑工作区限宽，避免高 DPI 下窗口最小尺寸超过屏幕。
+        setMinimumSize(QSize(qMin(720, qMax(1, w - 24)), qMin(460, qMax(1, h - 48))));
 
         if (w <= 1280 || h <= 800) {
             // 小屏（10.1寸 1280×800 及更低）：直接最大化，充分利用屏幕且不留白边
-            showMaximized();
+            setWindowState(Qt::WindowMaximized);
         } else if (w <= 1440 || h <= 900) {
             // 中屏：窗口 1200×750，居中
             int winW = qMin(1200, w - 40);
             int winH = qMin(750,  h - 40);
             resize(winW, winH);
-            move(avail.center() - QRect(0, 0, winW, winH).center());
+            setPosition(avail.center() - QPoint(winW / 2, winH / 2));
         } else {
             // 大屏：1280×800，居中
             resize(1280, 800);
-            move(avail.center() - QRect(0, 0, 1280, 800).center());
+            setPosition(avail.center() - QPoint(640, 400));
         }
     } else {
-        setMinimumSize(860, 540);
+        setMinimumSize(QSize(720, 460));
         resize(1024, 640); // fallback
     }
-
-    // 默认显示「任务执行」页面（索引 0）
-    switchView(0);
 
     /*
      * 主窗口服务和信号连接建立完成后立即启动TCP服务端。
@@ -253,34 +166,25 @@ MainWindow::MainWindow(QWidget *parent)
             Logger::info("MainWindow", QStringLiteral("TCP服务端已监听 %1").arg(addr));
             appendConnectionLog(QStringLiteral("SERVER"),
                                 QStringLiteral("开始监听 %1，等待客户端连接").arg(addr));
-            statusBar()->showMessage(QStringLiteral("TCP服务端已监听 %1，等待客户端连接").arg(addr), 5000);
         } else {
             Logger::error("MainWindow", QStringLiteral("TCP服务端监听0.0.0.0:%1失败").arg(listenPort));
             appendConnectionLog(QStringLiteral("ERROR"),
                                 QStringLiteral("监听 0.0.0.0:%1 失败，请检查端口占用").arg(listenPort));
-            statusBar()->showMessage(QStringLiteral("TCP %1端口监听失败，请检查端口占用").arg(listenPort), 5000);
+            showStatusMessage(QStringLiteral("TCP %1端口监听失败，请检查端口占用").arg(listenPort), 5000);
         }
     }
 
     // 启动 1 秒定时器，刷新状态栏时钟显示
     auto *clock = new QTimer(this);
-    connect(clock, &QTimer::timeout, this, [this]() {
-        m_sbTime->setText("时间 " + QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
-    });
+    const auto refreshClock = [this] {
+        setStatusField("clockText", "时间 " + QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
+    };
+    refreshClock();
+    connect(clock, &QTimer::timeout, this, refreshClock);
     clock->start(1000);
 }
 
 MainWindow::~MainWindow() = default;
-
-/**
- * @brief 窗口首次显示时应用深色标题栏。
- * @param e 显示事件
- */
-void MainWindow::showEvent(QShowEvent *e)
-{
-    QMainWindow::showEvent(e);
-    WindowChrome::applyDarkTitleBar(this);
-}
 
 /**
  * @brief 初始化业务服务：设备连接、模板/报表/历史/案例/配置解析。
@@ -317,198 +221,83 @@ void MainWindow::setupServices()
  */
 void MainWindow::setupTopBar()
 {
-    m_topBar = new QWidget(this);
-    m_topBar->setObjectName("TopBar");
-    m_topBar->setFixedHeight(56);
+    m_navigation = rootObject()->findChild<QQuickItem *>(QStringLiteral("mainHeader"));
+    if (auto *page = m_navigation) {
+        const auto &user = AuthService::instance()->currentUser();
+        page->setProperty("settingsAllowed", canOpenSystemSettings());
+        page->setProperty("accountName", userMenuName(user));
+        page->setProperty("accountRole", userMenuRole(user));
+        page->setProperty("displayMode", DisplayMode::current());
+        connect(page, SIGNAL(pageRequested(int)), this, SLOT(switchView(int)));
+        connect(page, SIGNAL(logRequested()), this, SLOT(showCommunicationLog()));
+        connect(page, SIGNAL(logoutConfirmed()), this, SLOT(relogin()));
+        connect(page, SIGNAL(displayModeRequested(QString)), this, SLOT(saveDisplayMode(QString)));
+    }
+}
 
-    auto *h = new QHBoxLayout(m_topBar);
-    // 高DPI屏幕的逻辑宽度可能只有约853px，缩小外围间距可为5个导航入口保留空间。
-    h->setContentsMargins(12, 0, 12, 0);
-    h->setSpacing(8);
-
-    // 品牌区：logo-dot + 单行标题
-    auto *mark = new BrandMark(m_topBar);
-    h->addWidget(mark, 0, Qt::AlignVCenter);
-
-    auto *brandTitle = new QLabel("继电器智能校验装置", m_topBar);
-    brandTitle->setObjectName("BrandTitle");
-    h->addWidget(brandTitle, 0, Qt::AlignVCenter);
-
-    h->addSpacing(12);
-
-    // 中央标签菜单（带 SVG 图标，互斥）
-    auto makeTab = [this](const QString &iconPath, const QString &text) {
-        auto *b = new QPushButton(text, m_topBar);
-        b->setObjectName("NavTab");
-        b->setCheckable(true);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setFlat(true);
-        b->setFixedHeight(40);
-        // 禁止布局把末尾导航项压缩到0宽，确保“系统设置”始终可见。
-        b->setMinimumWidth(80);
-        b->setIcon(makeNavIcon(iconPath));
-        b->setIconSize(QSize(18, 18));
-        return b;
-    };
-    m_navTask     = makeTab(":/icons/tab-task.svg",     "实验工作台");
-    m_navReport   = makeTab(":/icons/tab-report.svg",   "校验报告");
-    m_navTemplate = makeTab(":/icons/tab-relay.svg",    "型号管理");
-    m_navTestCase = makeTab(":/icons/tab-testcase.svg", "测试案例");
-    m_navSettings = makeTab(":/icons/tab-system.svg",   "系统设置");
-    m_navSettings->setVisible(canOpenSystemSettings());
-    m_navTask->setChecked(true);
-
-    // 互斥按钮组（点击其他自动取消选中）
-    auto *navGroup = new QButtonGroup(this);
-    navGroup->setExclusive(true);
-    navGroup->addButton(m_navTask,     0);
-    navGroup->addButton(m_navReport,   1);
-    navGroup->addButton(m_navTemplate, 2);
-    navGroup->addButton(m_navTestCase, 3);
-    navGroup->addButton(m_navSettings, 4);
-
-    auto *menu = new QHBoxLayout();
-    menu->setSpacing(6);
-    menu->addWidget(m_navTask);
-    menu->addWidget(m_navReport);
-    menu->addWidget(m_navTemplate);
-    menu->addWidget(m_navTestCase);
-    menu->addWidget(m_navSettings);
-    h->addLayout(menu);
-
-    h->addStretch(1);
-
-    // 右侧用户下拉菜单
-    const auto refreshUserButton = [this]() {
-        const User &user = AuthService::instance()->currentUser();
-        const QString name = userMenuName(user);
-        m_userMenuButton->setText(name + QStringLiteral(" ▾"));
-        m_userMenuButton->setIcon(makeUserAvatarIcon(name));
-    };
-
-    m_userMenuButton = new QPushButton(m_topBar);
-    m_userMenuButton->setObjectName("UserMenuButton");
-    m_userMenuButton->setCursor(Qt::PointingHandCursor);
-    m_userMenuButton->setFlat(true);
-    m_userMenuButton->setFixedHeight(34);
-    // 适度压缩用户区宽度，为高DPI小屏导航栏留出空间。
-    m_userMenuButton->setMinimumWidth(110);
-    m_userMenuButton->setIconSize(QSize(24, 24));
-    refreshUserButton();
-    h->addWidget(m_userMenuButton, 0, Qt::AlignVCenter);
-
-    connect(m_userMenuButton, &QPushButton::clicked, this, [this, refreshUserButton]() {
-        const User &user = AuthService::instance()->currentUser();
-
-        QMenu menu(this);
-        menu.setObjectName("UserMenu");
-        constexpr int userMenuWidth = 164;
-        menu.setFixedWidth(userMenuWidth);
-
-        auto *header = new QWidget(&menu);
-        header->setObjectName("UserMenuHeader");
-        header->setFixedWidth(userMenuWidth);
-        auto *headerLayout = new QVBoxLayout(header);
-        headerLayout->setContentsMargins(14, 11, 14, 9);
-        headerLayout->setSpacing(3);
-
-        auto *nameLabel = new QLabel(userMenuName(user), header);
-        nameLabel->setObjectName("UserMenuName");
-        auto *roleLabel = new QLabel(userMenuRole(user), header);
-        roleLabel->setObjectName("UserMenuRole");
-        headerLayout->addWidget(nameLabel);
-        headerLayout->addWidget(roleLabel);
-
-        auto *headerAction = new QWidgetAction(&menu);
-        headerAction->setDefaultWidget(header);
-        menu.addAction(headerAction);
-        menu.addSeparator();
-
-        bool logoutRequested = false;
-        auto *logoutButton = new QPushButton(QStringLiteral("退出登录"), &menu);
-        logoutButton->setObjectName("UserMenuLogout");
-        logoutButton->setCursor(Qt::PointingHandCursor);
-        logoutButton->setFlat(true);
-        logoutButton->setFixedSize(userMenuWidth, 42);
-        logoutButton->setIcon(QIcon(QStringLiteral(":/icons/logout.svg")));
-        logoutButton->setIconSize(QSize(18, 18));
-
-        auto *logoutAction = new QWidgetAction(&menu);
-        logoutAction->setDefaultWidget(logoutButton);
-        menu.addAction(logoutAction);
-
-        connect(logoutButton, &QPushButton::clicked, &menu, [&menu, &logoutRequested]() {
-            logoutRequested = true;
-            menu.close();
-        });
-
-        const int menuX = m_userMenuButton->width() - userMenuWidth;
-        const QPoint menuPos = m_userMenuButton->mapToGlobal(
-            QPoint(menuX, m_userMenuButton->height() + 8));
-        menu.exec(menuPos);
-        if (!logoutRequested)
-            return;
-
-        if (QMessageBox::question(this, tr("退出登录"), tr("确定要退出当前登录吗？"))
-            != QMessageBox::Yes) {
-            return;
+void MainWindow::saveDisplayMode(const QString &mode)
+{
+    if (mode != QStringLiteral("auto") && mode != QStringLiteral("touch")
+        && mode != QStringLiteral("desktop"))
+        return;
+    Settings::instance()->setValue(QStringLiteral("ui/displayMode"), mode);
+    const bool touch = DisplayMode::touchEnabled();
+    rootObject()->setProperty("touchMode", touch);
+    // 测量详情可能与工作台同时打开，显示密度需要同步更新。
+    for (auto *window : QGuiApplication::topLevelWindows()) {
+        if (window->transientParent() != this)
+            continue;
+        if (auto *view = qobject_cast<QQuickView *>(window)) {
+            if (auto *detail = view->rootObject())
+                detail->setProperty("touchMode", touch);
         }
+    }
+    if (auto *page = m_navigation)
+        page->setProperty("displayMode", mode);
+}
 
-        AuthService::instance()->logout();
-        hide();
-
-        LoginDialog loginDlg(this);
-        if (loginDlg.exec() == QDialog::Accepted) {
-            refreshUserButton();
-            m_navSettings->setVisible(canOpenSystemSettings());
-            if (!canOpenSystemSettings() && m_stack->currentIndex() == 4)
-                switchView(0);
-            show();
-            WindowChrome::applyDarkTitleBar(this);
-        } else {
-            close();
-        }
-    });
-
-    // 导航按钮点击 → 切换堆叠视图
-    connect(navGroup, QOverload<QAbstractButton *, bool>::of(&QButtonGroup::buttonToggled),
-            this, [this, navGroup](QAbstractButton *btn, bool checked) {
-        if (checked) switchView(navGroup->id(btn));
-    });
+void MainWindow::relogin()
+{
+    for (auto *window : QGuiApplication::topLevelWindows()) {
+        if (window->transientParent() == this)
+            window->close();
+    }
+    AuthService::instance()->logout();
+    hide();
+    LoginDialog login(this);
+    if (!login.exec()) {
+        QCoreApplication::quit();
+        return;
+    }
+    if (auto *page = m_navigation) {
+        const auto &user = AuthService::instance()->currentUser();
+        page->setProperty("accountName", userMenuName(user));
+        page->setProperty("accountRole", userMenuRole(user));
+        page->setProperty("settingsAllowed", canOpenSystemSettings());
+    }
+    if (!canOpenSystemSettings() && rootObject()->property("currentPage").toInt() == 4)
+        switchView(0);
+    show();
 }
 
 /**
- * @brief 创建五个功能子视图并装入中央 QStackedWidget。
+ * @brief 创建五个功能子视图并接入统一的 QML 页面栈。
  *
  * 索引约定：0=任务执行 1=校验报告 2=型号管理 3=测试案例 4=系统设置。
  */
 void MainWindow::setupViews()
 {
-    // 创建五个功能子视图，注入所需服务
-    m_taskExec     = new TaskExecuteView(m_profileSvc, m_metricSvc, this);
-    m_history      = new HistoryView(m_historySvc, m_reportSvc,
-                                     m_profileSvc, m_metricSvc, this);
-    m_templateView = new TemplateView(m_templateSvc, this);
-    m_testCaseView = new TestCaseView(m_testCaseSvc, this);
-    m_settingsView = new SettingsView(this);
-
-    // 加入堆叠容器，索引与 switchView() 约定一致：
-    // 0=任务执行  1=校验报告  2=型号管理  3=测试案例  4=系统设置
-    m_stack = new QStackedWidget(this);
-    m_stack->addWidget(m_taskExec);       // 0 — 任务执行
-    m_stack->addWidget(m_history);        // 1 — 校验报告
-    m_stack->addWidget(m_templateView);   // 2 — 型号管理
-    m_stack->addWidget(m_testCaseView);   // 3 — 测试案例
-    m_stack->addWidget(m_settingsView);   // 4 — 系统设置
-
-    // 整体布局：顶栏 + 堆叠视图
-    auto *central = new QWidget(this);
-    auto *cl = new QVBoxLayout(central);
-    cl->setContentsMargins(0, 0, 0, 0);
-    cl->setSpacing(0);
-    cl->addWidget(m_topBar);
-    cl->addWidget(m_stack, 1);
-    setCentralWidget(central);
+    auto *root = rootObject();
+    m_taskExec = new TaskExecuteView(m_profileSvc, m_metricSvc,
+        root->findChild<QQuickItem *>(QStringLiteral("workbenchPage")), this);
+    m_history = new HistoryView(m_historySvc, m_reportSvc, m_profileSvc, m_metricSvc,
+        root->findChild<QQuickItem *>(QStringLiteral("historyPage")), this);
+    m_templateView = new TemplateView(m_templateSvc,
+        root->findChild<QQuickItem *>(QStringLiteral("modelsPage")), this);
+    m_testCaseView = new TestCaseView(m_testCaseSvc,
+        root->findChild<QQuickItem *>(QStringLiteral("testCasesPage")), this);
+    m_settingsView = new SettingsView(
+        root->findChild<QQuickItem *>(QStringLiteral("settingsPage")), this);
 }
 
 /**
@@ -519,159 +308,35 @@ void MainWindow::setupViews()
  */
 void MainWindow::setupStatusBar()
 {
-    auto *sb = statusBar();
-    // 状态栏标签工厂：统一使用 Tech Dark 风格的次要高亮字体
-    auto makeSb = [this](const QString &text) {
-        auto *l = new QLabel(text, this);
-        l->setStyleSheet("color:#8ea6c7; font-family:'JetBrains Mono'; font-size:10px;");
-        return l;
-    };
-    m_sbSession = makeSb("Session #—");
-    m_sbModel   = makeSb("型号 —");
-    m_sbLot     = makeSb("批次 —");
-    m_sbVoltage = makeSb("当前电压 —");
-    m_sbRound   = makeSb("轮次 —");
-    m_sbTime    = makeSb("时间 " + QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
-    sb->addWidget(m_sbSession);
-    sb->addWidget(m_sbModel);
-    sb->addWidget(m_sbLot);
-    sb->addWidget(m_sbVoltage);
-    sb->addWidget(m_sbRound);
-    // 时间标签固定在状态栏最右侧
-    sb->addPermanentWidget(m_sbTime);
+    m_statusView = rootObject()->findChild<QQuickItem *>(QStringLiteral("mainStatus"));
+    m_statusMessageTimer = new QTimer(this);
+    m_statusMessageTimer->setSingleShot(true);
+    connect(m_statusMessageTimer, &QTimer::timeout, this, [this] {
+        setStatusField("message", QString());
+    });
 }
 
-/** @brief 创建不占用主界面布局的TCP通信日志与协议调试悬浮窗口。 */
+void MainWindow::setStatusField(const char *field, const QString &value)
+{
+    if (auto *page = m_statusView)
+        page->setProperty(field, value);
+}
+
+void MainWindow::showStatusMessage(const QString &message, int durationMs)
+{
+    setStatusField("message", message);
+    m_statusMessageTimer->start(durationMs);
+}
+
+/** @brief 将主界面的通信日志连接到现有日志和调试入口。 */
 void MainWindow::setupCommunicationLog()
 {
-    /*
-     * 使用非模态Qt::Tool窗口，不调用addDockWidget，也不加入中央布局。
-     * 因此日志弹窗的显示、移动和关闭都不会压缩实验工作台页面。
-     */
-    m_communicationLogDialog = new QDialog(this, Qt::Tool | Qt::WindowCloseButtonHint);
-    m_communicationLogDialog->setObjectName(QStringLiteral("CommunicationBinaryLogDialog"));
-    m_communicationLogDialog->setWindowTitle(tr("通信日志 · 协议调试"));
-    m_communicationLogDialog->setAttribute(Qt::WA_QuitOnClose, false);
-    m_communicationLogDialog->resize(1120, 680);
+    m_logPage = rootObject()->findChild<QQuickItem *>(QStringLiteral("communicationLogPage"));
+    if (auto *page = m_logPage) {
+        connect(page, SIGNAL(sendRequested(int,QString)), this, SLOT(onDebugSendClicked(int,QString)));
+        connect(page, SIGNAL(clearRequested()), this, SLOT(clearCommunicationLog()));
+    }
 
-    QWidget *panel = new QWidget(m_communicationLogDialog);
-    auto *layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(8, 8, 8, 8);
-    layout->setSpacing(6);
-
-    /* ── 工具行：心跳指示灯 + 按需查看协议说明 + 清空 ── */
-    auto *toolbar = new QHBoxLayout();
-    toolbar->setSpacing(6);
-
-    m_heartbeatLed = new QLabel(panel);
-    m_heartbeatLed->setObjectName(QStringLiteral("HeartbeatLed"));
-    m_heartbeatLed->setProperty("hbState", QStringLiteral("lost"));
-    m_heartbeatLed->setFixedSize(10, 10);
-
-    m_heartbeatText = new QLabel(tr("心跳未建立"), panel);
-    m_heartbeatText->setObjectName(QStringLiteral("HeartbeatText"));
-
-    auto *protocolHelpButton = new QPushButton(tr("协议说明"), panel);
-    protocolHelpButton->setFixedWidth(88);
-    auto *clearButton = new QPushButton(tr("清空"), panel);
-    clearButton->setFixedWidth(72);
-
-    toolbar->addWidget(m_heartbeatLed);
-    toolbar->addWidget(m_heartbeatText);
-    toolbar->addStretch();
-    toolbar->addWidget(protocolHelpButton);
-    toolbar->addWidget(clearButton);
-    layout->addLayout(toolbar);
-
-    /* ── 页签1：报文摘要、字段详情和原始HEX ── */
-    m_communicationTabs = new QTabWidget(panel);
-    auto *protocolPage = new QWidget(m_communicationTabs);
-    auto *protocolLayout = new QVBoxLayout(protocolPage);
-    protocolLayout->setContentsMargins(4, 4, 4, 4);
-    protocolLayout->setSpacing(6);
-
-    m_protocolFrameTable = new QTableWidget(0, 8, protocolPage);
-    m_protocolFrameTable->setHorizontalHeaderLabels(
-        {tr("时间"), tr("方向"), tr("工位"), tr("命令"),
-         tr("模式"), tr("结果"), tr("CRC"), tr("长度")});
-    m_protocolFrameTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_protocolFrameTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_protocolFrameTable->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_protocolFrameTable->setAlternatingRowColors(true);
-    m_protocolFrameTable->verticalHeader()->setVisible(false);
-    m_protocolFrameTable->horizontalHeader()->setStretchLastSection(false);
-    m_protocolFrameTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    m_protocolFrameTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
-    protocolLayout->addWidget(m_protocolFrameTable, 3);
-
-    auto *detailTitle = new QLabel(tr("字段详情（选择上方报文查看）"), protocolPage);
-    detailTitle->setStyleSheet(QStringLiteral("color:#8ea6c7;"));
-    protocolLayout->addWidget(detailTitle);
-
-    m_protocolFieldTable = new QTableWidget(0, 4, protocolPage);
-    m_protocolFieldTable->setHorizontalHeaderLabels(
-        {tr("偏移"), tr("原始字节"), tr("字段"), tr("解析值")});
-    m_protocolFieldTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_protocolFieldTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_protocolFieldTable->verticalHeader()->setVisible(false);
-    m_protocolFieldTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_protocolFieldTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_protocolFieldTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_protocolFieldTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
-    protocolLayout->addWidget(m_protocolFieldTable, 4);
-
-    auto *rawTitle = new QLabel(tr("原始HEX（可选择并复制）"), protocolPage);
-    rawTitle->setStyleSheet(QStringLiteral("color:#8ea6c7;"));
-    protocolLayout->addWidget(rawTitle);
-    m_protocolRawHexEdit = new QPlainTextEdit(protocolPage);
-    m_protocolRawHexEdit->setReadOnly(true);
-    m_protocolRawHexEdit->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    m_protocolRawHexEdit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_protocolRawHexEdit->setMaximumHeight(72);
-    protocolLayout->addWidget(m_protocolRawHexEdit);
-
-    /* ── 页签2：监听、连接、断开和错误等非协议日志 ── */
-    auto *connectionPage = new QWidget(m_communicationTabs);
-    auto *connectionLayout = new QVBoxLayout(connectionPage);
-    connectionLayout->setContentsMargins(4, 4, 4, 4);
-    m_connectionLogEdit = new QPlainTextEdit(connectionPage);
-    m_connectionLogEdit->setReadOnly(true);
-    m_connectionLogEdit->setMaximumBlockCount(1000);
-    m_connectionLogEdit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_connectionLogEdit->setPlaceholderText(tr("等待服务端监听和嵌入式客户端连接……"));
-    connectionLayout->addWidget(m_connectionLogEdit);
-
-    m_communicationTabs->addTab(protocolPage, tr("协议报文"));
-    m_communicationTabs->addTab(connectionPage, tr("连接日志"));
-    layout->addWidget(m_communicationTabs, 1);
-
-    /* ── 协议调试行：槽位 + HEX输入 + 发送 + 快捷指令 ── */
-    auto *debugRow = new QHBoxLayout();
-    debugRow->setSpacing(6);
-
-    auto *slotLabel = new QLabel(tr("工位:"), panel);
-    m_debugSlotCombo = new QComboBox(panel);
-    for (int i = 0; i < 8; ++i)
-        m_debugSlotCombo->addItem(QStringLiteral("工位#%1").arg(i + 1), i);
-    m_debugSlotCombo->setFixedWidth(90);
-
-    m_debugHexInput = new QLineEdit(panel);
-    m_debugHexInput->setObjectName(QStringLiteral("DebugHexInput"));
-    m_debugHexInput->setPlaceholderText(
-        tr("HEX: BA 01 10 00 00 FF 01 00 01 00 00 00 00 00 00 00 00 00 00 00"));
-    m_debugHexInput->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-
-    auto *sendButton = new QPushButton(tr("发送"), panel);
-    sendButton->setObjectName(QStringLiteral("DebugSendButton"));
-    sendButton->setFixedWidth(64);
-
-    debugRow->addWidget(slotLabel);
-    debugRow->addWidget(m_debugSlotCombo);
-    debugRow->addWidget(m_debugHexInput, 1);
-    debugRow->addWidget(sendButton);
-    layout->addLayout(debugRow);
-
-    /* ── 心跳定时器 ── */
     m_heartbeatTimeout = new QTimer(this);
     m_heartbeatTimeout->setSingleShot(true);
     m_heartbeatTimeout->setInterval(5000);
@@ -684,66 +349,11 @@ void MainWindow::setupCommunicationLog()
     connect(m_heartbeatFlash, &QTimer::timeout,
             this, &MainWindow::onHeartbeatFlashEnd);
 
-    /* ── 按钮信号 ── */
-    connect(clearButton, &QPushButton::clicked, this, [this]() {
-        m_protocolFrameTable->setRowCount(0);
-        m_protocolFieldTable->setRowCount(0);
-        m_protocolRawHexEdit->clear();
-        m_connectionLogEdit->clear();
-    });
-    connect(protocolHelpButton, &QPushButton::clicked, this, [this]() {
-        QMessageBox::information(
-            m_communicationLogDialog,
-            tr("BACP V1 协议说明"),
-            tr("通用帧结构（多字节字段为小端序）：\n\n"
-               "BA同步字 | 版本 | 命令 | 从机ID(2B) | 通道 | 标志 | 序号 | "
-               "参数(8B) | 载荷长度(2B) | 载荷 | CRC16/MODBUS(2B)\n\n"
-               "标志 bit0：要求应答；bit1：当前为应答帧。\n"
-               "命令 0x10/0x11：心跳请求/应答。\n"
-               "命令 0x22/0xA2：开始试验请求/应答。\n"
-               "测试模式 1：步进升降压；2：24V额定综合；3：24V老化。"));
-    });
-    connect(sendButton, &QPushButton::clicked,
-            this, &MainWindow::onDebugSendClicked);
-    connect(m_debugHexInput, &QLineEdit::returnPressed,
-            this, &MainWindow::onDebugSendClicked);
-    connect(m_protocolFrameTable, &QTableWidget::currentCellChanged,
-            this, [this](int currentRow, int, int, int) {
-        m_protocolFieldTable->setRowCount(0);
-        m_protocolRawHexEdit->clear();
-        if (currentRow < 0 || m_protocolFrameTable->item(currentRow, 0) == nullptr)
-            return;
-        const QByteArray rawFrame = m_protocolFrameTable->item(currentRow, 0)
-                                        ->data(Qt::UserRole).toByteArray();
-        const QList<BacpProtocolFrameInfo> frames = BacpProtocolFormatter::inspect(rawFrame);
-        if (frames.isEmpty())
-            return;
-        const BacpProtocolFrameInfo &frame = frames.first();
-        for (const BacpProtocolFieldInfo &field : frame.fields) {
-            const int row = m_protocolFieldTable->rowCount();
-            m_protocolFieldTable->insertRow(row);
-            m_protocolFieldTable->setItem(row, 0, new QTableWidgetItem(field.offset));
-            m_protocolFieldTable->setItem(row, 1, new QTableWidgetItem(field.rawBytes));
-            m_protocolFieldTable->setItem(row, 2, new QTableWidgetItem(field.fieldName));
-            m_protocolFieldTable->setItem(row, 3, new QTableWidgetItem(field.parsedValue));
-        }
-        m_protocolRawHexEdit->setPlainText(
-            QString::fromLatin1(frame.rawFrame.toHex(' ').toUpper()));
-    });
+}
 
-    auto *dialogLayout = new QVBoxLayout(m_communicationLogDialog);
-    dialogLayout->setContentsMargins(0, 0, 0, 0);
-    dialogLayout->addWidget(panel);
-
-    /* 主窗口进入事件循环后再显示，保证弹窗定位不受主窗口构造阶段尺寸变化影响。 */
-    QTimer::singleShot(0, this, [this]() {
-        if (m_communicationLogDialog == nullptr)
-            return;
-        const QPoint popupPosition = frameGeometry().topLeft() + QPoint(40, 80);
-        m_communicationLogDialog->move(popupPosition);
-        m_communicationLogDialog->show();
-        m_communicationLogDialog->raise();
-    });
+void MainWindow::showCommunicationLog()
+{
+    switchView(5);
 }
 
 /** @brief 将指定工位的通信方向、BACP字段说明和HEX原文写入悬浮日志窗。 */
@@ -751,47 +361,30 @@ void MainWindow::appendCommunicationLog(int slot,
                                         bool sentByServer,
                                         const QByteArray &data)
 {
-    if (m_protocolFrameTable == nullptr || data.isEmpty())
+    auto *page = m_logPage;
+    if (!page || data.isEmpty())
         return;
-
-    const QString workstation = slot >= 0
-        ? QStringLiteral("工位#%1").arg(slot + 1)
-        : QStringLiteral("未识别工位");
-    const QString direction = sentByServer ? QStringLiteral("QT->MCU")
-                                           : QStringLiteral("MCU->QT");
-    const QList<BacpProtocolFrameInfo> frames = BacpProtocolFormatter::inspect(data);
-    for (const BacpProtocolFrameInfo &frame : frames) {
-        const int row = m_protocolFrameTable->rowCount();
-        m_protocolFrameTable->insertRow(row);
-
-        auto *timeItem = new QTableWidgetItem(
-            QDateTime::currentDateTime().toString("hh:mm:ss.zzz"));
-        timeItem->setData(Qt::UserRole, frame.rawFrame);
-        m_protocolFrameTable->setItem(row, 0, timeItem);
-        m_protocolFrameTable->setItem(row, 1, new QTableWidgetItem(direction));
-        m_protocolFrameTable->setItem(row, 2, new QTableWidgetItem(workstation));
-        m_protocolFrameTable->setItem(row, 3, new QTableWidgetItem(frame.commandName));
-        m_protocolFrameTable->setItem(row, 4, new QTableWidgetItem(frame.testMode));
-        m_protocolFrameTable->setItem(row, 5, new QTableWidgetItem(frame.result));
-        auto *crcItem = new QTableWidgetItem(frame.crcStatus);
-        crcItem->setForeground(QBrush(frame.crcStatus == QStringLiteral("正常")
-                                         ? QColor(QStringLiteral("#42d392"))
-                                         : QColor(QStringLiteral("#ff647c"))));
-        m_protocolFrameTable->setItem(row, 6, crcItem);
-        m_protocolFrameTable->setItem(
-            row, 7, new QTableWidgetItem(QStringLiteral("%1 B").arg(frame.rawFrame.size())));
-
-        const QColor directionColor = sentByServer
-            ? QColor(QStringLiteral("#59b8ff"))
-            : QColor(QStringLiteral("#42d392"));
-        m_protocolFrameTable->item(row, 1)->setForeground(QBrush(directionColor));
-    }
-
-    /* 自动选中最新报文，使下方详情立即跟随；用户仍可点击历史行回看。 */
-    if (m_protocolFrameTable->rowCount() > 0) {
-        const int latestRow = m_protocolFrameTable->rowCount() - 1;
-        m_protocolFrameTable->selectRow(latestRow);
-        m_protocolFrameTable->scrollToBottom();
+    const QString station = slot >= 0 ? tr("工位 #%1").arg(slot + 1) : tr("未识别工位");
+    const QString direction = sentByServer ? QStringLiteral("QT → MCU") : QStringLiteral("MCU → QT");
+    const auto frames = BacpProtocolFormatter::inspect(data);
+    for (const auto &frame : frames) {
+        QStringList fields;
+        for (const auto &field : frame.fields) {
+            fields.append(QStringLiteral("%1  %2  %3  %4")
+                .arg(field.offset, field.rawBytes, field.fieldName, field.parsedValue));
+        }
+        const QVariant entry = QVariantMap{
+            {"timestamp", QDateTime::currentDateTime().toString("hh:mm:ss.zzz")},
+            {"direction", direction},
+            {"directionCode", sentByServer ? QStringLiteral("TX") : QStringLiteral("RX")},
+            {"station", station},
+            {"byteCount", frame.rawFrame.size()},
+            {"summary", frame.commandName},
+            {"details", QStringLiteral("%1 · %2 · CRC %3\n%4")
+                .arg(frame.testMode, frame.result, frame.crcStatus, fields.join(QLatin1Char('\n')))},
+            {"hex", QString::fromLatin1(frame.rawFrame.toHex(' ').toUpper())}
+        };
+        QMetaObject::invokeMethod(page, "appendFrame", Q_ARG(QVariant, entry));
     }
 }
 
@@ -799,14 +392,12 @@ void MainWindow::appendCommunicationLog(int slot,
 void MainWindow::appendConnectionLog(const QString &category,
                                      const QString &message)
 {
-    if (m_connectionLogEdit == nullptr || message.isEmpty())
+    auto *page = m_logPage;
+    if (!page || message.isEmpty())
         return;
-
-    m_connectionLogEdit->appendPlainText(
-        QStringLiteral("[%1] %2 | %3")
-            .arg(QDateTime::currentDateTime().toString("hh:mm:ss.zzz"),
-                 category,
-                 message));
+    const QVariant entry = QStringLiteral("[%1] %2 | %3")
+        .arg(QDateTime::currentDateTime().toString("hh:mm:ss.zzz"), category, message);
+    QMetaObject::invokeMethod(page, "appendConnection", Q_ARG(QVariant, entry));
 }
 
 /** @brief 显示嵌入式到Qt方向的原始字节，按槽位区分设备，并刷新心跳指示灯。 */
@@ -818,10 +409,7 @@ void MainWindow::onRawDataReceived(int slot, const QByteArray &data)
 
     /* 收到任何下行数据即视为链路活跃：绿灯闪烁并重启超时检测。 */
     if (!data.isEmpty()) {
-        m_heartbeatLed->setProperty("hbState", QStringLiteral("active"));
-        m_heartbeatLed->style()->unpolish(m_heartbeatLed);
-        m_heartbeatLed->style()->polish(m_heartbeatLed);
-        m_heartbeatText->setText(tr("心跳正常"));
+        setLogHeartbeat(QStringLiteral("active"), tr("心跳正常"));
         m_heartbeatTimeout->start();
         m_heartbeatFlash->start();
     }
@@ -836,24 +424,32 @@ void MainWindow::onRawDataSent(int slot, const QByteArray &data)
 /** @brief 心跳超时（5s无下行数据）：指示灯转灰。 */
 void MainWindow::onHeartbeatTimeout()
 {
-    m_heartbeatLed->setProperty("hbState", QStringLiteral("lost"));
-    m_heartbeatLed->style()->unpolish(m_heartbeatLed);
-    m_heartbeatLed->style()->polish(m_heartbeatLed);
-    m_heartbeatText->setText(tr("心跳超时"));
+    setLogHeartbeat(QStringLiteral("lost"), tr("心跳超时"));
 }
 
-/** @brief 心跳闪烁结束：指示灯从亮绿降为稳绿。 */
 void MainWindow::onHeartbeatFlashEnd()
 {
-    m_heartbeatLed->setProperty("hbState", QStringLiteral("idle"));
-    m_heartbeatLed->style()->unpolish(m_heartbeatLed);
-    m_heartbeatLed->style()->polish(m_heartbeatLed);
+    setLogHeartbeat(QStringLiteral("idle"), tr("心跳正常"));
+}
+
+void MainWindow::setLogHeartbeat(const QString &state, const QString &message)
+{
+    if (auto *page = m_logPage) {
+        page->setProperty("heartbeatState", state);
+        page->setProperty("heartbeatText", message);
+    }
+}
+
+void MainWindow::clearCommunicationLog()
+{
+    if (auto *page = m_logPage)
+        QMetaObject::invokeMethod(page, "clearLogs");
 }
 
 /** @brief 解析HEX输入并向目标槽位发送原始BACP帧。 */
-void MainWindow::onDebugSendClicked()
+void MainWindow::onDebugSendClicked(int slot, const QString &text)
 {
-    const QString hexText = m_debugHexInput->text().trimmed();
+    const QString hexText = text.trimmed();
     if (hexText.isEmpty())
         return;
 
@@ -877,7 +473,8 @@ void MainWindow::onDebugSendClicked()
         frame.append(char(byte));
     }
 
-    const int slot = m_debugSlotCombo->currentData().toInt();
+    if (slot < 0 || slot >= 8 || frame.isEmpty())
+        return;
     if (m_connection != nullptr && m_connection->sendRawData(slot, frame)) {
         appendConnectionLog(tr("调试"), tr("已发送 %1 字节到 slot=%2")
                                 .arg(frame.size()).arg(slot));
@@ -916,12 +513,12 @@ void MainWindow::setupConnections()
     /* 主窗口仅展示流程服务输出的电压和简短状态，不参与状态迁移。 */
     connect(m_testWorkflow, &RelayTestWorkflowService::measuredVoltageChanged,
             this, [this](int slot, double voltageV) {
-        m_sbVoltage->setText(tr("工位%1电压 %2 V")
+        setStatusField("voltageText", tr("工位%1电压 %2 V")
                                  .arg(slot + 1).arg(voltageV, 0, 'f', 3));
     });
     connect(m_testWorkflow, &RelayTestWorkflowService::statusChanged,
             this, [this](const QString &message) {
-        statusBar()->showMessage(message, 5000);
+        showStatusMessage(message, 5000);
     });
     connect(m_testWorkflow, &RelayTestWorkflowService::logGenerated,
             this, [this](const QString &category, const QString &message) {
@@ -946,13 +543,13 @@ void MainWindow::setupConnections()
         Q_UNUSED(testMode);
         m_taskExec->onTestStarted(slot, taskId, calibTaskId, subTaskId);
         const RelayTestProfile &profile = m_taskExec->profileForSlot(slot);
-        m_sbSession->setText(QStringLiteral("任务 #%1").arg(taskId));
-        m_sbModel->setText(QStringLiteral("型号 %1")
+        setStatusField("sessionText", QStringLiteral("任务 #%1").arg(taskId));
+        setStatusField("modelText", QStringLiteral("型号 %1")
                                .arg(profile.templateCode.isEmpty()
                                         ? QStringLiteral("—")
                                         : profile.templateCode));
-        m_sbLot->setText(QStringLiteral("批次 %1").arg(calibTaskId.left(8)));
-        m_sbRound->setText(QStringLiteral("轮次 0/%1")
+        setStatusField("lotText", QStringLiteral("批次 %1").arg(calibTaskId.left(8)));
+        setStatusField("roundText", QStringLiteral("轮次 0/%1")
                                .arg(profile.caseRule.cycleCount));
     });
     /* 任一启动阶段失败时，工作台统一恢复卡片选择和操作状态。 */
@@ -964,7 +561,7 @@ void MainWindow::setupConnections()
         Logger::error(
             "RelayTestWorkflow",
             QStringLiteral("工位%1启动失败：%2").arg(slot + 1).arg(reason));
-        statusBar()->showMessage(
+        showStatusMessage(
             QStringLiteral("工位%1启动失败：%2").arg(slot + 1).arg(reason),
             10000);
         m_taskExec->onTestStartFailed(slot, reason);
@@ -979,7 +576,7 @@ void MainWindow::setupConnections()
                          quint16 progressPermille) {
         m_taskExec->onStateChanged(slot, state, stepOrder,
                                    cycleIndex, progressPermille);
-        m_sbRound->setText(QStringLiteral("轮次 %1 · %2%")
+        setStatusField("roundText", QStringLiteral("轮次 %1 · %2%")
                                .arg(cycleIndex)
                                .arg(double(progressPermille) / 10.0, 0, 'f', 1));
     });
@@ -990,7 +587,7 @@ void MainWindow::setupConnections()
                                quint16 failMetricMask) {
         m_taskExec->onTestFinished(slot, passed, completedCycles, failMetricMask);
         m_history->reload();
-        m_sbRound->setText(QStringLiteral("轮次 %1 · 完成")
+        setStatusField("roundText", QStringLiteral("轮次 %1 · 完成")
                                .arg(completedCycles));
     });
     connect(m_testWorkflow, &RelayTestWorkflowService::powerAppliedRequired,
@@ -1011,7 +608,7 @@ void MainWindow::setupConnections()
     connect(m_testWorkflow, &RelayTestWorkflowService::faultEventOccurred,
             this, [this](int, quint32, quint16, const QString &message) {
         appendConnectionLog(QStringLiteral("试验故障"), message);
-        statusBar()->showMessage(message, 5000);
+        showStatusMessage(message, 5000);
     });
 
     // 设备连接状态同时转发给任务执行视图，控制「开始执行」按钮使能
@@ -1034,17 +631,18 @@ void MainWindow::setupConnections()
  */
 void MainWindow::switchView(int index)
 {
+    if (!rootObject() || index < 0 || index > 5)
+        return;
     if (index == 4 && !canOpenSystemSettings()) {
-        statusBar()->showMessage(tr("当前账号无权访问系统设置。"), 3000);
+        showStatusMessage(tr("当前账号无权访问系统设置。"), 3000);
         index = 0;
     }
 
-    m_stack->setCurrentIndex(index);
+    rootObject()->setProperty("currentPage", index);
+    rootObject()->setProperty("homeOpen", false);
+    if (index == 1 && m_history) m_history->reload();
     // 切换到系统设置时重新从 INI 加载，避免显示旧值
     if (index == 4) m_settingsView->reload();
-    // 同步五个导航按钮的 checked 状态
-    QPushButton *btns[] = { m_navTask, m_navReport, m_navTemplate, m_navTestCase, m_navSettings };
-    for (int i = 0; i < 5; ++i) btns[i]->setChecked(i == index);
 }
 
 /**
@@ -1062,7 +660,7 @@ void MainWindow::onConnectionStateChanged(int slot, bool connected)
                             ? QStringLiteral("客户端已连接")
                             : QStringLiteral("客户端已断开，服务端继续等待自动重连"));
     if (slot >= 0) {
-        statusBar()->showMessage(connected
+        showStatusMessage(connected
             ? tr("TCP客户端 #%1 已连接").arg(slot + 1)
             : tr("客户端 #%1 已断开，服务端继续等待重连").arg(slot + 1), 3000);
     }
@@ -1080,5 +678,5 @@ void MainWindow::onErrorOccurred(int slot, const QString &msg)
         ? QStringLiteral("ERROR#%1").arg(slot + 1)
         : QStringLiteral("ERROR");
     appendConnectionLog(who, msg);
-    statusBar()->showMessage("错误: " + msg, 5000);
+    showStatusMessage("错误: " + msg, 5000);
 }

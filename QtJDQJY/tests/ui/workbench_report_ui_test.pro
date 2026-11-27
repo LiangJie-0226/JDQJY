@@ -1,4 +1,4 @@
-QT += core gui widgets sql testlib
+QT += core gui widgets sql testlib quickwidgets quickcontrols2
 CONFIG += console c++17 testcase
 CONFIG -= app_bundle
 TEMPLATE = app
@@ -45,3 +45,21 @@ DESTDIR = $$BUILD_ROOT
 OBJECTS_DIR = $$BUILD_ROOT/tests/ui/.obj
 MOC_DIR = $$BUILD_ROOT/tests/ui/.moc
 RCC_DIR = $$BUILD_ROOT/tests/ui/.rcc
+
+
+SOURCES += ../../src/util/Settings.cpp ../../src/util/SettingMeta.cpp \
+           ../../src/persist/Repository/SystemConfigRepo.cpp \
+           ../../src/persist/Repository/SystemConfigAuditRepo.cpp
+metricQml.files = ../../resource/qml/TaskMetrics.qml \
+                  ../../resource/qml/common/UiMetrics.qml \
+                  ../../resource/qml/common/IndustrialPanel.qml \
+                  ../../resource/qml/common/IndustrialButton.qml \
+                  ../../resource/qml/common/IndustrialComboBox.qml \
+                  ../../resource/qml/common/IndustrialSurface.qml \
+                  ../../resource/qml/common/ResultBadge.qml
+metricQml.prefix = /qml
+metricQml.base = ../../resource/qml
+RESOURCES += metricQml
+INCLUDEPATH += ../../src/ui
+SOURCES += ../../src/ui/widget/ElidedLabel.cpp
+HEADERS += ../../src/ui/widget/ElidedLabel.h

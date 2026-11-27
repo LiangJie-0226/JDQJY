@@ -1,0 +1,190 @@
+// 作者 Liangjie，2026-11-26。测试项目按可用宽度切换表格或卡片，触点通道各自保存。
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "common"
+
+Item {
+    id: page
+    property bool touchMode: false
+    property bool compactEditor: false
+    property bool readOnly: false
+    property var rows: []
+    property var candidates: []
+    signal addRequested(int definition)
+    signal removeRequested(int row)
+    signal rowEdited(int row, bool enabled, bool required, string lower, string upper)
+    UiMetrics { id: metrics; touch: page.touchMode }
+
+    function currentEdits() {
+        const result = []
+        for (let index = 0; index < metricRows.count; ++index) {
+            const row = metricRows.itemAt(index)
+            if (row)
+                result.push(row.edits())
+        }
+        return result
+    }
+
+    readonly property bool tabular: !compactEditor && list.availableWidth >= (touchMode ? 690 : 590)
+    readonly property int unitWidth: touchMode ? 48 : 38
+    readonly property int limitWidth: touchMode ? 94 : 78
+    readonly property int toggleWidth: touchMode ? 64 : 48
+
+    component HeaderCell: Label {
+        color: metrics.secondaryText
+        font.bold: true
+        horizontalAlignment: Text.AlignHCenter
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: page.compactEditor ? 0 : metrics.gap
+        RowLayout {
+            visible: page.tabular
+            Layout.preferredWidth: Math.max(0, list.availableWidth - 2 * metrics.gap)
+            Layout.leftMargin: metrics.gap
+            Layout.rightMargin: metrics.gap
+            spacing: metrics.gap
+            HeaderCell { text: "指标"; Layout.fillWidth: true; horizontalAlignment: Text.AlignLeft }
+            HeaderCell { text: "单位"; Layout.preferredWidth: page.unitWidth }
+            HeaderCell { text: "下限"; Layout.preferredWidth: page.limitWidth }
+            HeaderCell { text: "上限"; Layout.preferredWidth: page.limitWidth }
+            HeaderCell { text: "启用"; Layout.preferredWidth: page.toggleWidth }
+            HeaderCell { text: "必测"; Layout.preferredWidth: page.toggleWidth }
+        }
+        ScrollView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                width: list.availableWidth
+                spacing: metrics.gap
+                Repeater {
+                    id: metricRows
+                    model: page.rows
+                    delegate: Frame {
+                        id: row
+                        Layout.fillWidth: true
+                        required property var modelData
+                        required property int index
+                        function edits() {
+                            return { index, enabled: active.checked, required: mandatory.checked,
+                                     minimum: lower.text, maximum: upper.text }
+                        }
+                        function publish() {
+                            page.rowEdited(index, active.checked, mandatory.checked, lower.text, upper.text)
+                        }
+                        padding: metrics.gap
+                        background: Rectangle {
+                            color: row.index % 2 ? metrics.surface : metrics.card
+                            border.color: metrics.border
+                            radius: metrics.controlRadius
+                        }
+                        contentItem: GridLayout {
+                            columns: page.tabular ? 6 : 2
+                            columnSpacing: metrics.gap
+                            rowSpacing: metrics.gap
+                            ColumnLayout {
+                                Layout.row: 0
+                                Layout.column: 0
+                                Layout.columnSpan: page.tabular ? 1 : 2
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 2
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: row.modelData.label + (page.tabular ? "" : " · " + row.modelData.unit)
+                                    color: metrics.text
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: [row.modelData.range, row.modelData.precision].filter(Boolean).join(" · ")
+                                    visible: text.length > 0
+                                    color: metrics.secondaryText
+                                    font.pixelSize: metrics.captionSize
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                            Label {
+                                visible: page.tabular
+                                Layout.row: 0
+                                Layout.column: 1
+                                Layout.preferredWidth: page.unitWidth
+                                text: row.modelData.unit
+                                color: metrics.secondaryText
+                                horizontalAlignment: Text.AlignHCenter
+                            }
+                            IndustrialTextField {
+                                id: lower
+                                readOnly: page.readOnly
+                                touchMode: page.touchMode
+                                Layout.row: page.tabular ? 0 : 1
+                                Layout.column: page.tabular ? 2 : 0
+                                Layout.preferredWidth: page.tabular ? page.limitWidth : -1
+                                Layout.fillWidth: !page.tabular
+                                Layout.minimumWidth: 0
+                                Layout.preferredHeight: metrics.controlHeight
+                                text: row.modelData.minimum
+                                placeholderText: page.tabular ? "—" : "下限"
+                                Accessible.name: row.modelData.label + "下限"
+                                inputMethodHints: Qt.ImhFormattedNumbersOnly
+                                onTextEdited: row.publish()
+                            }
+                            IndustrialTextField {
+                                id: upper
+                                readOnly: page.readOnly
+                                touchMode: page.touchMode
+                                Layout.row: page.tabular ? 0 : 1
+                                Layout.column: page.tabular ? 3 : 1
+                                Layout.preferredWidth: page.tabular ? page.limitWidth : -1
+                                Layout.fillWidth: !page.tabular
+                                Layout.minimumWidth: 0
+                                Layout.preferredHeight: metrics.controlHeight
+                                text: row.modelData.maximum
+                                placeholderText: page.tabular ? "—" : "上限"
+                                Accessible.name: row.modelData.label + "上限"
+                                inputMethodHints: Qt.ImhFormattedNumbersOnly
+                                onTextEdited: row.publish()
+                            }
+                            IndustrialCheckBox {
+                                id: active
+                                enabled: !page.readOnly
+                                touchMode: page.touchMode
+                                Layout.row: page.tabular ? 0 : 2
+                                Layout.column: page.tabular ? 4 : 0
+                                Layout.preferredWidth: page.tabular ? page.toggleWidth : -1
+                                leftPadding: page.tabular ? (page.toggleWidth - implicitIndicatorWidth) / 2 : 6
+                                text: page.tabular ? "" : "启用"
+                                Accessible.name: row.modelData.label + "启用"
+                                checked: row.modelData.enabledMetric
+                                onToggled: {
+                                    if (!checked) mandatory.checked = false
+                                    row.publish()
+                                }
+                            }
+                            IndustrialCheckBox {
+                                id: mandatory
+                                touchMode: page.touchMode
+                                Layout.row: page.tabular ? 0 : 2
+                                Layout.column: page.tabular ? 5 : 1
+                                Layout.preferredWidth: page.tabular ? page.toggleWidth : -1
+                                leftPadding: page.tabular ? (page.toggleWidth - implicitIndicatorWidth) / 2 : 6
+                                text: page.tabular ? "" : "必测"
+                                Accessible.name: row.modelData.label + "必测"
+                                enabled: !page.readOnly && active.checked
+                                checked: row.modelData.requiredMetric
+                                onToggled: row.publish()
+                            }
+
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

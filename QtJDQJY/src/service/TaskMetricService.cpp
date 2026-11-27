@@ -7,6 +7,9 @@
 #include "persist/Repository/MeasureRecordRepo.h"
 #include "persist/Repository/SubTaskMetricRuleRepo.h"
 #include "persist/Repository/SubTaskRepo.h"
+#include "persist/Repository/TemplateMetricRepo.h"
+#include "model/TemplateItem.h"
+#include "model/TemplateItemConfig.h"
 
 #include <algorithm>
 #include <utility>
@@ -56,6 +59,7 @@ bool TaskMetricService::load(const QString &subTaskId,
     profile.testCaseId = row.testCaseId;
     profile.testCaseName = result.testCaseName;
     profile.testCaseVersion = result.testCaseVersion;
+    profile.dutSerial = row.relaySn;
     profile.caseRule.cycleCount = quint16(qBound(1, result.plannedCycleCount, 65535));
 
     int maximumGroup = 0;
@@ -92,6 +96,37 @@ bool TaskMetricService::load(const QString &subTaskId,
         }
     }
     profile.contactGroups = maximumGroup > 0 ? maximumGroup : 4;
+
+    const auto modelStandards = TemplateMetricRepo::findByTemplate(row.relayTemplateId);
+    for (const auto *item : modelStandards) {
+        if (!item->hasMin() && !item->hasMax())
+            continue;
+        RelayMetricRule rule;
+        rule.itemBit = item->itemBit();
+        rule.channel = item->channel();
+        rule.unit = item->unit();
+        rule.hasMin = item->hasMin();
+        rule.hasMax = item->hasMax();
+        rule.minValue = item->stdMin();
+        rule.maxValue = item->stdMax();
+        result.modelStandards.append(rule);
+    }
+    qDeleteAll(modelStandards);
+
+    const auto defaults = TemplateMetricRepo::findAllDefinitions();
+    for (const auto *item : defaults) {
+        if (!item->status() || (!item->hasMin() && !item->hasMax()))
+            continue;
+        RelayMetricRule rule;
+        rule.itemBit = item->itemBit();
+        rule.unit = item->unit();
+        rule.hasMin = item->hasMin();
+        rule.hasMax = item->hasMax();
+        rule.minValue = item->stdMin();
+        rule.maxValue = item->stdMax();
+        result.defaultStandards.append(rule);
+    }
+    qDeleteAll(defaults);
 
     *snapshot = result;
     return true;

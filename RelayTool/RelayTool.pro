@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 concurrent network
+QT += core gui qml quick quickcontrols2 concurrent network serialport
 CONFIG += c++17
 CONFIG -= app_bundle
 # 单一Makefile模式：不为另一配置在-Debug根下生成debug/release目录（对象文件分置bin\debug、bin\release）

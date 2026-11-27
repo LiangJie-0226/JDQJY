@@ -47,10 +47,12 @@ bool TcpLink::open()
 void TcpLink::close()
 {
     /* 先断开所有嵌入式客户端，再停止监听，避免悬挂socket。 */
-    for (auto it = m_clients.begin(); it != m_clients.end(); ++it) {
-        if (it.key()) {
-            it.key()->disconnectFromHost();
-            it.key()->deleteLater();
+    // disconnectFromHost() 可能同步发出 disconnected 并移除原容器中的条目。
+    const auto sockets = m_clients.keys();
+    for (auto *socket : sockets) {
+        if (socket) {
+            socket->disconnectFromHost();
+            socket->deleteLater();
         }
     }
     m_clients.clear();

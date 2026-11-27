@@ -9,6 +9,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QQuickItem>
 
 #include "ui/view/TaskMetricDialog.h"
 #include "ui/widget/RelayWorkstationCard.h"
@@ -79,24 +80,16 @@ void WorkbenchReportUiTest::cardSwitchesToPrototypeSingleLayout()
 void WorkbenchReportUiTest::detailUsesOuterScrollAndNoPercentage()
 {
     TaskMetricDialog dialog(nullptr, QString(), true);
-    QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
-    QCOMPARE(dialog.size(), QSize(1180, 740));
-    QVERIFY(dialog.findChild<QWidget *>(QStringLiteral("TaskDialogTitleBar")) != nullptr);
-    QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("TaskDialogTitleClose")) != nullptr);
+    QCOMPARE(dialog.status(), QQuickView::Ready);
+    auto *page = dialog.rootObject();
+    QVERIFY(page);
     dialog.updateLiveState(3U, 0U, 2U, 500U);
-
-    const QList<QScrollArea *> scrollAreas = dialog.findChildren<QScrollArea *>();
-    QCOMPARE(scrollAreas.size(), 1);
-    QCOMPARE(scrollAreas.first()->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
-
-    bool hasRoundStatus = false;
-    for (const QLabel *label : dialog.findChildren<QLabel *>()) {
-        QVERIFY2(!label->text().contains(QLatin1Char('%')),
-                 "任务详情不应显示进度百分比");
-        if (label->text() == QStringLiteral("执行中 · 第2轮"))
-            hasRoundStatus = true;
-    }
-    QVERIFY(hasRoundStatus);
+    QCOMPARE(page->property("liveText").toString(), QStringLiteral("执行中"));
+    QVERIFY(page->setProperty("showRoundNumbers", true));
+    dialog.updateLiveState(3U, 0U, 2U, 500U);
+    QCOMPARE(page->property("liveText").toString(), QStringLiteral("执行中 · 第2轮"));
+    dialog.updateLiveState(9U, 0U, 2U, 1000U);
+    QVERIFY(page->property("liveText").toString().isEmpty());
 }
 
 QTEST_MAIN(WorkbenchReportUiTest)

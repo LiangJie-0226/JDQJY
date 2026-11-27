@@ -3,6 +3,7 @@
  * @brief ReportService 实现：基于 sub_task / measure_record 生成报告。
  */
 #include "ReportService.h"
+#include "TaskMetricService.h"
 
 #include "model/MeasureRecord.h"
 #include "persist/Repository/MeasureRecordRepo.h"
@@ -165,6 +166,25 @@ QString ReportService::generateHtml(const QString &subTaskId)
     const QList<SubTaskMetricRuleRow> rules =
         SubTaskMetricRuleRepo::findBySubTask(subTaskId);
 
+    TaskMetricSnapshot snapshot;
+    TaskMetricService().load(subTaskId, &snapshot);
+    const auto displayRange = [&snapshot](int bit, const QString &channel, const QString &unit, int linkId,
+                                         const std::optional<double> &minimum, const std::optional<double> &maximum) {
+        if (minimum || maximum)
+            return rangeText(minimum, maximum);
+        const auto bounds = [](const RelayMetricRule &rule) {
+            return rangeText(rule.hasMin ? std::optional<double>{rule.minValue} : std::nullopt,
+                             rule.hasMax ? std::optional<double>{rule.maxValue} : std::nullopt);
+        };
+        if (const auto *rule = matchingStandard(snapshot.profile.metrics, bit, channel, unit, linkId))
+            return bounds(*rule);
+        if (const auto *rule = matchingStandard(snapshot.modelStandards, bit, channel, unit, -1))
+            return bounds(*rule) + QStringLiteral("（当前型号指标库参考）");
+        if (const auto *rule = matchingStandard(snapshot.defaultStandards, bit, channel, unit, -1))
+            return bounds(*rule) + QStringLiteral("（指标库默认参考）");
+        return dash();
+    };
+
     QString ruleRows;
     if (rules.isEmpty()) {
         ruleRows = QStringLiteral(
@@ -176,7 +196,8 @@ QString ReportService::generateHtml(const QString &subTaskId)
                             .arg(rule.itemName.toHtmlEscaped(),
                                  rule.channel.isEmpty() ? dash() : rule.channel.toHtmlEscaped(),
                                  rule.unit.isEmpty() ? dash() : rule.unit.toHtmlEscaped(),
-                                 rangeText(rule.minimum, rule.maximum).toHtmlEscaped(),
+                                 displayRange(rule.itemBit, rule.channel, rule.unit, rule.templateLinkId,
+                                              rule.minimum, rule.maximum).toHtmlEscaped(),
                                  rule.required ? QStringLiteral("必测")
                                                : QStringLiteral("选测"));
         }
@@ -205,8 +226,8 @@ QString ReportService::generateHtml(const QString &subTaskId)
                                     channel,
                                     QString::number(record.cycleNo()),
                                     value,
-                                    rangeText(record.minimum(),
-                                              record.maximum()).toHtmlEscaped(),
+                                    displayRange(record.itemBit(), record.channel(), record.unit(), record.templateLinkId(),
+                                                 record.minimum(), record.maximum()).toHtmlEscaped(),
                                     resultClass,
                                     result);
         }

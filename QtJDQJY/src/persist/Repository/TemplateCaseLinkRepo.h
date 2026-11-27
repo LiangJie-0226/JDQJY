@@ -19,7 +19,8 @@ public:
     static QStringList findTemplateCodesForCase(int caseId);
 
     /** @brief 在一个事务内全量替换型号与测试案例的关联。 */
-    static bool replaceCaseIds(int templateId, const QList<int> &caseIds);
+    static bool replaceCaseIds(int templateId, const QList<int> &caseIds,
+        bool useOwnTransaction = true);
 
     /** @brief 查询型号在指定案例下选中的指标及触点通道。 */
     static QList<TemplateCaseMetricSelection> findMetricSelections(
@@ -29,7 +30,8 @@ public:
     static bool replaceMetricSelections(
         int templateId,
         int caseId,
-        const QList<TemplateCaseMetricSelection> &selections);
+        const QList<TemplateCaseMetricSelection> &selections,
+        bool useOwnTransaction = true);
 };
 
 #endif // TEMPLATECASELINKREPO_H

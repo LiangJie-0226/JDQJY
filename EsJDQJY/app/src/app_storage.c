@@ -4,7 +4,9 @@
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
+#include "usb_debug.h"
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 /*
@@ -46,6 +48,8 @@ typedef struct {
 static SemaphoreHandle_t s_storage_mutex;
 static uint8_t s_storage_ready;
 static app_storage_status_t s_boot_self_test_status = APP_STORAGE_ERROR_NOT_READY;
+static uint32_t s_boot_erase_address;
+static bsp_data_flash_status_t s_boot_erase_error;
 static uint8_t s_io_buffer[APP_STORAGE_IO_CHUNK_BYTES];
 static app_adc_buffer_sample_t s_wave_buffer[APP_STORAGE_WAVE_CHUNK_SAMPLES];
 
@@ -99,6 +103,17 @@ static void app_storage_unlock(void)
     (void)xSemaphoreGive(s_storage_mutex);
 }
 
+static void app_storage_log_erase_failure(uint32_t sector, bsp_data_flash_status_t status)
+{
+    char log[96];
+    const int size = snprintf(log, sizeof(log),
+        "\r\n[存储] Data Flash 擦除失败 address=0x%08lX bsp=%d\r\n",
+        (unsigned long)sector, (int)status);
+    if(size > 0 && size < (int)sizeof(log)) {
+        (void)usb_debug_write_frame((const uint8_t *)log, (uint16_t)size);
+    }
+}
+
 /* 按4KB物理扇区遍历擦除一个固定槽；调用地址和长度必须来自分区宏。 */
 static app_storage_status_t app_storage_erase_range(uint32_t address,
                                                     uint32_t length)
@@ -106,7 +121,15 @@ static app_storage_status_t app_storage_erase_range(uint32_t address,
     uint32_t offset;
 
     for(offset = 0U; offset < length; offset += BSP_DATA_FLASH_SECTOR_SIZE) {
-        if(BSP_DATA_FLASH_OK != bsp_data_flash_erase_sector(address + offset)) {
+        const uint32_t sector = address + offset;
+        const bsp_data_flash_status_t status = bsp_data_flash_erase_sector(sector);
+        if(BSP_DATA_FLASH_OK != status) {
+            if(s_boot_self_test_status == APP_STORAGE_ERROR_NOT_READY) {
+                s_boot_erase_address = sector;
+                s_boot_erase_error = status;
+            } else {
+                app_storage_log_erase_failure(sector, status);
+            }
             return APP_STORAGE_ERROR_ERASE;
         }
     }
@@ -228,31 +251,34 @@ static app_storage_status_t app_storage_self_test_locked(void)
 
 app_storage_status_t app_storage_init(void)
 {
+    const app_adc_buffer_status_t adc_status = app_adc_buffer_init();
     s_storage_ready = 0U;
     s_boot_self_test_status = APP_STORAGE_ERROR_NOT_READY;
+    s_boot_erase_address = 0U;
+    s_boot_erase_error = BSP_DATA_FLASH_OK;
 
-    /* 统一管理层先绑定SDRAM缓冲，再检查Data Flash并建立互斥锁。 */
-    if(APP_ADC_BUFFER_OK != app_adc_buffer_init()) {
-        return APP_STORAGE_ERROR_BUFFER;
-    }
+    /* 网络参数只依赖 Data Flash，SDRAM 缓冲故障不应阻止 Flash 初始化。 */
     if(0U == bsp_data_flash_ready()) {
         return APP_STORAGE_ERROR_NOT_READY;
     }
     s_storage_mutex = xSemaphoreCreateMutex();
     if(NULL == s_storage_mutex) {
+        s_boot_self_test_status = APP_STORAGE_ERROR_MUTEX;
         return APP_STORAGE_ERROR_MUTEX;
     }
 
-    s_storage_ready = 1U;
 #if (APP_STORAGE_BOOT_SELF_TEST_ENABLE != 0U)
     s_boot_self_test_status = app_storage_self_test_locked();
     if(APP_STORAGE_OK != s_boot_self_test_status) {
-        s_storage_ready = 0U;
         return s_boot_self_test_status;
     }
 #else
     s_boot_self_test_status = APP_STORAGE_OK;
 #endif
+    if(APP_ADC_BUFFER_OK != adc_status) {
+        return APP_STORAGE_ERROR_BUFFER;
+    }
+    s_storage_ready = 1U;
     return APP_STORAGE_OK;
 }
 
@@ -694,6 +720,102 @@ app_storage_status_t app_storage_waveform_calibration_load(
        (app_storage_crc32(record->channels, sizeof(record->channels)) !=
         record->payload_crc32)) {
         status = APP_STORAGE_ERROR_CRC;
+    }
+    app_storage_unlock();
+    return status;
+}
+
+/* 双副本各占独立扇区，最后写入提交标记，避免断电覆盖原配置。 */
+typedef struct {
+    uint32_t magic;
+    app_storage_network_t config;
+    uint32_t crc;
+    uint32_t committed;
+} app_storage_network_record_t;
+
+#define APP_STORAGE_NETWORK_MAGIC 0x4E434631UL /* NCF1：存储格式版本 1 */
+
+static uint8_t app_storage_network_read(uint32_t addr, app_storage_network_record_t *record)
+{
+    return BSP_DATA_FLASH_OK == bsp_data_flash_read(addr, (uint8_t *)record, sizeof(*record))
+        && record->magic == APP_STORAGE_NETWORK_MAGIC
+        && record->committed == APP_STORAGE_RECORD_COMMITTED
+        && record->crc == app_storage_crc32(&record->config, sizeof(record->config));
+}
+
+static uint32_t app_storage_network_latest(app_storage_network_record_t *record)
+{
+    app_storage_network_record_t a, b;
+    const uint8_t has_a = app_storage_network_read(APP_STORAGE_NETWORK_A_ADDRESS, &a);
+    const uint8_t has_b = app_storage_network_read(APP_STORAGE_NETWORK_B_ADDRESS, &b);
+    if(has_a && (!has_b || a.config.revision >= b.config.revision)) {
+        *record = a;
+        return APP_STORAGE_NETWORK_A_ADDRESS;
+    }
+    if(has_b) {
+        *record = b;
+        return APP_STORAGE_NETWORK_B_ADDRESS;
+    }
+    return 0U;
+}
+
+app_storage_status_t app_storage_network_load(app_storage_network_t *config)
+{
+    app_storage_network_record_t record;
+    app_storage_status_t status;
+    if(config == NULL) return APP_STORAGE_ERROR_ARGUMENT;
+    if(!bsp_data_flash_ready()) return APP_STORAGE_ERROR_NOT_READY;
+    status = app_storage_lock();
+    if(status != APP_STORAGE_OK) return status;
+    if(app_storage_network_latest(&record) != 0U) {
+        *config = record.config;
+    } else {
+        status = APP_STORAGE_ERROR_FORMAT;
+    }
+    app_storage_unlock();
+    return status;
+}
+
+app_storage_status_t app_storage_network_save(const app_storage_network_t *config)
+{
+    app_storage_network_record_t previous, record, verify;
+    uint32_t active, address;
+    app_storage_status_t status;
+    const uint32_t committed = APP_STORAGE_RECORD_COMMITTED;
+    if(config == NULL) return APP_STORAGE_ERROR_ARGUMENT;
+    if(!bsp_data_flash_ready()) return APP_STORAGE_ERROR_NOT_READY;
+    if(s_boot_self_test_status != APP_STORAGE_OK) {
+        /* 自检时 USB 可能尚未枚举，等客户端请求写入时补报底层错误。 */
+        if(s_boot_self_test_status == APP_STORAGE_ERROR_ERASE) {
+            app_storage_log_erase_failure(s_boot_erase_address, s_boot_erase_error);
+        }
+        return s_boot_self_test_status;
+    }
+    status = app_storage_lock();
+    if(status != APP_STORAGE_OK) return status;
+    active = app_storage_network_latest(&previous);
+    address = active == APP_STORAGE_NETWORK_A_ADDRESS
+        ? APP_STORAGE_NETWORK_B_ADDRESS : APP_STORAGE_NETWORK_A_ADDRESS;
+    memset(&record, 0, sizeof(record));
+    record.magic = APP_STORAGE_NETWORK_MAGIC;
+    record.config = *config;
+    record.crc = app_storage_crc32(&record.config, sizeof(record.config));
+    record.committed = APP_STORAGE_RECORD_UNCOMMITTED;
+    if(active != 0U && config->revision <= previous.config.revision) {
+        status = APP_STORAGE_ERROR_FORMAT;
+    } else if(APP_STORAGE_OK != app_storage_erase_range(address, BSP_DATA_FLASH_SECTOR_SIZE)) {
+        status = APP_STORAGE_ERROR_ERASE;
+    } else if(BSP_DATA_FLASH_OK != bsp_data_flash_program(address, (const uint8_t *)&record, sizeof(record))) {
+        status = APP_STORAGE_ERROR_WRITE;
+    } else if(BSP_DATA_FLASH_OK != bsp_data_flash_read(address, (uint8_t *)&verify, sizeof(verify))) {
+        status = APP_STORAGE_ERROR_READ;
+    } else if(memcmp(&record, &verify, sizeof(record)) != 0) {
+        status = APP_STORAGE_ERROR_CRC;
+    } else if(BSP_DATA_FLASH_OK != bsp_data_flash_program(address + offsetof(app_storage_network_record_t, committed),
+                                                       (const uint8_t *)&committed, sizeof(committed))) {
+        status = APP_STORAGE_ERROR_WRITE;
+    } else if(!app_storage_network_read(address, &verify)) {
+        status = APP_STORAGE_ERROR_FORMAT;
     }
     app_storage_unlock();
     return status;

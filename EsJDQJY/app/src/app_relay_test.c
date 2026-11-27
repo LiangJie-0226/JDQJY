@@ -218,6 +218,7 @@ typedef struct
 /* Note 69: 静态状态只由本模块维护，外部必须通过公开接口访问。 */
 static QueueHandle_t s_request_queue; /* 网络任务到试验任务的FreeRTOS队列。 */
 static volatile uint32_t s_active_task_id; /* 0为空闲，非0表示正在运行。 */
+static uint8_t s_maintenance_active;
 static volatile uint32_t s_last_task_id; /* 保存最近完成任务号用于幂等应答。 */
 static app_relay_test_result_handler_t s_result_handler; /* 当前指标输出回调。 */
 static void *s_result_context; /* 注册回调时由使用方提供的透明上下文。 */
@@ -2163,6 +2164,12 @@ static uint8_t app_relay_test_execute_plan(
                     return 0U;
                 }
                 *completed_cycles = (uint16_t)cycle;
+                /* 老化循环属于同一个计划步骤，逐轮上报已完成轮次供工作台更新。 */
+                app_relay_test_emit_state(request, BUS_RELAY_STATE_RUN_TEST,
+                                          step->order, *completed_cycles,
+                                          (uint16_t)(200U +
+                                          ((700U * (index + 1U)) /
+                                           s_test_plan.step_count)));
                 /*
                  * Note 216: 每轮NMOS闭合、指标计算和NMOS断开全部结束后，
                  * 按下发间隔等待。最后一轮直接进入安全收尾，不增加无意义等待。
@@ -2671,6 +2678,25 @@ void app_relay_test_get_status(app_relay_test_status_t *status)
     taskEXIT_CRITICAL();
 }
 
+uint8_t app_relay_test_begin_maintenance(void)
+{
+    uint8_t acquired = 0U;
+    taskENTER_CRITICAL();
+    if(s_active_task_id == 0U && s_maintenance_active == 0U) {
+        s_maintenance_active = 1U;
+        acquired = 1U;
+    }
+    taskEXIT_CRITICAL();
+    return acquired;
+}
+
+void app_relay_test_end_maintenance(void)
+{
+    taskENTER_CRITICAL();
+    s_maintenance_active = 0U;
+    taskEXIT_CRITICAL();
+}
+
 void app_relay_test_set_result_handler(app_relay_test_result_handler_t handler,
                                        void *user_context)
 {
@@ -2747,7 +2773,7 @@ app_relay_test_submit_status_t app_relay_test_submit_start(uint32_t task_id,
         return APP_RELAY_TEST_SUBMIT_DUPLICATE;
     }
     /* Note 256: 当前只允许单任务串行执行。 */
-    if(s_active_task_id != 0U) {
+    if(s_active_task_id != 0U || s_maintenance_active != 0U) {
         taskEXIT_CRITICAL();
         return APP_RELAY_TEST_SUBMIT_ERROR_BUSY;
     }

@@ -18,28 +18,26 @@
 #include "service/RelayTestProfileService.h"
 #include "service/TaskMetricService.h"
 #include "ui/view/TaskMetricDialog.h"
-#include "ui/widget/RelayWorkstationCard.h"
+#include "service/RelayTestWorkflowService.h"
 #include "persist/Repository/SubTaskRepo.h"
 #include "persist/Repository/CalibTaskRepo.h"
 #include "model/CalibTask.h"
-#include "util/WindowChrome.h"
 #include <QDebug>
+#include <QQuickItem>
+#include <QGuiApplication>
+#include <QInputMethod>
 
 #include <QDate>
 #include <QDateTime>
 #include <QComboBox>
-#include <QDialog>
 #include <QFrame>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSizePolicy>
 #include <QStringList>
-#include <QVBoxLayout>
 
 #include <utility>
 #include <QtMath>
@@ -183,12 +181,12 @@ QString profileMetricText(const RelayTestProfile &profile)
  */
 TaskExecuteView::TaskExecuteView(RelayTestProfileService *profileService,
                                  TaskMetricService *metricService,
-                                 QWidget *parent)
-    : QWidget(parent)
+                                 QQuickItem *page, QObject *parent)
+    : QObject(parent)
     , m_profileService(profileService)
     , m_metricService(metricService)
 {
-    buildUi();
+    buildUi(page);
     reloadCatalog();
 }
 
@@ -232,137 +230,62 @@ const TaskExecuteView::SlotExecutionContext &TaskExecuteView::currentContext() c
  *
  * 本方法只负责创建控件及连接信号，不读取数据库，也不执行试验业务。
  */
-void TaskExecuteView::buildUi()
+void TaskExecuteView::buildUi(QQuickItem *page)
 {
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(0);
+    if (page) {
+        m_workbench = page;
+        m_configuration = page->findChild<QQuickItem *>(QStringLiteral("slotConfiguration"));
+        m_toolbar = page->findChild<QQuickItem *>(QStringLiteral("workbenchToolbar"));
+        m_overview = page->findChild<QQuickItem *>(QStringLiteral("workstationOverview"));
+    }
+    if (m_toolbar) {
+        connect(m_toolbar, SIGNAL(modeRequested()), this, SLOT(handleModeButtonClicked()));
+        connect(m_toolbar, SIGNAL(startRequested()), this, SLOT(handleActionButtonClicked()));
+        connect(m_toolbar, SIGNAL(slotRequested(int)), this, SLOT(selectSlot(int)));
+    }
+    if (m_overview) {
+        connect(m_overview, SIGNAL(configurationRequested(int)), this, SLOT(showSlotConfiguration(int)));
+        connect(m_overview, SIGNAL(detailsRequested(int)), this, SLOT(openOverviewDetails(int)));
+    }
+    if (auto *page = m_configuration) {
+        auto *inputMethod = QGuiApplication::inputMethod();
+        const auto updateKeyboard = [page, inputMethod] {
+            QRectF bounds;
+            if (inputMethod->isVisible()) {
+                bounds = inputMethod->keyboardRectangle();
+                const QPointF offset = page->mapToScene(QPointF());
+                bounds.translate(-offset);
+            }
+            page->setProperty("keyboardBounds", bounds);
+        };
+        connect(inputMethod, &QInputMethod::keyboardRectangleChanged, page, updateKeyboard);
+        connect(inputMethod, &QInputMethod::visibleChanged, page, updateKeyboard);
+        connect(page, &QQuickItem::visibleChanged, page, updateKeyboard);
+        connect(page, SIGNAL(dismissKeyboardRequested()), inputMethod, SLOT(hide()));
+        connect(page, SIGNAL(selectionChanged()), this, SLOT(refreshConfigurationPreview()));
+        connect(page, SIGNAL(saveRequested()), this, SLOT(saveConfigurationPage()));
+        connect(page, SIGNAL(cancelRequested()), this, SLOT(closeConfigurationPage()));
+    }
 
-    auto *scroll = new QScrollArea(this);
-    scroll->setObjectName(QStringLiteral("WorkbenchPageScroll"));
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    auto *page = new QWidget(scroll);
-    page->setObjectName(QStringLiteral("WorkbenchPage"));
-    page->setMinimumWidth(1180);
-    auto *pageLayout = new QVBoxLayout(page);
-    pageLayout->setContentsMargins(18, 14, 18, 14);
-    pageLayout->setSpacing(10);
-
-    auto *headline = new QFrame(page);
-    headline->setObjectName(QStringLiteral("WorkstationHeadline"));
-    auto *headlineLayout = new QHBoxLayout(headline);
-    headlineLayout->setContentsMargins(14, 8, 12, 8);
-    headlineLayout->setSpacing(10);
-
-    m_currentMark = new QLabel(QStringLiteral("R"), headline);
-    m_currentMark->setObjectName(QStringLiteral("WorkstationCurrentMark"));
-    m_currentMark->setAlignment(Qt::AlignCenter);
-    m_currentMark->setFixedSize(38, 38);
-
-    auto *titleColumn = new QVBoxLayout();
-    titleColumn->setSpacing(1);
-    m_currentTitle = new QLabel(QStringLiteral("实验工作台"), headline);
-    m_currentTitle->setObjectName(QStringLiteral("WorkstationCurrentTitle"));
-    m_currentSubtitle = new QLabel(QStringLiteral("8工位继电器校验任务总览"), headline);
-    m_currentSubtitle->setObjectName(QStringLiteral("WorkstationCurrentSub"));
-    titleColumn->addWidget(m_currentTitle);
-    titleColumn->addWidget(m_currentSubtitle);
-
-    m_modeButton = new QPushButton(QStringLiteral("▣ 切换单台"), headline);
-    m_modeButton->setObjectName(QStringLiteral("GhostBtn"));
-    m_actionButton = new QPushButton(QStringLiteral("▶ 开启任务"), headline);
-    m_actionButton->setObjectName(QStringLiteral("SolidBtn"));
-
-    headlineLayout->addWidget(m_currentMark);
-    headlineLayout->addLayout(titleColumn);
-    headlineLayout->addStretch(1);
-    headlineLayout->addWidget(m_modeButton);
-    headlineLayout->addWidget(m_actionButton);
-    pageLayout->addWidget(headline);
-
-    auto *cardFrame = new QFrame(page);
-    cardFrame->setObjectName(QStringLiteral("WorkstationGridFrame"));
-    m_cardGrid = new QGridLayout(cardFrame);
-    m_cardGrid->setContentsMargins(10, 10, 10, 10);
-    m_cardGrid->setHorizontalSpacing(10);
-    m_cardGrid->setVerticalSpacing(10);
-    pageLayout->addWidget(cardFrame, 1);
-    scroll->setWidget(page);
-    root->addWidget(scroll, 1);
-
-    buildCards();
-    rebuildCardGrid();
+    refreshOverview();
     selectSlot(0);
 
-    connect(m_modeButton, &QPushButton::clicked,
-            this, &TaskExecuteView::handleModeButtonClicked);
-    connect(m_actionButton, &QPushButton::clicked,
-            this, &TaskExecuteView::handleActionButtonClicked);
+
 }
 
 /**
  * @brief 创建8张继电器工位卡片并连接工位交互信号。
  */
-void TaskExecuteView::buildCards()
-{
-    m_cards.reserve(8);
-    for (int index = 0; index < 8; ++index) {
-        auto *card = new RelayWorkstationCard(index, this);
-        m_cards.push_back(card);
-
-        connect(card, &RelayWorkstationCard::selected,
-                this, [this](int slot) {
-            /* 卡片点击先切换当前工位，再打开该工位的任务指标详情。 */
-            selectSlot(slot);
-            showTaskMetrics(slot);
-        });
-        connect(card, &RelayWorkstationCard::relayTypeChanged,
-                this, [this](int slot, const QString &modelCode) {
-            const auto it = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
-                [&modelCode](const RelayModelOption &option) {
-                    return option.code == modelCode;
-                });
-            if (it != m_catalog.cend())
-                handleRelayTypeChanged(slot, it->id);
-        });
-        connect(card, &RelayWorkstationCard::testPlanChanged,
-                this, [this](int slot, const QString &caseName) {
-            const SlotExecutionContext &context = m_slotContexts.at(slot);
-            const auto modelIt = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
-                [&context](const RelayModelOption &option) {
-                    return option.id == context.plan.templateId;
-                });
-            if (modelIt == m_catalog.cend())
-                return;
-            const auto caseIt = std::find_if(modelIt->cases.cbegin(), modelIt->cases.cend(),
-                [&caseName](const RelayTestCaseOption &option) {
-                    return option.name == caseName;
-                });
-            if (caseIt != modelIt->cases.cend())
-                handleTestPlanChanged(slot, caseIt->id);
-        });
-        connect(card, &RelayWorkstationCard::configurationRequested,
-                this, &TaskExecuteView::showSlotConfiguration);
-    }
-
-    // 型号目录加载前全部显示未识别，数据库加载完成后只初始化第一个工位。
-    for (int index = 0; index < m_cards.size(); ++index)
-        m_cards[index]->setRecognized(false);
-}
-
 /**
  * @brief 在“单台铺满”和“8工位并列”两种显示模式之间切换。
  */
 void TaskExecuteView::handleModeButtonClicked()
 {
     m_singleMode = !m_singleMode;
-    m_modeButton->setText(m_singleMode
+    setToolbarProperty("modeText", m_singleMode
         ? QStringLiteral("▦ 切换8工位")
         : QStringLiteral("▣ 切换单台"));
-    rebuildCardGrid();
+    refreshOverview();
 }
 
 /**
@@ -373,11 +296,6 @@ void TaskExecuteView::handleModeButtonClicked()
  */
 void TaskExecuteView::handleActionButtonClicked()
 {
-    /* [任务步骤01] 已进入综合校验/启动等待后禁止重复提交。 */
-    if (currentContext().startPending || currentContext().running) {
-        return;
-    }
-
     /* [任务步骤02] 没有满足条件的参与卡槽时禁止建立空批次。 */
     if (participatingSlots().isEmpty())
         return;
@@ -393,11 +311,16 @@ void TaskExecuteView::handleActionButtonClicked()
 QList<int> TaskExecuteView::participatingSlots() const
 {
     QList<int> slotIndices;
+    // 各工位共用程控电源，一个批次未结束时不可启动另一批次。
+    if (std::any_of(m_slotContexts.cbegin(), m_slotContexts.cend(),
+        [](const SlotExecutionContext &context) { return context.running || context.startPending; })) {
+        return slotIndices;
+    }
     const int first = m_singleMode ? m_currentSlot : 0;
     const int last = m_singleMode ? m_currentSlot + 1 : m_slotContexts.size();
     for (int slot = first; slot < last; ++slot) {
         const SlotExecutionContext &context = m_slotContexts.at(slot);
-        if (m_cards.at(slot)->isRecognized() && context.connected
+        if (m_slotContexts.at(slot).recognized && context.connected
             && context.profileLoaded && !context.dutSerial.trimmed().isEmpty()
             && !context.running && !context.startPending) {
             slotIndices.append(slot);
@@ -443,18 +366,6 @@ void TaskExecuteView::handleTestPlanChanged(int slot, int testCaseId)
 
     invalidateValidation();
     context.plan.testCaseId = testCaseId;
-    const auto modelIt = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
-        [&context](const RelayModelOption &option) {
-            return option.id == context.plan.templateId;
-        });
-    if (modelIt != m_catalog.cend()) {
-        const auto caseIt = std::find_if(modelIt->cases.cbegin(), modelIt->cases.cend(),
-            [testCaseId](const RelayTestCaseOption &option) {
-                return option.id == testCaseId;
-            });
-        if (caseIt != modelIt->cases.cend())
-            m_cards.at(slot)->setSelectedPlan(caseIt->name);
-    }
     resolveCurrentSelection();
 }
 
@@ -471,7 +382,7 @@ void TaskExecuteView::reloadCatalog()
 {
     QList<int> previousTemplateIds;
     QList<int> previousCaseIds;
-    for (int index = 0; index < m_cards.size(); ++index) {
+    for (int index = 0; index < m_slotContexts.size(); ++index) {
         previousTemplateIds.append(m_slotContexts.at(index).plan.templateId);
         previousCaseIds.append(m_slotContexts.at(index).plan.testCaseId);
     }
@@ -481,32 +392,26 @@ void TaskExecuteView::reloadCatalog()
     m_catalog = m_profileService ? m_profileService->catalog(&error)
                                  : QList<RelayModelOption>{};
 
-    QStringList modelCodes;
-    for (const RelayModelOption &option : m_catalog)
-        modelCodes.append(option.code);
-    for (RelayWorkstationCard *card : m_cards)
-        card->setRelayTypes(modelCodes);
-
-
     if (m_catalog.isEmpty()) {
         currentContext().profileLoaded = false;
-        m_actionButton->setEnabled(false);
-        for (RelayWorkstationCard *card : std::as_const(m_cards))
-            card->setRecognized(false);
-        m_currentTitle->setText(QStringLiteral("未配置"));
-        m_currentSubtitle->setText(error.isEmpty()
+        setToolbarProperty("canStart", false);
+        for (auto &context : m_slotContexts)
+            context.recognized = false;
+        refreshOverview();
+        setToolbarProperty("title", QStringLiteral("未配置"));
+        setToolbarProperty("subtitle", error.isEmpty()
             ? QStringLiteral("型号库中没有启用的继电器型号") : error);
         return;
     }
 
-    for (int index = 0; index < m_cards.size(); ++index) {
+    for (int index = 0; index < m_slotContexts.size(); ++index) {
         SlotExecutionContext &context = m_slotContexts[index];
         if (!context.connected) {
-            m_cards[index]->setRecognized(false);
+            m_slotContexts[index].recognized = false;
             continue;
         }
         if (context.running || context.startPending) {
-            m_cards[index]->setRecognized(true);
+            m_slotContexts[index].recognized = true;
             continue;
         }
         context.subTaskId.clear();
@@ -520,17 +425,18 @@ void TaskExecuteView::reloadCatalog()
             modelIt = m_catalog.cbegin();
         applyModelOption(*modelIt, previousCaseIds.value(index, -1));
     }
-    m_currentSlot = qBound(0, previousCurrentSlot, m_cards.size() - 1);
-    if (!m_cards.at(m_currentSlot)->isRecognized()) {
-        const auto firstConnected = std::find_if(m_cards.cbegin(), m_cards.cend(),
-            [](const RelayWorkstationCard *card) { return card->isRecognized(); });
-        if (firstConnected != m_cards.cend())
-            m_currentSlot = int(std::distance(m_cards.cbegin(), firstConnected));
+    m_currentSlot = qBound(0, previousCurrentSlot, m_slotContexts.size() - 1);
+    if (!m_slotContexts.at(m_currentSlot).recognized) {
+        const auto firstConnected = std::find_if(m_slotContexts.cbegin(), m_slotContexts.cend(),
+            [](const SlotExecutionContext &context) { return context.recognized; });
+        if (firstConnected != m_slotContexts.cend())
+            m_currentSlot = int(std::distance(m_slotContexts.cbegin(), firstConnected));
     }
-    if (m_cards.at(m_currentSlot)->isRecognized())
+    if (m_slotContexts.at(m_currentSlot).recognized)
         selectSlot(m_currentSlot);
     else
         refreshActionButton();
+    refreshOverview();
 }
 
 /**
@@ -539,14 +445,8 @@ void TaskExecuteView::reloadCatalog()
  */
 void TaskExecuteView::applyModelOption(const RelayModelOption &option, int preferredCaseId)
 {
-    QStringList caseNames;
-    for (const RelayTestCaseOption &testCase : option.cases)
-        caseNames.append(testCase.name);
-
-    RelayWorkstationCard *card = m_cards[m_currentSlot];
-    card->setRelay(option.code, option.voltageText, option.coilText,
-                   option.contactGroups, currentContext().dutSerial, caseNames);
-    SlotExecutionContext &context = currentContext();
+    auto &context = currentContext();
+    context.recognized = true;
     context.plan = TestPlan{};
     context.plan.templateId = option.id;
     const auto preferredIt = std::find_if(option.cases.cbegin(), option.cases.cend(),
@@ -556,8 +456,6 @@ void TaskExecuteView::applyModelOption(const RelayModelOption &option, int prefe
     const RelayTestCaseOption *selectedCase = preferredIt != option.cases.cend()
         ? &(*preferredIt) : (option.cases.isEmpty() ? nullptr : &option.cases.first());
     context.plan.testCaseId = selectedCase ? selectedCase->id : -1;
-    if (selectedCase)
-        card->setSelectedPlan(selectedCase->name);
     context.plan.modelName = option.code;
     context.plan.endVoltage = option.ratedVoltage;
     resolveCurrentSelection();
@@ -579,23 +477,13 @@ bool TaskExecuteView::resolveCurrentSelection()
             return option.id == context.plan.templateId;
         });
     if (modelIt == m_catalog.cend()) {
-        m_cards[m_currentSlot]->setProfileSummary(
-            QStringLiteral("型号选择无效"),
-            QStringLiteral("请重新从型号库选择型号"),
-            QStringLiteral("指标：—"));
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("配置失败"));
+        setStationStatus(m_currentSlot, QStringLiteral("配置失败"));
         refreshActionButton();
         return false;
     }
 
     if (modelIt->cases.isEmpty()) {
-        m_cards[m_currentSlot]->setProfileSummary(
-            QStringLiteral("未关联测试案例"),
-            QStringLiteral("请在型号管理中为该型号关联启用案例"),
-            QStringLiteral("指标：—"));
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("配置待完善"));
+        setStationStatus(m_currentSlot, QStringLiteral("配置待完善"));
         refreshActionButton();
         return false;
     }
@@ -605,12 +493,7 @@ bool TaskExecuteView::resolveCurrentSelection()
             return option.id == context.plan.testCaseId;
         });
     if (caseIt == modelIt->cases.cend()) {
-        m_cards[m_currentSlot]->setProfileSummary(
-            QStringLiteral("案例选择无效"),
-            QStringLiteral("请重新选择该型号关联的测试案例"),
-            QStringLiteral("指标：—"));
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("配置失败"));
+        setStationStatus(m_currentSlot, QStringLiteral("配置失败"));
         refreshActionButton();
         return false;
     }
@@ -623,19 +506,13 @@ bool TaskExecuteView::resolveCurrentSelection()
             ? QStringLiteral("配置解析失败，未返回详细原因") : error.trimmed();
         qWarning().noquote() << QStringLiteral("[实验工作台] 型号=%1 案例=%2 配置无效：%3")
                                    .arg(modelIt->code, caseIt->name, detail);
-        m_cards[m_currentSlot]->setProfileSummary(
-            QStringLiteral("配置无效"), detail, QStringLiteral("指标：—"));
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("配置失败"));
-        m_actionButton->setEnabled(false);
+        setStationStatus(m_currentSlot, QStringLiteral("配置失败"));
+        setToolbarProperty("canStart", false);
         return false;
     }
     if (!resolved.isValid()) {
-        m_cards[m_currentSlot]->setProfileSummary(
-            QStringLiteral("配置无效"), QStringLiteral("—"), QStringLiteral("指标：—"));
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Failed,
-                                         QStringLiteral("配置失败"));
-        m_actionButton->setEnabled(false);
+        setStationStatus(m_currentSlot, QStringLiteral("配置失败"));
+        setToolbarProperty("canStart", false);
         return false;
     }
 
@@ -662,12 +539,7 @@ bool TaskExecuteView::resolveCurrentSelection()
     }
     context.plan.protectAmp = resolved.caseRule.currentLimitUa / 1000000.0;
     context.plan.rounds = resolved.caseRule.cycleCount;
-    m_cards[m_currentSlot]->setProfileSummary(
-        profileModeText(resolved),
-        profileParameterText(resolved),
-        profileMetricText(resolved));
-    m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Idle,
-                                     QStringLiteral("待校验"));
+    setStationStatus(m_currentSlot, QStringLiteral("待校验"));
     refreshCurrentRelaySummary();
     refreshActionButton();
     return true;
@@ -680,41 +552,88 @@ bool TaskExecuteView::resolveCurrentSelection()
 /**
  * @brief 根据当前显示模式重新排列8张工位卡片。
  */
-void TaskExecuteView::rebuildCardGrid()
+void TaskExecuteView::setToolbarProperty(const char *name, const QVariant &value)
 {
-    while (QLayoutItem *item = m_cardGrid->takeAt(0))
-        delete item;
+    if (auto *toolbar = m_toolbar)
+        toolbar->setProperty(name, value);
+}
 
-    /* QGridLayout会保留上一次8工位模式的伸缩因子；切换前必须归零，
-     * 否则单工位卡片只占原四列中的一列，内部触点图会被压成窄条。 */
-    for (int row = 0; row < 2; ++row)
-        m_cardGrid->setRowStretch(row, 0);
-    for (int column = 0; column < 4; ++column)
-        m_cardGrid->setColumnStretch(column, 0);
+void TaskExecuteView::setStationStatus(int slot, const QString &status)
+{
+    m_slotContexts[slot].status = status;
+    refreshOverview();
+}
 
-    for (int index = 0; index < m_cards.size(); ++index) {
-        RelayWorkstationCard *card = m_cards[index];
-        card->setExpanded(m_singleMode && index == m_currentSlot);
-        if (m_singleMode) {
-            card->setVisible(index == m_currentSlot);
-            if (index == m_currentSlot)
-                m_cardGrid->addWidget(card, 0, 0, 1, 4);
-        } else {
-            card->setVisible(true);
-            m_cardGrid->addWidget(card, index / 4, index % 4);
+void TaskExecuteView::refreshOverview()
+{
+    auto *overview = m_overview;
+    if (!overview)
+        return;
+    overview->setProperty("singleMode", m_singleMode);
+    const auto stateKey = [](const SlotExecutionContext &context) {
+        if (!context.connected) return QStringLiteral("offline");
+        if (context.running) return QStringLiteral("running");
+        if (context.startPending) return QStringLiteral("pending");
+        return context.profileLoaded ? QStringLiteral("ready") : QStringLiteral("online");
+    };
+    QVariantList summary;
+    for (int slot = 0; slot < m_slotContexts.size(); ++slot) {
+        const auto &context = m_slotContexts.at(slot);
+        QString testType;
+        if (context.profileLoaded) {
+            const auto &rule = context.profile.caseRule;
+            testType = rule.mode == RelayCaseRule::Mode::Rated
+                ? tr("%1V额定电压综合测试").arg(rule.ratedVoltageMv / 1000.0)
+                : profileModeText(context.profile);
         }
+        summary.append(QVariantMap{{"slotIndex", slot}, {"stateKey", stateKey(context)},
+                                   {"selected", slot == m_currentSlot}, {"testType", testType}});
     }
+    if (m_workbench->property("stationSummary").toList() != summary)
+        m_workbench->setProperty("stationSummary", summary);
+    if (m_toolbar) {
+        refreshActionButton();
+        m_toolbar->setProperty("singleMode", m_singleMode);
+        m_toolbar->setProperty("currentSlot", m_currentSlot);
+        QVariantList availableSlots;
+        for (int slot = 0; slot < m_slotContexts.size(); ++slot) {
+            if (m_slotContexts.at(slot).recognized)
+                availableSlots.append(QVariantMap{{"slot", slot}, {"label", tr("工位 %1").arg(slot + 1)}});
+        }
+        if (m_toolbar->property("availableSlots").toList() != availableSlots)
+            m_toolbar->setProperty("availableSlots", availableSlots);
+    }
+    QVariantList items;
+    const int first = m_singleMode ? m_currentSlot : 0;
+    const int last = m_singleMode ? first + 1 : m_slotContexts.size();
+    for (int slot = first; slot < last; ++slot) {
+        const auto &context = m_slotContexts.at(slot);
+        items.append(QVariantMap{
+            {"slotIndex", slot}, {"selected", slot == m_currentSlot},
+            {"stateKey", stateKey(context)},
+            {"connected", context.connected}, {"recognized", context.recognized},
+            {"modelName", context.profile.templateName}, {"serial", context.dutSerial},
+            {"contacts", context.profile.contactGroups},
+            {"modeText", context.profileLoaded ? profileModeText(context.profile) : QString()},
+            {"parameters", context.profileLoaded ? profileParameterText(context.profile) : QString()},
+            {"metricsSummary", context.profileLoaded ? profileMetricText(context.profile) : QString()},
+            {"status", context.status},
+            {"exceededMetrics", context.subTaskId.isEmpty() ? QString() : context.exceededMetrics},
+            {"progress", context.progressPermille},
+            {"completedRounds", context.subTaskId.isEmpty() ? 0 : context.completedRounds},
+            {"plannedRounds", context.subTaskId.isEmpty() ? context.plan.rounds : context.taskRounds},
+            {"hasTask", !context.subTaskId.isEmpty()},
+            {"running", context.running}, {"canConfigure", context.recognized
+                && !context.running && !context.startPending}
+        });
+    }
+    overview->setProperty("stations", items);
+}
 
-    if (m_singleMode) {
-        m_cardGrid->setRowStretch(0, 1);
-        for (int column = 0; column < 4; ++column)
-            m_cardGrid->setColumnStretch(column, 1);
-    } else {
-        for (int row = 0; row < 2; ++row)
-            m_cardGrid->setRowStretch(row, 1);
-        for (int column = 0; column < 4; ++column)
-            m_cardGrid->setColumnStretch(column, 1);
-    }
+void TaskExecuteView::openOverviewDetails(int slot)
+{
+    selectSlot(slot);
+    showTaskMetrics(slot);
 }
 
 /**
@@ -723,18 +642,15 @@ void TaskExecuteView::rebuildCardGrid()
  */
 void TaskExecuteView::selectSlot(int slotIndex)
 {
-    if (slotIndex < 0 || slotIndex >= m_cards.size()
-        || !m_cards[slotIndex]->isRecognized()) {
+    if (slotIndex < 0 || slotIndex >= m_slotContexts.size()
+        || !m_slotContexts.at(slotIndex).recognized) {
         return;
     }
 
     m_currentSlot = slotIndex;
-    for (int index = 0; index < m_cards.size(); ++index)
-        m_cards[index]->setSelected(index == m_currentSlot);
     refreshCurrentRelaySummary();
     refreshActionButton();
-    if (m_singleMode)
-        rebuildCardGrid();
+    refreshOverview();
 }
 
 /**
@@ -748,7 +664,7 @@ void TaskExecuteView::selectSlot(int slotIndex)
 void TaskExecuteView::showTaskMetrics(int slotIndex)
 {
     if (slotIndex < 0 || slotIndex >= m_slotContexts.size()
-        || !m_cards[slotIndex]->isRecognized()) {
+        || !m_slotContexts.at(slotIndex).recognized) {
         return;
     }
 
@@ -760,13 +676,29 @@ void TaskExecuteView::showTaskMetrics(int slotIndex)
     /* 同一工位重复点击只置顶既有窗口，避免叠出多个弹框。 */
     if (TaskMetricDialog *existing = m_metricDialogs.value(slotIndex)) {
         existing->raise();
-        existing->activateWindow();
+        existing->requestActivate();
         return;
     }
     auto *dialog = new TaskMetricDialog(m_metricService,
                                         context.subTaskId,
                                         context.running,
-                                        this);
+                                        m_workbench ? m_workbench->window() : nullptr);
+    if (auto *detail = dialog->rootObject();
+        detail && context.running && context.profile.caseRule.mode == RelayCaseRule::Mode::StepUp) {
+        const auto &rule = context.profile.caseRule;
+        detail->setProperty("scanParameters", tr("%1 → %2 V · 步长 %3 V")
+            .arg(rule.startVoltageMv / 1000.0, 0, 'f', 3)
+            .arg(rule.maxVoltageMv / 1000.0, 0, 'f', 3)
+            .arg(rule.stepVoltageMv / 1000.0, 0, 'f', 3));
+        auto *workflow = parent() ? parent()->findChild<RelayTestWorkflowService *>() : nullptr;
+        if (workflow) {
+            connect(workflow, &RelayTestWorkflowService::measuredVoltageChanged, detail,
+                    [detail, slotIndex](int slot, double voltage) {
+                if (slot == slotIndex)
+                    detail->setProperty("currentVoltage", tr("%1 V").arg(voltage, 0, 'f', 3));
+            });
+        }
+    }
     m_metricDialogs.insert(slotIndex, dialog);
     connect(dialog, &QObject::destroyed, this, [this, slotIndex]() {
         m_metricDialogs.remove(slotIndex);
@@ -777,7 +709,7 @@ void TaskExecuteView::showTaskMetrics(int slotIndex)
 void TaskExecuteView::showSlotConfiguration(int slotIndex)
 {
     if (slotIndex < 0 || slotIndex >= m_slotContexts.size()
-        || !m_cards.at(slotIndex)->isRecognized()) {
+        || !m_slotContexts.at(slotIndex).recognized) {
         return;
     }
     const SlotExecutionContext &lockedContext = m_slotContexts.at(slotIndex);
@@ -786,234 +718,108 @@ void TaskExecuteView::showSlotConfiguration(int slotIndex)
     }
 
     selectSlot(slotIndex);
-    QWidget *owner = window();
-    QDialog dialog(owner);
-    dialog.setObjectName(QStringLiteral("SlotConfigOverlay"));
-    dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-    dialog.setAttribute(Qt::WA_TranslucentBackground);
-    dialog.setModal(true);
-    if (owner != nullptr) {
-        const int dialogWidth = qMin(560, qMax(480, owner->width() - 40));
-        /* 表单按原型信息密度保持紧凑，小窗口时由正文滚动区承接内容。 */
-        const int dialogHeight = qMin(540, qMax(420, owner->height() - 60));
-        dialog.resize(dialogWidth, dialogHeight);
-        dialog.move(owner->frameGeometry().center()
-                    - QPoint(dialogWidth / 2, dialogHeight / 2));
-    } else {
-        dialog.resize(560, 540);
+    QVariantList models;
+    for (const auto &option : std::as_const(m_catalog)) {
+        QVariantList cases;
+        for (const auto &entry : option.cases)
+            cases.append(QVariantMap{{"id", entry.id}, {"label", entry.name}});
+        models.append(QVariantMap{{"id", option.id},
+                                  {"label", QStringLiteral("%1 · %2").arg(option.code, option.modelName)},
+                                  {"cases", cases}});
     }
 
-    auto *root = new QVBoxLayout(&dialog);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(0);
-
-    /* 与任务详情共用同一标题栏结构、样式和拖动交互。 */
-    auto *titleBar = new QFrame(&dialog);
-    titleBar->setObjectName(QStringLiteral("TaskDialogTitleBar"));
-    titleBar->setFixedHeight(42);
-    auto *titleBarLayout = new QHBoxLayout(titleBar);
-    titleBarLayout->setContentsMargins(16, 0, 10, 0);
-    titleBarLayout->setSpacing(8);
-    auto *title = new QLabel(QStringLiteral("配置工位 #%1").arg(slotIndex + 1), titleBar);
-    title->setObjectName(QStringLiteral("TaskDialogWindowTitle"));
-    auto *titleClose = new QPushButton(QStringLiteral("×"), titleBar);
-    titleClose->setObjectName(QStringLiteral("TaskDialogTitleClose"));
-    titleClose->setFixedSize(30, 30);
-    titleClose->setToolTip(QStringLiteral("关闭"));
-    titleClose->setAccessibleName(QStringLiteral("关闭型号与案例配置"));
-    connect(titleClose, &QPushButton::clicked, &dialog, &QDialog::reject);
-    titleBarLayout->addWidget(title);
-    titleBarLayout->addStretch(1);
-    titleBarLayout->addWidget(titleClose);
-    WindowChrome::enableWindowDrag(&dialog, titleBar);
-    root->addWidget(titleBar);
-
-    auto *configScroll = new QScrollArea(&dialog);
-    configScroll->setObjectName(QStringLiteral("SlotConfigScroll"));
-    configScroll->setWidgetResizable(true);
-    configScroll->setFrameShape(QFrame::NoFrame);
-    configScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto *configPage = new QWidget(configScroll);
-    auto *configPageLayout = new QVBoxLayout(configPage);
-    configPageLayout->setContentsMargins(0, 0, 0, 0);
-    configPageLayout->setSpacing(0);
-    configPageLayout->setAlignment(Qt::AlignTop);
-    auto *panel = new QFrame(configPage);
-    panel->setObjectName(QStringLiteral("SlotConfigPanel"));
-    panel->setMinimumWidth(460);
-    panel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
-    auto *panelLayout = new QVBoxLayout(panel);
-    panelLayout->setContentsMargins(20, 20, 20, 20);
-    panelLayout->setSpacing(0);
-
-    auto *modelLabel = new QLabel(QStringLiteral("继电器型号"), panel);
-    modelLabel->setObjectName(QStringLiteral("SlotConfigFieldLabel"));
-    auto *modelCombo = new QComboBox(panel);
-    modelCombo->setObjectName(QStringLiteral("SlotConfigModel"));
-    modelCombo->setFixedHeight(40);
-    auto *caseLabel = new QLabel(QStringLiteral("测试案例"), panel);
-    caseLabel->setObjectName(QStringLiteral("SlotConfigFieldLabel"));
-    auto *caseCombo = new QComboBox(panel);
-    caseCombo->setObjectName(QStringLiteral("SlotConfigCase"));
-    caseCombo->setFixedHeight(40);
-    auto *dutLabel = new QLabel(QStringLiteral("DUT 序列号"), panel);
-    dutLabel->setObjectName(QStringLiteral("SlotConfigFieldLabel"));
-    auto *dutEdit = new QLineEdit(panel);
-    dutEdit->setObjectName(QStringLiteral("SlotConfigDut"));
-    dutEdit->setFixedHeight(40);
-    dutEdit->setPlaceholderText(QStringLiteral("扫码或输入DUT序列号"));
-    dutEdit->setText(currentContext().dutSerial.isEmpty()
-                         ? autoGenerateDutSerial(slotIndex)
-                         : currentContext().dutSerial);
-    dutEdit->setClearButtonEnabled(true);
-    for (const RelayModelOption &option : std::as_const(m_catalog))
-        modelCombo->addItem(QStringLiteral("%1 · %2").arg(option.code, option.modelName), option.id);
-    const int currentModel = std::max(0, modelCombo->findData(currentContext().plan.templateId));
-    modelCombo->setCurrentIndex(currentModel);
-
-    auto *preview = new QFrame(panel);
-    preview->setObjectName(QStringLiteral("SlotConfigPreview"));
-    preview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
-    auto *previewLayout = new QVBoxLayout(preview);
-    previewLayout->setContentsMargins(12, 10, 12, 10);
-    previewLayout->setSpacing(2);
-    const auto previewRow = [preview, previewLayout](const QString &caption) {
-        auto *row = new QHBoxLayout();
-        row->setSpacing(18);
-        auto *name = new QLabel(caption, preview);
-        name->setObjectName(QStringLiteral("SlotConfigPreviewCaption"));
-        auto *value = new QLabel(QStringLiteral("—"), preview);
-        value->setObjectName(QStringLiteral("SlotConfigPreviewValue"));
-        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        row->addWidget(name);
-        row->addStretch(1);
-        row->addWidget(value);
-        previewLayout->addLayout(row);
-        return value;
-    };
-    QLabel *ratedValue = previewRow(QStringLiteral("额定参数"));
-    QLabel *powerValue = previewRow(QStringLiteral("线圈功率"));
-    QLabel *resistanceValue = previewRow(QStringLiteral("线圈阻抗"));
-    QLabel *executionValue = previewRow(QStringLiteral("执行方式"));
-    auto *metricsValue = new QLabel(preview);
-    metricsValue->setObjectName(QStringLiteral("SlotConfigMetricSummary"));
-    metricsValue->setWordWrap(true);
-    previewLayout->addWidget(metricsValue);
-
-    const auto updatePreview = [this, modelCombo, caseCombo, ratedValue, powerValue,
-                                resistanceValue, executionValue, metricsValue]() {
-        const int modelId = modelCombo->currentData().toInt();
-        const auto modelIt = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
-            [modelId](const RelayModelOption &option) { return option.id == modelId; });
-        if (modelIt == m_catalog.cend())
-            return;
-        const int caseId = caseCombo->currentData().toInt();
-        RelayTestProfile profile;
-        QString ignoredError;
-        m_profileService->resolve(modelId, caseId, &profile, &ignoredError);
-        const auto ratedText = [&profile](int bit, const QString &fallback) {
-            const auto it = std::find_if(profile.metrics.cbegin(), profile.metrics.cend(),
-                [bit](const RelayMetricRule &rule) { return rule.itemBit == bit; });
-            if (it == profile.metrics.cend())
-                return fallback;
-            if (it->hasMin && it->hasMax)
-                return QStringLiteral("%1～%2 %3").arg(it->minValue, 0, 'g', 6)
-                    .arg(it->maxValue, 0, 'g', 6).arg(it->unit);
-            if (it->hasMax)
-                return QStringLiteral("≤ %1 %2").arg(it->maxValue, 0, 'g', 6).arg(it->unit);
-            if (it->hasMin)
-                return QStringLiteral("≥ %1 %2").arg(it->minValue, 0, 'g', 6).arg(it->unit);
-            return fallback;
-        };
-        ratedValue->setText(QStringLiteral("%1 · %2组转换触点")
-                                .arg(modelIt->voltageText)
-                                .arg(modelIt->contactGroups));
-        powerValue->setText(ratedText(0, QStringLiteral("—")));
-        resistanceValue->setText(ratedText(
-            1, modelIt->coilText.isEmpty() ? QStringLiteral("—") : modelIt->coilText));
-        executionValue->setText(QStringLiteral("%1 · %2")
-                                    .arg(profileModeText(profile),
-                                         profileParameterText(profile)));
-        metricsValue->setText(profileMetricText(profile));
-    };
-    const auto refreshCases = [this, modelCombo, caseCombo, updatePreview]() {
-        const int modelId = modelCombo->currentData().toInt();
-        const auto modelIt = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
-            [modelId](const RelayModelOption &option) { return option.id == modelId; });
-        if (modelIt == m_catalog.cend())
-            return;
-        const int previous = caseCombo->currentData().toInt();
-        const QSignalBlocker blocker(caseCombo);
-        caseCombo->clear();
-        for (const RelayTestCaseOption &testCase : modelIt->cases)
-            caseCombo->addItem(testCase.name, testCase.id);
-        int caseIndex = caseCombo->findData(currentContext().plan.testCaseId);
-        if (caseIndex < 0 && previous > 0)
-            caseIndex = caseCombo->findData(previous);
-        caseCombo->setCurrentIndex(qMax(0, caseIndex));
-        updatePreview();
-    };
-    connect(modelCombo, &QComboBox::currentIndexChanged, &dialog,
-            [refreshCases](int) { refreshCases(); });
-    connect(caseCombo, &QComboBox::currentIndexChanged, &dialog,
-            [updatePreview](int) { updatePreview(); });
-    refreshCases();
-
-    auto *actions = new QHBoxLayout();
-    actions->setSpacing(10);
-    actions->addStretch(1);
-    auto *cancel = new QPushButton(QStringLiteral("取消"), panel);
-    cancel->setObjectName(QStringLiteral("SlotConfigCancel"));
-    cancel->setMinimumWidth(90);
-    cancel->setFixedHeight(36);
-    auto *save = new QPushButton(QStringLiteral("保存"), panel);
-    save->setObjectName(QStringLiteral("SlotConfigSave"));
-    save->setMinimumWidth(90);
-    save->setFixedHeight(36);
-    const auto refreshSaveState = [save, caseCombo, dutEdit]() {
-        save->setEnabled(caseCombo->count() > 0
-                         && !dutEdit->text().trimmed().isEmpty());
-    };
-    refreshSaveState();
-    connect(modelCombo, &QComboBox::currentIndexChanged, save,
-            [refreshSaveState](int) { refreshSaveState(); });
-    connect(dutEdit, &QLineEdit::textChanged, save,
-            [refreshSaveState](const QString &) { refreshSaveState(); });
-    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    connect(save, &QPushButton::clicked, &dialog, &QDialog::accept);
-    actions->addWidget(cancel);
-    actions->addWidget(save);
-
-    panelLayout->addWidget(modelLabel);
-    panelLayout->addSpacing(6);
-    panelLayout->addWidget(modelCombo);
-    panelLayout->addSpacing(14);
-    panelLayout->addWidget(caseLabel);
-    panelLayout->addSpacing(6);
-    panelLayout->addWidget(caseCombo);
-    panelLayout->addSpacing(14);
-    panelLayout->addWidget(dutLabel);
-    panelLayout->addSpacing(6);
-    panelLayout->addWidget(dutEdit);
-    panelLayout->addSpacing(16);
-    panelLayout->addWidget(preview);
-    panelLayout->addSpacing(18);
-    panelLayout->addLayout(actions);
-    /* 禁止正文卡片填满视口，否则布局会把多余高度分摊到字段之间。 */
-    configPageLayout->addWidget(panel, 0, Qt::AlignTop);
-    configPageLayout->addStretch(1);
-    configScroll->setWidget(configPage);
-    root->addWidget(configScroll, 1);
-
-    if (dialog.exec() != QDialog::Accepted || caseCombo->currentText().isEmpty())
+    if (!m_configuration)
         return;
-    SlotExecutionContext &context = m_slotContexts[slotIndex];
-    context.dutSerial = dutEdit->text().trimmed();
-    m_cards.at(slotIndex)->setSampleCode(context.dutSerial);
-    const int selectedTemplateId = modelCombo->currentData().toInt();
-    const int selectedTestCaseId = caseCombo->currentData().toInt();
-    handleRelayTypeChanged(slotIndex, selectedTemplateId);
-    handleTestPlanChanged(slotIndex, selectedTestCaseId);
+    m_configuration->setProperty("models", models);
+    m_configuration->setProperty("slotNumber", slotIndex + 1);
+    m_configuration->setProperty("initialModel", lockedContext.plan.templateId);
+    m_configuration->setProperty("initialCase", lockedContext.plan.testCaseId);
+    m_configuration->setProperty("serial", lockedContext.dutSerial.isEmpty()
+        ? autoGenerateDutSerial(slotIndex) : lockedContext.dutSerial);
+    QMetaObject::invokeMethod(m_configuration, "resetSelection");
+    m_workbench->setProperty("configurationOpen", true);
+    refreshConfigurationPreview();
+}
+
+void TaskExecuteView::refreshConfigurationPreview()
+{
+    auto *page = m_configuration;
+    if (!page || !m_profileService || !m_workbench->property("configurationOpen").toBool())
+        return;
+    const int modelId = page->property("modelId").toInt();
+    const int caseId = page->property("caseId").toInt();
+    const auto modelIt = std::find_if(m_catalog.cbegin(), m_catalog.cend(),
+        [modelId](const RelayModelOption &option) { return option.id == modelId; });
+    RelayTestProfile profile;
+    QString error;
+    if (modelIt == m_catalog.cend() || caseId <= 0
+        || !m_profileService->resolve(modelId, caseId, &profile, &error)) {
+        if (error.trimmed().isEmpty())
+            error = modelIt == m_catalog.cend() ? tr("请选择继电器型号")
+                : caseId <= 0 ? tr("请选择该型号关联的测试案例")
+                              : tr("无法解析该型号与测试案例的配置");
+        page->setProperty("preview", error);
+        page->setProperty("previewParameters", QVariantList());
+        page->setProperty("profileValid", false);
+        return;
+    }
+    const auto ratedText = [&profile](int bit, const QString &fallback) {
+        const auto it = std::find_if(profile.metrics.cbegin(), profile.metrics.cend(),
+            [bit](const RelayMetricRule &rule) { return rule.itemBit == bit; });
+        if (it == profile.metrics.cend())
+            return fallback;
+        if (it->hasMin && it->hasMax && it->minValue == it->maxValue)
+            return QStringLiteral("%1 %2").arg(it->minValue, 0, 'g', 6).arg(it->unit);
+        if (it->hasMin && it->hasMax)
+            return QStringLiteral("%1～%2 %3").arg(it->minValue, 0, 'g', 6)
+                .arg(it->maxValue, 0, 'g', 6).arg(it->unit);
+        if (it->hasMax)
+            return QStringLiteral("≤ %1 %2").arg(it->maxValue, 0, 'g', 6).arg(it->unit);
+        if (it->hasMin)
+            return QStringLiteral("≥ %1 %2").arg(it->minValue, 0, 'g', 6).arg(it->unit);
+        return fallback;
+    };
+    page->setProperty("preview", profileMetricText(profile));
+    page->setProperty("previewParameters", QVariantList{
+        QVariantMap{{"label", tr("额定参数")}, {"value", tr("%1 · %2组转换触点")
+            .arg(modelIt->voltageText).arg(modelIt->contactGroups)}},
+        QVariantMap{{"label", tr("线圈功率")}, {"value", ratedText(0, QStringLiteral("—"))}},
+        QVariantMap{{"label", tr("线圈阻抗")}, {"value", ratedText(1, modelIt->coilText)}},
+        QVariantMap{{"label", tr("执行参数")}, {"value", profileParameterText(profile)}}
+    });
+    page->setProperty("profileValid", true);
+}
+
+void TaskExecuteView::closeConfigurationPage()
+{
+    if (!m_workbench)
+        return;
+    QGuiApplication::inputMethod()->hide();
+    m_workbench->setProperty("configurationOpen", false);
+}
+
+void TaskExecuteView::saveConfigurationPage()
+{
+    auto *page = qobject_cast<QQuickItem *>(sender());
+    if (page != m_configuration || !page || !m_workbench->property("configurationOpen").toBool())
+        return;
+    const int slot = page->property("slotNumber").toInt() - 1;
+    if (slot < 0 || slot >= m_slotContexts.size())
+        return;
+    auto &context = m_slotContexts[slot];
+    if (context.running || context.startPending || !m_slotContexts.at(slot).recognized) {
+        closeConfigurationPage();
+        return;
+    }
+    refreshConfigurationPreview();
+    const QString serial = page->property("serial").toString().trimmed();
+    if (serial.isEmpty() || !page->property("profileValid").toBool())
+        return;
+    selectSlot(slot);
+    context.dutSerial = serial;
+    handleRelayTypeChanged(slot, page->property("modelId").toInt());
+    handleTestPlanChanged(slot, page->property("caseId").toInt());
+    closeConfigurationPage();
 }
 
 /*=============================================================================
@@ -1037,17 +843,15 @@ void TaskExecuteView::startValidation()
     /* [校验步骤02] 同时锁定全部参与卡槽的型号和案例，保证批次快照不变。 */
     for (int slot : std::as_const(m_validationSlots)) {
         SlotExecutionContext &context = m_slotContexts[slot];
-        m_cards[slot]->setSelectionEnabled(false);
         context.validated = false;
         context.startPending = true;
         context.validationIndex = 1;
-        m_cards[slot]->setState(RelayWorkstationCard::State::Checking,
-                                QStringLiteral("校验中"));
+        setStationStatus(slot, QStringLiteral("校验中"));
     }
 
     /* [校验步骤03] 业务层依次执行电源预置、配置、计划、综合校验及启动。 */
-    m_actionButton->setEnabled(false);
-    m_actionButton->setText(QStringLiteral("等待下位机确认…"));
+    setToolbarProperty("canStart", false);
+    setToolbarProperty("actionText", QStringLiteral("等待下位机确认…"));
     /* [校验步骤04] 一次信号提交整个批次，业务层只创建一条calib_task。 */
     emit startExecutionRequested(m_validationSlots);
     m_validationSlots.clear();
@@ -1068,11 +872,8 @@ void TaskExecuteView::invalidateValidation()
         context.subTaskId.clear();
         context.plan.calibTaskId.clear();
     }
-    if (!context.running)
-        m_cards[m_currentSlot]->setSelectionEnabled(true);
-    if (!context.running && m_cards[m_currentSlot]->isRecognized())
-        m_cards[m_currentSlot]->setState(RelayWorkstationCard::State::Idle,
-                                         QStringLiteral("待校验"));
+    if (!context.running && m_slotContexts.at(m_currentSlot).recognized)
+        setStationStatus(m_currentSlot, QStringLiteral("待校验"));
     refreshActionButton();
 }
 
@@ -1115,9 +916,8 @@ QString TaskExecuteView::executionStepText(int slot, int state) const
 void TaskExecuteView::refreshCurrentRelaySummary()
 {
     /* 页面标题与UIv3原型保持固定，当前工位信息由卡片自身展示。 */
-    m_currentMark->setText(QStringLiteral("R"));
-    m_currentTitle->setText(QStringLiteral("实验工作台"));
-    m_currentSubtitle->setText(QStringLiteral("8工位继电器校验任务总览"));
+    setToolbarProperty("title", QStringLiteral("实验工作台"));
+    setToolbarProperty("subtitle", QStringLiteral("8工位继电器校验任务总览"));
 }
 
 /**
@@ -1125,23 +925,21 @@ void TaskExecuteView::refreshCurrentRelaySummary()
  */
 void TaskExecuteView::refreshActionButton()
 {
-    const SlotExecutionContext &context = currentContext();
-    if (context.running) {
-        m_actionButton->setText(QStringLiteral("执行中"));
-        m_actionButton->setEnabled(false);
+    const bool canStart = !participatingSlots().isEmpty();
+    if (std::any_of(m_slotContexts.cbegin(), m_slotContexts.cend(),
+        [](const SlotExecutionContext &context) { return context.running; })) {
+        setToolbarProperty("actionText", QStringLiteral("执行中"));
+        setToolbarProperty("canStart", false);
         return;
     }
-    if (context.startPending) {
-        m_actionButton->setText(QStringLiteral("等待下位机确认…"));
-        m_actionButton->setEnabled(false);
+    if (std::any_of(m_slotContexts.cbegin(), m_slotContexts.cend(),
+        [](const SlotExecutionContext &context) { return context.startPending; })) {
+        setToolbarProperty("actionText", QStringLiteral("等待下位机确认…"));
+        setToolbarProperty("canStart", false);
         return;
     }
-    if (context.validated) {
-        m_actionButton->setText(QStringLiteral("▶ 开启任务"));
-    } else {
-        m_actionButton->setText(QStringLiteral("▶ 开启任务"));
-    }
-    m_actionButton->setEnabled(context.connected && context.profileLoaded);
+    setToolbarProperty("actionText", QStringLiteral("▶ 开始试验"));
+    setToolbarProperty("canStart", canStart);
 }
 
 /*=============================================================================
@@ -1156,10 +954,10 @@ void TaskExecuteView::refreshActionButton()
 void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
 {
     /* 仅处理本视图管理的槽位范围。 */
-    if (slot < 0 || slot >= m_cards.size()) {
+    if (slot < 0 || slot >= m_slotContexts.size()) {
         qDebug().noquote()
             << QStringLiteral("[TaskExec] onConnectionStateChanged slot=%1 越界(cards=%2) 忽略")
-                   .arg(slot).arg(m_cards.size());
+                   .arg(slot).arg(m_slotContexts.size());
         return;
     }
 
@@ -1169,19 +967,18 @@ void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
 
     SlotExecutionContext &context = m_slotContexts[slot];
     const bool hadRecognizedCard = std::any_of(
-        m_cards.cbegin(), m_cards.cend(),
-        [](const RelayWorkstationCard *card) { return card->isRecognized(); });
+        m_slotContexts.cbegin(), m_slotContexts.cend(),
+        [](const SlotExecutionContext &context) { return context.recognized; });
     context.connected = connected;
 
     /* 驱动卡片头部连接指示灯（绿/灰）和边框发光。 */
-    m_cards[slot]->setConnected(connected);
 
     /* 未连接工位始终显示为空卡；连接后才恢复原配置或装载目录默认项。 */
     if (!connected) {
-        m_cards[slot]->setRecognized(false);
-    } else if (!m_cards[slot]->isRecognized()) {
+        m_slotContexts[slot].recognized = false;
+    } else if (!m_slotContexts.at(slot).recognized) {
         if (context.profileLoaded || context.running) {
-            m_cards[slot]->setRecognized(true);
+            m_slotContexts[slot].recognized = true;
         } else if (!m_catalog.isEmpty()) {
             const int previousSlot = m_currentSlot;
             m_currentSlot = slot;
@@ -1202,27 +999,23 @@ void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
 
     if (!connected && context.running) {
         /* 运行上下文必须保留，重连后由GET_TEST_STATUS重新关联原sub_task。 */
-        m_cards[slot]->setState(RelayWorkstationCard::State::Running,
-                                QStringLiteral("连接中断，等待恢复"));
+        setStationStatus(slot, QStringLiteral("连接中断，等待恢复"));
     } else if (!connected) {
         context.validated = false;
         context.startPending = false;
-        m_cards[slot]->setSelectionEnabled(true);
-        m_cards[slot]->setState(RelayWorkstationCard::State::Stopped,
-                                QStringLiteral("未连接"));
+        setStationStatus(slot, QStringLiteral("未连接"));
     } else if (connected && !context.running && !context.validated) {
-        m_cards[slot]->setSelectionEnabled(true);
-        m_cards[slot]->setState(RelayWorkstationCard::State::Idle,
-                                QStringLiteral("待校验"));
+        setStationStatus(slot, QStringLiteral("待校验"));
     }
 
-    if (connected && (!hadRecognizedCard || !m_cards.at(m_currentSlot)->isRecognized()))
+    refreshOverview();
+    if (connected && (!hadRecognizedCard || !m_slotContexts.at(m_currentSlot).recognized))
         selectSlot(slot);
     else if (!connected && slot == m_currentSlot) {
-        const auto nextConnected = std::find_if(m_cards.cbegin(), m_cards.cend(),
-            [](const RelayWorkstationCard *card) { return card->isRecognized(); });
-        if (nextConnected != m_cards.cend())
-            selectSlot(int(std::distance(m_cards.cbegin(), nextConnected)));
+        const auto nextConnected = std::find_if(m_slotContexts.cbegin(), m_slotContexts.cend(),
+            [](const SlotExecutionContext &context) { return context.recognized; });
+        if (nextConnected != m_slotContexts.cend())
+            selectSlot(int(std::distance(m_slotContexts.cbegin(), nextConnected)));
         else
             refreshActionButton();
     }
@@ -1238,24 +1031,25 @@ void TaskExecuteView::onTestStarted(int slot,
                                     const QString &calibTaskId,
                                     const QString &subTaskId)
 {
-    if (slot < 0 || slot >= m_cards.size())
+    if (slot < 0 || slot >= m_slotContexts.size())
         slot = m_currentSlot;
     SlotExecutionContext &context = m_slotContexts[slot];
     /* 关闭上一任务遗留的详情弹窗，避免继续展示过期子任务数据。 */
     if (TaskMetricDialog *stale = m_metricDialogs.value(slot))
         stale->close();
     context.running = true;
+    context.progressPermille = 0;
+    context.completedRounds = 0;
+    context.taskRounds = qMax(1, context.plan.rounds);
     context.validated = false;
     context.startPending = false;
     context.protocolTaskId = protocolTaskId;
     context.plan.calibTaskId = calibTaskId;
     context.subTaskId = subTaskId;
-    m_cards[slot]->setSelectionEnabled(false);
     if (slot == m_currentSlot)
         refreshActionButton();
-    m_cards[slot]->setEnergized(false);
-    m_cards[slot]->setState(RelayWorkstationCard::State::Running,
-                            QStringLiteral("任务执行中"));
+    context.exceededMetrics.clear();
+    setStationStatus(slot, QStringLiteral("任务执行中"));
 
     /* 数据库任务由流程服务在MCU接受后以事务方式唯一创建，UI仅保存其ID。 */
 }
@@ -1270,7 +1064,7 @@ void TaskExecuteView::onTestStartFailed(int slot, const QString &reason)
     /* 详细失败原因由MainWindow状态栏展示，卡片顶部只显示简短状态。 */
     Q_UNUSED(reason);
 
-    if (slot < 0 || slot >= m_cards.size())
+    if (slot < 0 || slot >= m_slotContexts.size())
         slot = m_currentSlot;
 
     SlotExecutionContext &context = m_slotContexts[slot];
@@ -1278,10 +1072,7 @@ void TaskExecuteView::onTestStartFailed(int slot, const QString &reason)
     context.validated = false;
     context.startPending = false;
     /* 保留已完成任务号和subTaskId，供用户点击卡片追溯本次指标明细。 */
-    m_cards[slot]->setSelectionEnabled(true);
-    m_cards[slot]->setState(
-        RelayWorkstationCard::State::Failed,
-        QStringLiteral("启动失败"));
+    setStationStatus(slot, QStringLiteral("启动失败"));
     if (slot == m_currentSlot)
         refreshActionButton();
 }
@@ -1303,6 +1094,9 @@ void TaskExecuteView::onTestFinished(int slot,
 
     SlotExecutionContext &context = m_slotContexts[slot];
 
+    context.completedRounds = qBound(0, qMax(completedCycles, context.completedRounds), context.taskRounds);
+    context.progressPermille = context.completedRounds * 1000 / qMax(1, context.taskRounds);
+
     /* 由失败指标位掩码统计超限项并给出指标名提示，便于不打开弹框也能定位。 */
     QStringList failNames;
     for (const RelayMetricRule &rule : context.profile.metrics) {
@@ -1318,18 +1112,12 @@ void TaskExecuteView::onTestFinished(int slot,
     context.startPending = false;
     /* 保留已完成任务号和subTaskId，供用户点击卡片追溯本次指标明细。 */
     /* 解锁配置：任务完成后允许在当前工位直接执行下一个任务（报告入口走校验报告页）。 */
-    m_cards[slot]->setSelectionEnabled(true);
-    m_cards[slot]->setState(passed ? RelayWorkstationCard::State::Completed
-                                   : RelayWorkstationCard::State::Failed,
-                            passed
+    context.exceededMetrics = failNames.join(QLatin1Char('\n'));
+    setStationStatus(slot, passed
                                 ? QStringLiteral("完成·%1轮·全部通过").arg(completedCycles)
                                 : QStringLiteral("完成·%1轮·%2项超限")
                                       .arg(completedCycles)
                                       .arg(failNames.size()));
-    m_cards[slot]->setToolTip(failNames.isEmpty()
-                                  ? QStringLiteral("本次任务无超限指标")
-                                  : QStringLiteral("超限指标：%1")
-                                        .arg(failNames.join(QStringLiteral("、"))));
     if (slot == m_currentSlot)
         refreshActionButton();
 }
@@ -1340,7 +1128,7 @@ void TaskExecuteView::onStateChanged(int slot,
                                      quint16 cycleIndex,
                                      quint16 progressPermille)
 {
-    if (slot < 0 || slot >= m_cards.size())
+    if (slot < 0 || slot >= m_slotContexts.size())
         return;
 
     /* 已打开的任务详情窗口同步刷新执行流程页高亮与实时进度。 */
@@ -1350,18 +1138,21 @@ void TaskExecuteView::onStateChanged(int slot,
     SlotExecutionContext &context = m_slotContexts[slot];
     if (!context.running && state >= 1U && state <= 8U)
         return;
+    if (context.running) {
+        // 状态帧的轮次是 MCU 已完成轮数，阶段进度与试验总轮次无关。
+        const int plannedCycles = qMax(1, context.taskRounds);
+        context.completedRounds = qBound(context.completedRounds, int(cycleIndex), plannedCycles);
+        context.progressPermille = context.completedRounds * 1000 / plannedCycles;
+    }
+    refreshOverview();
 
     if (state == 9U) {
-        m_cards[slot]->setState(RelayWorkstationCard::State::Validated,
-                                QStringLiteral("已完成"));
+        setStationStatus(slot, QStringLiteral("已完成"));
     } else if (state == 10U) {
-        m_cards[slot]->setState(RelayWorkstationCard::State::Failed,
-                                QStringLiteral("故障告警"));
+        setStationStatus(slot, QStringLiteral("故障告警"));
     } else if (state >= 1U && state <= 8U) {
         const QString step = executionStepText(slot, state);
-        m_cards[slot]->setState(
-            RelayWorkstationCard::State::Running,
-            step.isEmpty() ? QStringLiteral("执行中 · 第%1轮").arg(qMax<quint16>(1U, cycleIndex))
+        setStationStatus(slot, step.isEmpty() ? QStringLiteral("执行中 · 第%1轮").arg(qMax<quint16>(1U, cycleIndex))
                            : step);
     }
 }

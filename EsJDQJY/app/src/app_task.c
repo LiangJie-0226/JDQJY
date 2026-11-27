@@ -4,6 +4,7 @@
 #include "app_storage.h"
 #include "app_coil_measure.h"
 #include "app_relay_test.h"
+#include "app_network_config.h"
 #include "app_waveform.h"
 #include "app_waveform_net.h"
 #include "bsp_ads1278.h"
@@ -181,6 +182,8 @@ void app_tasks_create(void)
         bsp_led_error_on();
     }
 
+    /* 维护任务最后创建，优先保障原有采样、通信和试验任务。 */
+    app_network_config_init();
     /* 在调度器启动前保存剩余堆空间，供USB启动日志判断任务是否因内存不足失败。 */
     s_task_create_free_heap = xPortGetFreeHeapSize();
     if(0U == s_task_create_error_mask) {

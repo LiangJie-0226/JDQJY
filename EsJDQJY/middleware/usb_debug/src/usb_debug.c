@@ -9,6 +9,7 @@
 #include "task.h"                                                                     /* 引入taskENTER/EXIT_CRITICAL临界区接口。 */
 
 usb_core_driver g_usb_cdc_dev;                                                        /* 定义全局 USB CDC 设备驱动对象。 */
+static void (*s_receiver)(const uint8_t *, uint16_t);
 static uint8_t g_usb_rx_armed = 0U;                                                   /* 定义 USB OUT 端点是否已重新武装的状态标志。 */
 
 /* 发送环形缓冲区，用于缓冲大量调试日志，避免任务阻塞等待 USB 发送完成。 */
@@ -118,14 +119,15 @@ void usb_debug_poll(void)                                                       
             }                                                                        /* 结束提交发送分支。 */
         }                                                                            /* 结束发送消费分支。 */
 
-        /* [DEBUG-PHASE1] 当前仅需输出日志，暂不重新武装 OUT 接收端点，实现只发不收。 */
-        /* if((g_usb_rx_armed == 0U) && (cdc->receive_length == 0U))                     // 如果当前尚未提交新的接收请求则重新武装 OUT 端点。
-        {                                                                            // 打开重新武装接收端点分支。
-        //     cdc->packet_receive = 0U;                                                 // 清除旧的接收完成标记。
-        //     cdc->receive_length = 0U;                                                 // 清除旧的接收长度记录。
-        //     usbd_ep_recev(&g_usb_cdc_dev, CDC_DATA_OUT_EP, cdc->data, USB_CDC_DATA_PACKET_SIZE); // 向 USB 库提交新的接收缓冲区。
-        //     g_usb_rx_armed = 1U;                                                      // 记录接收端点已经处于武装状态。
-        // }                                                                            // 结束重新武装接收端点分支。 */
+        if(s_receiver != NULL && (g_usb_rx_armed == 0U || cdc->packet_receive != 0U)) {
+            if(g_usb_rx_armed != 0U && cdc->receive_length != 0U) {
+                s_receiver(cdc->data, (uint16_t)cdc->receive_length);
+            }
+            cdc->packet_receive = 0U;
+            cdc->receive_length = 0U;
+            g_usb_rx_armed = 1U;
+            usbd_ep_recev(&g_usb_cdc_dev, CDC_DATA_OUT_EP, cdc->data, USB_CDC_DATA_PACKET_SIZE);
+        }
     }                                                                                /* 结束 USB 已配置判断分支。 */
 }                                                                                    /* 结束 USB 调试口轮询服务函数体。 */
 
@@ -211,3 +213,21 @@ void usb_debug_irq_handler(void)                                                
 {                                                                                    /* 打开 USB 中断服务封装函数体。 */
     usbd_isr(&g_usb_cdc_dev);                                                         /* 将 USBHS0 中断转交给 USB 设备库统一处理。 */
 }                                                                                    /* 结束 USB 中断服务封装函数体。 */
+
+void usb_debug_set_receiver(void (*receiver)(const uint8_t *, uint16_t))
+{
+    s_receiver = receiver;
+}
+
+uint16_t usb_debug_write_frame(const uint8_t *data, uint16_t length)
+{
+    uint16_t written = 0U;
+    taskENTER_CRITICAL();
+    const uint16_t free_bytes = (tx_tail + USB_DEBUG_TX_BUF_SIZE - tx_head - 1U)
+                                % USB_DEBUG_TX_BUF_SIZE;
+    if(length <= free_bytes) {
+        written = usb_debug_write(data, length);
+    }
+    taskEXIT_CRITICAL();
+    return written;
+}

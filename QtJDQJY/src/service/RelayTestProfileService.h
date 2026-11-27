@@ -43,15 +43,14 @@ public:
                  RelayTestProfile *profile,
                  QString *error = nullptr) const;
 
-private:
     /**
      * @brief 解析并校验案例XML中的规则和Workflow执行计划。
      * @param xml 案例 TCGL 格式文本（来自磁盘文件）
      * @param scope [out] Header.scope 说明元数据（不参与型号适用性判定）
      * @param rule [out] 解析出的执行规则
      * @param workflow [out] 解析出的 Workflow 执行计划
-     * @param error [out] 校验失败原因
-     * @return 全部校验通过返回 true
+     * @param error [out] 校验失败原因，可为空
+     * @return 校验通过返回 true，否则返回 false。
      */
     static bool parseCaseDefinition(const QString &xml,
                                     QString *scope,

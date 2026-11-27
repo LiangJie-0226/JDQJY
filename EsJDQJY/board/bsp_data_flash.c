@@ -78,7 +78,6 @@ static void bsp_data_flash_spi_init(void)
     spi_byte_access_enable(DATA_FLASH_SPI);
     spi_fifo_threshold_level_set(DATA_FLASH_SPI, SPI_FIFO_TH_01DATA);
     spi_nss_internal_high(DATA_FLASH_SPI);
-    spi_enable(DATA_FLASH_SPI);
 }
 
 /*
@@ -107,9 +106,10 @@ static bsp_data_flash_status_t bsp_data_flash_transaction(const uint8_t *prefix,
         return BSP_DATA_FLASH_ERROR_ARGUMENT;
     }
 
-    /* 清除旧完成标志，声明本次总字节数，随后拉低 CS# 并启动主机传输。 */
+    /* 按 GD32H7 库示例，在 SPI 禁用时设置本次帧数，再启用并启动事务。 */
     spi_i2s_flag_clear(DATA_FLASH_SPI, SPI_STATC_ETC);
     spi_current_data_num_config(DATA_FLASH_SPI, total);
+    spi_enable(DATA_FLASH_SPI);
     gpio_bit_reset(DATA_FLASH_CS_PORT, DATA_FLASH_CS_PIN);
     spi_master_transfer_start(DATA_FLASH_SPI, SPI_TRANS_START);
 
@@ -144,10 +144,18 @@ static bsp_data_flash_status_t bsp_data_flash_transaction(const uint8_t *prefix,
         }
     }
 
-    /* 全部字节完成后停止主机状态机，再拉高 CS# 锁存本条 Flash 指令。 */
+    /* RX FIFO 可读时，SPI 事务可能尚未结束。等待 ET 后再释放 CS#，
+     * 避免写使能、擦除和紧随其后的状态读取跨事务干扰。 */
+    if(0U == bsp_data_flash_wait_flag(SPI_FLAG_ET)) {
+        spi_master_transfer_start(DATA_FLASH_SPI, SPI_TRANS_IDLE);
+        gpio_bit_set(DATA_FLASH_CS_PORT, DATA_FLASH_CS_PIN);
+        bsp_data_flash_spi_init();
+        return BSP_DATA_FLASH_ERROR_SPI;
+    }
+    gpio_bit_set(DATA_FLASH_CS_PORT, DATA_FLASH_CS_PIN);
     spi_master_transfer_start(DATA_FLASH_SPI, SPI_TRANS_IDLE);
     spi_i2s_flag_clear(DATA_FLASH_SPI, SPI_STATC_ETC);
-    gpio_bit_set(DATA_FLASH_CS_PORT, DATA_FLASH_CS_PIN);
+    spi_disable(DATA_FLASH_SPI);
     return BSP_DATA_FLASH_OK;
 }
 

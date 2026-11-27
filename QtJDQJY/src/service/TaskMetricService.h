@@ -25,8 +25,36 @@ struct TaskMetricSnapshot
     int plannedCycleCount = 1;
     int completedCycleCount = 0;
     RelayTestProfile profile;
+    QList<RelayMetricRule> modelStandards;   ///< 当前型号指标库阈值，仅用于补充显示。
+    QList<RelayMetricRule> defaultStandards; ///< 指标库默认阈值，仅用于补充显示。
     QList<MeasureRecord> records;
 };
+
+inline const RelayMetricRule *matchingStandard(const QList<RelayMetricRule> &rules, int itemBit,
+                                        const QString &channel, const QString &unit, int linkId)
+{
+    const QString actual = channel.trimmed().toUpper();
+    const RelayMetricRule *best = nullptr;
+    int bestRank = 0;
+    for (const auto &rule : rules) {
+        if (rule.itemBit != itemBit || (!rule.hasMin && !rule.hasMax)
+            || (!unit.isEmpty() && rule.unit != unit))
+            continue;
+        const QString configured = rule.channel.trimmed().toUpper();
+        const bool contactFamily = itemBit == 5
+            && (configured == QStringLiteral("NC") || configured == QStringLiteral("NO"))
+            && actual.size() > 2 && actual.startsWith(configured);
+        int rank = configured == actual ? 3 : contactFamily ? 2
+                 : configured.isEmpty() || configured == QStringLiteral("ALL") ? 1 : 0;
+        if (rank > 0 && linkId > 0 && rule.linkId == linkId)
+            rank += 3;
+        if (rank > bestRank) {
+            best = &rule;
+            bestRank = rank;
+        }
+    }
+    return best;
+}
 
 /** @class TaskMetricService @brief 从持久层组装统一任务指标展示快照。 */
 class TaskMetricService final : public QObject

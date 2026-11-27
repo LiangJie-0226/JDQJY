@@ -1,0 +1,49 @@
+// 作者 Liangjie，2026-11-26。明确确认动作，并保证触摸模式下的按钮高度。
+import QtQuick
+import QtQuick.Controls.Basic
+
+Dialog {
+    id: dialog
+    property bool touchMode: false
+    property bool destructive: false
+    property string confirmText: qsTr("确定")
+    property string cancelText: qsTr("取消")
+    UiMetrics { id: metrics; touch: dialog.touchMode }
+    palette.windowText: metrics.text
+    palette.text: metrics.text
+
+    header: Label {
+        visible: dialog.title.length > 0
+        text: dialog.title
+        color: metrics.text
+        font.pixelSize: metrics.titleSize
+        font.bold: true
+        padding: dialog.padding
+        elide: Text.ElideRight
+    }
+
+    background: Rectangle {
+        radius: 10
+        color: metrics.card
+        border.color: metrics.border
+    }
+    footer: DialogButtonBox {
+        background: Item {}
+        spacing: metrics.gap
+        alignment: Qt.AlignRight
+        IndustrialButton {
+            touchMode: dialog.touchMode
+            text: dialog.cancelText
+            visible: text.length > 0
+            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+        }
+        IndustrialButton {
+            touchMode: dialog.touchMode
+            destructive: dialog.destructive
+            primary: !destructive
+            text: dialog.confirmText
+            icon.source: destructive ? "../../icons/action-delete.svg" : ""
+            DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+        }
+    }
+}

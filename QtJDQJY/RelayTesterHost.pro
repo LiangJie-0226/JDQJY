@@ -2,7 +2,7 @@
 # RelayTesterHost - Qt 6.x qmake project
 # IDE: Qt Creator (open this file directly)
 # -------------------------------------------------
-QT += core gui widgets network serialport sql charts printsupport xml
+QT += core gui widgets network serialport sql printsupport xml quick quickcontrols2
 
 CONFIG += c++17
 CONFIG += utf8_source
@@ -61,7 +61,6 @@ SOURCES += \
     src/ui/MainWindow.cpp \
     src/ui/view/HistoryView.cpp \
     src/ui/view/LoginDialog.cpp \
-    src/ui/view/SubTaskDetailDialog.cpp \
     src/ui/view/SettingsView.cpp \
     src/ui/view/TaskExecuteView.cpp \
     src/ui/view/TaskMetricDialog.cpp \
@@ -69,10 +68,6 @@ SOURCES += \
     src/ui/view/TemplateView.cpp \
     src/ui/view/TestCaseEditDialog.cpp \
     src/ui/view/TestCaseView.cpp \
-    src/ui/widget/GlassPanel.cpp \
-    src/ui/widget/ElidedLabel.cpp \
-    src/ui/widget/PaginationBar.cpp \
-    src/ui/widget/RelayWorkstationCard.cpp \
     src/util/Logger.cpp \
     src/util/SettingMeta.cpp \
     src/util/Settings.cpp \
@@ -81,6 +76,7 @@ SOURCES += \
 
 HEADERS += \
     src/app/Application.h \
+    src/ui/widget/IndustrialFilePicker.h \
     src/comm/DeviceConnectionService.h \
     src/comm/LinkBase.h \
     src/comm/TcpLink.h \
@@ -130,7 +126,6 @@ HEADERS += \
     src/ui/Theme.h \
     src/ui/view/HistoryView.h \
     src/ui/view/LoginDialog.h \
-    src/ui/view/SubTaskDetailDialog.h \
     src/ui/view/SettingsView.h \
     src/ui/view/TaskExecuteView.h \
     src/ui/view/TaskMetricDialog.h \
@@ -138,18 +133,18 @@ HEADERS += \
     src/ui/view/TemplateView.h \
     src/ui/view/TestCaseEditDialog.h \
     src/ui/view/TestCaseView.h \
-    src/ui/widget/PaginationBar.h \
-    src/ui/widget/ElidedLabel.h \
     src/util/Logger.h \
     src/util/SettingMeta.h \
     src/util/Settings.h \
     src/util/ThemeManager.h \
-    src/util/WindowChrome.h \
-    src/ui/widget/GlassPanel.h \
-    src/ui/widget/RelayWorkstationCard.h
+    src/util/WindowChrome.h
 
 # 资源
 RESOURCES += resource/relay.qrc
+workbenchQml.files = resource/qml/common/IndustrialTextArea.qml resource/qml/common/IndustrialTextField.qml resource/qml/common/IndustrialCheckBox.qml resource/qml/common/IndustrialComboBox.qml resource/qml/common/IndustrialTab.qml resource/qml/common/IndustrialSurface.qml resource/qml/common/ResultBadge.qml resource/qml/common/IndustrialPanel.qml resource/qml/common/StationBadge.qml resource/qml/common/SettingsField.qml resource/qml/HomePage.qml resource/qml/common/IndustrialButton.qml resource/qml/common/ActionDialog.qml resource/qml/MainPage.qml resource/qml/WorkbenchToolbar.qml resource/qml/LoginPage.qml resource/qml/MainNavigation.qml resource/qml/common/UiMetrics.qml resource/qml/SlotConfiguration.qml resource/qml/WorkstationOverview.qml resource/qml/TaskMetrics.qml resource/qml/HistoryReports.qml resource/qml/TestCaseEditor.qml resource/qml/TestCases.qml resource/qml/RelayModels.qml resource/qml/RelayModelBasics.qml resource/qml/RelayModelCases.qml resource/qml/RelayModelMetrics.qml resource/qml/RelayModelEditor.qml resource/qml/SystemConfiguration.qml resource/qml/SystemInformation.qml resource/qml/SettingsNavigation.qml resource/qml/UserManagement.qml resource/qml/CommunicationLog.qml resource/qml/MainStatus.qml resource/qml/MainHeader.qml resource/qml/StartupError.qml resource/qml/common/KeyboardAvoidance.qml resource/qml/SettingsPage.qml resource/qml/WorkbenchPage.qml
+workbenchQml.prefix = /qml
+workbenchQml.base = resource/qml
+RESOURCES += workbenchQml
 
 # Windows 图标与元信息
 win32 {
@@ -159,8 +154,8 @@ win32 {
     QMAKE_TARGET_DESCRIPTION = "继电器智能校验装置上位机"
     QMAKE_TARGET_COMPANY = "YourCompany"
     QMAKE_TARGET_PRODUCT = "RelayTesterHost"
-    # WindowChrome::applyDarkTitleBar 使用 DWM API
-    LIBS += -ldwmapi
+    # WindowChrome::applyTitleBar 使用 DWM API
+    LIBS += -ldwmapi -lgdi32
 }
 
 # Linux：编译时写入 RPATH=$ORIGIN/lib，运行时优先从 lib/ 加载 Qt .so
@@ -187,13 +182,17 @@ UI_DIR      = $$BUILD_ROOT/.ui
 # 因此输出根目录缺这些文件时案例加载会失败。逐文件依赖跟踪：XML 更新或
 # 输出缺失时下一次 make 即自动补齐，无需重新链接。
 DEPLOY_TESTCASE_XMLS = $$files($$PWD/data/testcases/*.xml)
-testcaseXmlDeploy.name = deployTestcaseXml
-testcaseXmlDeploy.input = DEPLOY_TESTCASE_XMLS
-testcaseXmlDeploy.output = $$BUILD_ROOT/data/testcases/${QMAKE_FILE_NAME}
-testcaseXmlDeploy.commands = $$QMAKE_COPY ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
-testcaseXmlDeploy.CONFIG += no_link
-testcaseXmlDeploy.variable_out = PRE_TARGETDEPS
-QMAKE_EXTRA_COMPILERS += testcaseXmlDeploy
+!mkpath($$BUILD_ROOT/data/testcases): error(Cannot create the test case deployment directory)
+for(testcaseXml, DEPLOY_TESTCASE_XMLS) {
+    testcaseName = $$basename(testcaseXml)
+    testcaseOutput = $$BUILD_ROOT/data/testcases/$$testcaseName
+    testcaseTarget = deploy_case_$$replace(testcaseName, [^A-Za-z0-9], _)
+    $${testcaseTarget}.target = $$testcaseOutput
+    $${testcaseTarget}.depends = $$testcaseXml
+    $${testcaseTarget}.commands = $$QMAKE_COPY $$shell_quote($$shell_path($$testcaseXml)) $$shell_quote($$shell_path($$testcaseOutput))
+    QMAKE_EXTRA_TARGETS += $$testcaseTarget
+    PRE_TARGETDEPS += $$testcaseOutput
+}
 
 # 发布模式额外优化
 CONFIG(release, debug|release) {

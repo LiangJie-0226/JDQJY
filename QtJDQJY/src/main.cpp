@@ -22,11 +22,14 @@
 #include "service/AuthService.h"
 #include "util/Settings.h"
 #include "util/Logger.h"
+#include "util/ThemeManager.h"
 #include "ui/view/LoginDialog.h"
 #include "ui/MainWindow.h"
 #include <QCoreApplication>
 #include <QDir>
-#include <QMessageBox>
+#include <QQuickView>
+#include <QQuickItem>
+#include <QScreen>
 
 #include <cstdlib>
 
@@ -83,22 +86,38 @@ int main(int argc, char *argv[])
         Logger::info("Main", "残留 PENDING/RUNNING 任务已恢复为 ABORTED");
     } else {
         Logger::error("Main", "数据库初始化失败：" + dbError);
-        QMessageBox::critical(
-            nullptr,
-            QStringLiteral("数据库初始化失败"),
-            QStringLiteral("无法打开或初始化本地数据库，程序不能继续登录。\n\n%1\n\n"
-                           "请关闭其他正在运行的客户端后重试。")
-                .arg(dbError));
+        QQuickView errorView;
+        errorView.setTitle(QStringLiteral("数据库初始化失败"));
+        errorView.setResizeMode(QQuickView::SizeRootObjectToView);
+        errorView.setInitialProperties({
+            {"message", QStringLiteral("无法打开或初始化本地数据库，程序不能继续登录。\n\n%1\n\n"
+                                       "请关闭其他正在运行的客户端后重试。").arg(dbError)}
+        });
+        errorView.setSource(QUrl(QStringLiteral("qrc:/qml/StartupError.qml")));
+        if (auto *page = errorView.rootObject()) {
+            QObject::connect(page, SIGNAL(closeRequested()), &errorView, SLOT(close()));
+            const QSize available = errorView.screen()->availableGeometry().size();
+            errorView.resize(qMin(560, qMax(1, available.width() - 32)),
+                             qMin(400, qMax(1, available.height() - 48)));
+            errorView.show();
+            app.exec();
+        }
         return EXIT_FAILURE;
     }
 
+    ThemeManager::instance()->loadDefaultTheme();
+
     // ④ 登录认证：用户取消或关闭窗口则退出进程
-    LoginDialog loginDlg;
-    if (loginDlg.exec() != QDialog::Accepted)
-        return 0;
+    {
+        LoginDialog loginDlg;
+        if (!loginDlg.exec())
+            return 0;
+    }
 
     // ⑤ 主窗口
     MainWindow w;
+    if (w.status() != QQuickView::Ready)
+        return EXIT_FAILURE;
     w.show();
 
     return app.exec();

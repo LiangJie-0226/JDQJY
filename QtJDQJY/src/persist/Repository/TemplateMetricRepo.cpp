@@ -78,13 +78,14 @@ QList<TemplateItemConfig *> TemplateMetricRepo::findByTemplate(
 }
 
 bool TemplateMetricRepo::replaceByTemplate(
-    int templateId, const QList<TemplateItemConfig *> &configs)
+    int templateId, const QList<TemplateItemConfig *> &configs,
+        bool useOwnTransaction)
 {
     if (templateId <= 0)
         return false;
 
-    TransactionGuard transaction(Database::instance());
-    if (!transaction)
+    TransactionGuard transaction(useOwnTransaction ? Database::instance() : nullptr);
+    if (useOwnTransaction && !transaction)
         return false;
     if (!DaoHelper::execUpdate(
             Database::instance(),
@@ -118,5 +119,5 @@ bool TemplateMetricRepo::replaceByTemplate(
             return false;
         }
     }
-    return transaction.commit();
+    return !useOwnTransaction || transaction.commit();
 }

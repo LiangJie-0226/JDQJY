@@ -57,6 +57,8 @@ typedef enum
     BUS_CMD_GET_PHY_PARAM   = 0x0AU,    /* 查询物理层参数 */
     BUS_CMD_HEARTBEAT       = 0x10U,    /* 心跳请求 */
     BUS_CMD_HEARTBEAT_ACK   = 0x11U,    /* 心跳应答 */
+    BUS_CMD_NETWORK_CONFIG_READ  = 0x42U, /* USB CDC：读取已保存的网络配置 */
+    BUS_CMD_NETWORK_CONFIG_WRITE = 0x43U, /* USB CDC：校验并固化网络配置 */
 
     BUS_CMD_ERROR           = 0x7FU,    /* 通用错误响应 */
 

@@ -35,13 +35,14 @@ QStringList TemplateCaseLinkRepo::findTemplateCodesForCase(int caseId)
 }
 
 bool TemplateCaseLinkRepo::replaceCaseIds(
-    int templateId, const QList<int> &caseIds)
+    int templateId, const QList<int> &caseIds,
+        bool useOwnTransaction)
 {
     if (templateId <= 0)
         return false;
 
-    TransactionGuard transaction(Database::instance());
-    if (!transaction)
+    TransactionGuard transaction(useOwnTransaction ? Database::instance() : nullptr);
+    if (useOwnTransaction && !transaction)
         return false;
     if (!DaoHelper::execUpdate(
             Database::instance(),
@@ -65,7 +66,7 @@ bool TemplateCaseLinkRepo::replaceCaseIds(
             return false;
         }
     }
-    return transaction.commit();
+    return !useOwnTransaction || transaction.commit();
 }
 
 QList<TemplateCaseMetricSelection> TemplateCaseLinkRepo::findMetricSelections(
@@ -91,13 +92,14 @@ QList<TemplateCaseMetricSelection> TemplateCaseLinkRepo::findMetricSelections(
 bool TemplateCaseLinkRepo::replaceMetricSelections(
     int templateId,
     int caseId,
-    const QList<TemplateCaseMetricSelection> &selections)
+    const QList<TemplateCaseMetricSelection> &selections,
+        bool useOwnTransaction)
 {
     if (templateId <= 0 || caseId <= 0)
         return false;
 
-    TransactionGuard transaction(Database::instance());
-    if (!transaction)
+    TransactionGuard transaction(useOwnTransaction ? Database::instance() : nullptr);
+    if (useOwnTransaction && !transaction)
         return false;
     if (!DaoHelper::execUpdate(
             Database::instance(),
@@ -145,5 +147,5 @@ bool TemplateCaseLinkRepo::replaceMetricSelections(
             return false;
         }
     }
-    return transaction.commit();
+    return !useOwnTransaction || transaction.commit();
 }

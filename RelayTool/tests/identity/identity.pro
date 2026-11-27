@@ -1,5 +1,5 @@
 # 作者 Liangjie；创建日期：2026-10-29。身份协议及TCP回环测试。
-QT += core network testlib
+QT += core network serialport testlib
 CONFIG += console testcase c++17
 TEMPLATE = app
 TARGET = tst_identity

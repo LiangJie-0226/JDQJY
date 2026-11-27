@@ -18,6 +18,10 @@ void usb_debug_init(void);                                                      
 /* 出参：无。 */                                                                      /* 说明无输出参数。 */
 /* 返回值：无。 */                                                                    /* 说明无返回值。 */
 void usb_debug_poll(void);                                                            /* 声明 USB 调试口轮询服务函数。 */
+/** @brief 注册 USB 轮询任务中的接收回调，回调不得阻塞。 */
+void usb_debug_set_receiver(void (*receiver)(const uint8_t *, uint16_t));
+/** @brief 将完整协议帧加入日志发送队列，空间不足时不写入。 */
+uint16_t usb_debug_write_frame(const uint8_t *data, uint16_t length);
 
 /* 函数说明：向 PC 端虚拟串口发送一段数据。 */                                         /* 用中文说明发送接口用途。 */
 /* 入参 `data`：指向待发送数据缓冲区首地址，函数不会修改该缓冲区内容。 */              /* 说明数据指针用途。 */

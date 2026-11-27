@@ -1,4 +1,4 @@
-/* 作者 Liangjie；创建日期：2026-10-29。身份写入完成后由通信服务回读核对。 */
+/* 作者 Liangjie；创建日期：2026-10-29。串口固化与 TCP 验证分栏。 */
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -12,105 +12,265 @@ Rectangle {
     radius: metrics.radius
     border.color: metrics.border
     Theme { id: metrics }
+
     property var service: null
-    property int previousPeer: -1
-    property var pending: ({})
-    property bool confirming: false
-    onVisibleChanged: if (!visible) confirming = false
-    function clear() { sn.text = ""; kind.text = ""; hardware.text = ""; date.text = ""; panel.confirming = false }
-    function submit() {
-        if (service && service.readValid && !service.busy && service.selectedPeer === pending.peer && service.identity.revision === pending.revision)
-            service.writeIdentity(pending.sn, pending.boardType, pending.hardwareVersion, pending.productionDate)
+    property bool networkConfirming: false
+    property var serialChoices: []
+    property string tcpStartError: ""
+    readonly property bool networkInputValid: mac.acceptableInput && ipv4.acceptableInput
+                                              && mask.acceptableInput && gateway.acceptableInput
+                                              && boardId.acceptableInput
+    readonly property var peers: service ? service.peers : []
+    readonly property var selectedPeer: service ? peers.find(peer => peer.id === service.selectedPeer) : null
+    onVisibleChanged: if (!visible) networkConfirming = false
+    onServiceChanged: serialChoices = service ? service.serialPorts : []
+
+    function clearNetworkFields() {
+        mac.clear()
+        ipv4.clear()
+        mask.clear()
+        gateway.clear()
+        boardId.clear()
     }
+
     Connections {
         target: panel.service
         ignoreUnknownSignals: true
         function onChanged() {
-            if (!panel.service) return
-            if (panel.previousPeer !== panel.service.selectedPeer || !panel.service.readValid) panel.clear()
-            panel.previousPeer = panel.service.selectedPeer
-            if (panel.service.busy) panel.confirming = false
+            if (!panel.service.serialOpen || panel.service.busy)
+                panel.networkConfirming = false
+            if (!panel.service.serialOpen)
+                panel.clearNetworkFields()
         }
         function onIdentityRead() {
+            if (!panel.service.serialOpen)
+                return
             const value = panel.service.identity
-            sn.text = value.sn || ""; kind.text = value.boardType || ""
-            hardware.text = value.hardwareVersion || ""; date.text = value.productionDate || ""
+            mac.text = (value.mac || "").toUpperCase()
+            ipv4.text = value.ipv4 || ""
+            mask.text = value.netmask || ""
+            gateway.text = value.gateway || ""
+            boardId.text = value.boardId === undefined ? "" : String(value.boardId)
         }
     }
+
+    component PanelCard: Frame {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 1
+        Layout.alignment: Qt.AlignTop
+        padding: metrics.spaceL
+        background: Rectangle {
+            color: metrics.cardAlt
+            radius: metrics.radius
+            border.color: metrics.border
+        }
+    }
+    component Heading: Label {
+        Layout.fillWidth: true
+        color: metrics.textMain
+        font.pixelSize: metrics.fontTitle
+        font.bold: true
+    }
+    component Description: Label {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+        color: metrics.textSub
+    }
+    component Ipv4Field: TouchTextField {
+        Layout.fillWidth: true
+        validator: RegularExpressionValidator {
+            regularExpression: /(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/
+        }
+    }
+
     ScrollView {
+        id: scroll
         anchors.fill: parent
         anchors.margins: metrics.spaceL
-        id: scroll
+        contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         clip: true
-        ColumnLayout {
+
+        GridLayout {
             width: scroll.availableWidth
-            spacing: metrics.spaceM
-            Label { color: metrics.textMain; text: qsTr("板卡身份"); font.pixelSize: metrics.fontTitle; font.bold: true }
-            Label { color: metrics.textMain; text: qsTr("手动启动监听，等待板卡主动连接。"); Layout.fillWidth: true; wrapMode: Text.Wrap }
-            RowLayout {
-                Label { color: metrics.textMain; text: qsTr("端口") }
-                TouchSpinBox { id: port; objectName: "identityPort"; from: 1; to: 65535; value: 6000; editable: true; textFromValue: function(value) { return String(value) }; valueFromText: function(text) { return Number(text) }; enabled: panel.service && !panel.service.listening }
-                TouchButton { Layout.minimumWidth: metrics.touch ? 140 : 100; objectName: "identityStartListening"; text: qsTr("启动监听"); highlighted: true; enabled: panel.service && !panel.service.listening; onClicked: panel.service.startListening(port.value) }
-                TouchButton { Layout.minimumWidth: metrics.touch ? 140 : 100; objectName: "identityStopListening"; text: qsTr("停止监听"); enabled: panel.service && panel.service.listening; onClicked: panel.service.stopListening() }
-            }
-            Label { color: metrics.textMain; objectName: "identityStatus"; text: panel.service ? panel.service.status : qsTr("身份服务未装配"); Layout.fillWidth: true; wrapMode: Text.Wrap }
-            TouchComboBox {
-                objectName: "identityPeers"; Layout.fillWidth: true
-                model: panel.service ? panel.service.peers : []
-                textRole: "label"; valueRole: "id"
-                enabled: panel.service && !panel.service.busy
-                currentIndex: panel.service ? indexOfValue(panel.service.selectedPeer) : -1
-                onActivated: panel.service.selectedPeer = currentValue
-            }
-            TouchButton { Layout.minimumWidth: metrics.touch ? 140 : 100; objectName: "identityRead"; text: qsTr("读取身份"); enabled: panel.service && panel.service.selectedPeer >= 0 && !panel.service.busy; onClicked: panel.service.readIdentity() }
-            Label { color: metrics.textMain;
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: panel.service && panel.service.readValid ? qsTr("当前固化：SN=%1，板型=%2，硬件=%3，日期=%4，修订=%5").arg(panel.service.identity.sn || qsTr("未写入")).arg(panel.service.identity.boardType || "—").arg(panel.service.identity.hardwareVersion || "—").arg(panel.service.identity.productionDate || "—").arg(panel.service.identity.revision || 0) : qsTr("请先读取所选板卡身份")
-            }
-            GridLayout {
-                columns: 2; Layout.fillWidth: true
-                enabled: panel.service && panel.service.readValid && !panel.service.busy
-                Label { color: metrics.textMain; text: qsTr("SN（必填）") }
-                TouchTextField { id: sn; objectName: "identitySn"; maximumLength: 32; Layout.fillWidth: true }
-                Label { color: metrics.textMain; text: qsTr("板型") }
-                TouchTextField { id: kind; objectName: "identityBoardType"; maximumLength: 32; Layout.fillWidth: true }
-                Label { color: metrics.textMain; text: qsTr("硬件版本") }
-                TouchTextField { id: hardware; objectName: "identityHardwareVersion"; maximumLength: 32; Layout.fillWidth: true }
-                Label { color: metrics.textMain; text: qsTr("生产日期") }
-                TouchTextField { id: date; objectName: "identityProductionDate"; maximumLength: 10; placeholderText: "YYYY-MM-DD"; Layout.fillWidth: true }
-            }
-            Label { color: metrics.textMain; text: qsTr("编号、板型和版本支持字母、数字、下划线、连字符和点。"); Layout.fillWidth: true; wrapMode: Text.Wrap }
-            Rectangle {
-                objectName: "identityOverwriteConfirmation"
-                visible: panel.confirming
-                Layout.fillWidth: true
-                implicitHeight: review.implicitHeight + metrics.spaceL * 2
-                color: metrics.cardAlt
-                radius: metrics.radius
-                border.color: metrics.border
-                ColumnLayout {
-                    id: review
-                    anchors.left: parent.left; anchors.right: parent.right
-                    anchors.top: parent.top; anchors.margins: metrics.spaceL
-                    Label { color: metrics.textMain; text: qsTr("确认覆盖板卡身份"); font.bold: true }
+            columns: width >= (metrics.touch ? 920 : 740) ? 2 : 1
+            columnSpacing: metrics.spaceL
+            rowSpacing: metrics.spaceL
+
+            PanelCard {
+                contentItem: ColumnLayout {
+                    spacing: metrics.spaceM
+                    Heading { text: qsTr("固化参数") }
                     Label {
-                        Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: metrics.textSub
-                        text: panel.service ? qsTr("连接：%1\nSN：%2 → %3\n板型：%4 → %5\n硬件：%6 → %7\n日期：%8 → %9").arg(panel.pending.peer).arg(panel.service.identity.sn || "—").arg(panel.pending.sn || "—").arg(panel.service.identity.boardType || "—").arg(panel.pending.boardType || "—").arg(panel.service.identity.hardwareVersion || "—").arg(panel.pending.hardwareVersion || "—").arg(panel.service.identity.productionDate || "—").arg(panel.pending.productionDate || "—") : ""
+                        Layout.fillWidth: true
+                        text: qsTr("接入一块板卡的 USB CDC，选择 COM 口。保存并回读后，手动重启板卡使配置生效。")
+                        wrapMode: Text.Wrap
+                        color: metrics.textMain
                     }
                     RowLayout {
-                        TouchButton { Layout.minimumWidth: metrics.touch ? 140 : 100; objectName: "identityConfirmWrite"; text: qsTr("确认覆盖"); highlighted: true; onClicked: { panel.confirming = false; panel.submit() } }
-                        TouchButton { Layout.minimumWidth: metrics.touch ? 140 : 100; objectName: "identityCancelWrite"; text: qsTr("取消"); onClicked: panel.confirming = false }
+                        Layout.fillWidth: true
+                        TouchComboBox {
+                            id: serialPort
+                            Layout.fillWidth: true
+                            model: panel.serialChoices
+                            enabled: panel.service && !panel.service.serialOpen
+                            Component.onCompleted: if (panel.service) panel.serialChoices = panel.service.serialPorts
+                        }
+                        TouchButton {
+                            text: qsTr("刷新")
+                            enabled: panel.service && !panel.service.serialOpen
+                            onClicked: panel.serialChoices = panel.service.serialPorts
+                        }
+                        TouchButton {
+                            text: panel.service && panel.service.serialOpen ? qsTr("关闭串口") : qsTr("打开串口")
+                            highlighted: true
+                            enabled: panel.service && !panel.service.listening && (panel.service.serialOpen || serialPort.currentIndex >= 0)
+                            onClicked: {
+                                if (panel.service.serialOpen) panel.service.closeSerial()
+                                else panel.service.openSerial(serialPort.currentText)
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: !panel.service ? qsTr("身份服务未装配") : panel.service.listening ? qsTr("停止 TCP 监听后可打开串口") : panel.service.status
+                        color: metrics.textMain
+                        wrapMode: Text.Wrap
+                    }
+                    TouchButton {
+                        text: qsTr("读取网络配置")
+                        enabled: panel.service && panel.service.serialOpen && !panel.service.busy && !panel.networkConfirming
+                        onClicked: {
+                            panel.clearNetworkFields()
+                            panel.service.readNetwork()
+                        }
+                    }
+                    Label {
+                        visible: panel.service && panel.service.readValid && panel.service.serialOpen
+                        text: panel.service ? qsTr("板卡 UID %1 · 配置修订 %2")
+                            .arg(panel.service.identity.uid || "—").arg(panel.service.identity.revision ?? "—") : ""
+                        color: metrics.textMain
+                    }
+                    GridLayout {
+                        columns: 2
+                        Layout.fillWidth: true
+                        enabled: panel.service && panel.service.serialOpen && panel.service.readValid
+                                 && !panel.service.busy && !panel.networkConfirming
+                        Label { text: qsTr("MAC"); color: metrics.textMain }
+                        TouchTextField {
+                            id: mac
+                            Layout.fillWidth: true
+                            validator: RegularExpressionValidator {
+                                regularExpression: /(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/
+                            }
+                        }
+                        Label { text: qsTr("IPv4"); color: metrics.textMain }
+                        Ipv4Field { id: ipv4 }
+                        Label { text: qsTr("子网掩码"); color: metrics.textMain }
+                        Ipv4Field { id: mask }
+                        Label { text: qsTr("网关"); color: metrics.textMain }
+                        Ipv4Field { id: gateway }
+                        Label { text: qsTr("板号（boardId）"); color: metrics.textMain }
+                        TouchTextField {
+                            id: boardId
+                            numericInput: true
+                            validator: RegularExpressionValidator { regularExpression: /[1-8]/ }
+                        }
+                    }
+                    Description {
+                        text: qsTr("MAC 使用冒号分隔的 6 组十六进制数。IPv4、掩码和网关使用点分十进制，无网关填 0.0.0.0。板号为 1–8。")
+                    }
+                    RowLayout {
+                        TouchButton {
+                            visible: !panel.networkConfirming
+                            text: qsTr("写入并固化")
+                            highlighted: true
+                            enabled: panel.service && panel.service.serialOpen && panel.service.readValid
+                                     && !panel.service.busy && panel.networkInputValid
+                            onClicked: panel.networkConfirming = true
+                        }
+                        TouchButton {
+                            visible: panel.networkConfirming
+                            text: qsTr("确认写入")
+                            highlighted: true
+                            onClicked: {
+                                panel.networkConfirming = false
+                                panel.service.writeNetwork(mac.text, ipv4.text, mask.text, gateway.text, Number(boardId.text))
+                            }
+                        }
+                        TouchButton {
+                            visible: panel.networkConfirming
+                            text: qsTr("取消")
+                            onClicked: panel.networkConfirming = false
+                        }
                     }
                 }
             }
-            TouchButton { Layout.minimumWidth: metrics.touch ? 140 : 100;
-                objectName: "identityWrite"; text: qsTr("写入并固化"); highlighted: true
-                visible: !panel.confirming
-                enabled: panel.service && panel.service.readValid && !panel.service.busy && sn.text.length > 0
-                onClicked: {
-                    panel.pending = {peer: panel.service.selectedPeer, revision: panel.service.identity.revision, sn: sn.text, boardType: kind.text, hardwareVersion: hardware.text, productionDate: date.text}
-                    if (panel.service.identity.sn) panel.confirming = true
-                    else panel.submit()
+
+            PanelCard {
+                contentItem: ColumnLayout {
+                    spacing: metrics.spaceM
+                    Heading { text: qsTr("TCP 验证") }
+                    Description { text: qsTr("板卡重启并接入网线后，启动与板卡目标端口一致的监听，查看连接和心跳。") }
+                    Label { text: qsTr("监听端口"); color: metrics.textMain }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        TouchSpinBox {
+                            id: port
+                            objectName: "identityPort"
+                            from: 1
+                            to: 65535
+                            value: 6000
+                            editable: true
+                            textFromValue: value => String(value)
+                            valueFromText: value => Number(value)
+                            enabled: panel.service && !panel.service.listening && !panel.service.serialOpen
+                        }
+                        TouchButton {
+                            objectName: "identityStartListening"
+                            visible: !panel.service?.listening
+                            text: qsTr("启动监听")
+                            highlighted: true
+                            enabled: panel.service && !panel.service.serialOpen
+                            onClicked: {
+                                panel.service.startListening(port.value)
+                                panel.tcpStartError = panel.service.listening ? "" : panel.service.status
+                            }
+                        }
+                        TouchButton {
+                            objectName: "identityStopListening"
+                            visible: panel.service?.listening ?? false
+                            text: qsTr("停止监听")
+                            onClicked: panel.service.stopListening()
+                        }
+                    }
+                    Description {
+                        objectName: "identityStatus"
+                        text: !panel.service ? qsTr("身份服务未装配")
+                            : panel.service.serialOpen ? qsTr("关闭串口后可启动 TCP 监听")
+                            : panel.service.listening ? panel.service.status : panel.tcpStartError || qsTr("未监听")
+                    }
+                    Description {
+                        text: qsTr("已连接 %1 块板卡 · 已收到有效心跳 %2 块")
+                            .arg(panel.peers.length).arg(panel.peers.filter(peer => peer.boardId > 0).length)
+                    }
+                    TouchComboBox {
+                        objectName: "identityPeers"
+                        Layout.fillWidth: true
+                        model: panel.peers
+                        textRole: "label"
+                        valueRole: "id"
+                        enabled: panel.peers.length > 0
+                        currentIndex: panel.service ? indexOfValue(panel.service.selectedPeer) : -1
+                        onActivated: panel.service.selectedPeer = currentValue
+                    }
+                    Description {
+                        text: !panel.selectedPeer ? qsTr("选择已连接的板卡可查看板号")
+                            : panel.selectedPeer.boardId > 0 ? qsTr("已收到心跳 · 板号 %1").arg(panel.selectedPeer.boardId)
+                            : qsTr("TCP 已连接 · 等待有效心跳")
+                    }
                 }
             }
         }

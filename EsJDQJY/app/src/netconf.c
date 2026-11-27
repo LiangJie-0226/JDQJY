@@ -1,4 +1,5 @@
 #include "netconf.h"
+#include "app_network_config.h"
 #include "bsp_core_board.h"
 #include "bsp_clock.h"
 #include "bsp_enet_config.h"
@@ -327,12 +328,14 @@ uint8_t netconf_init(void)
     }
     netconf_log_text("[网络] TCP/IP协议栈初始化完成，开始添加网络接口\r\n");
 
-    IP4_ADDR(ip_2_ip4(&ipaddr), APP_NET_RMII_IP0, APP_NET_RMII_IP1, APP_NET_RMII_IP2, APP_NET_RMII_IP3);
-    IP4_ADDR(ip_2_ip4(&netmask), APP_NET_RMII_NETMASK0, APP_NET_RMII_NETMASK1, APP_NET_RMII_NETMASK2, APP_NET_RMII_NETMASK3);
-    IP4_ADDR(ip_2_ip4(&gateway), APP_NET_RMII_GATEWAY0, APP_NET_RMII_GATEWAY1, APP_NET_RMII_GATEWAY2, APP_NET_RMII_GATEWAY3);
+    const app_storage_network_t *config = app_network_config_active();
+    IP4_ADDR(ip_2_ip4(&ipaddr), config->ip[0], config->ip[1], config->ip[2], config->ip[3]);
+    IP4_ADDR(ip_2_ip4(&netmask), config->mask[0], config->mask[1], config->mask[2], config->mask[3]);
+    IP4_ADDR(ip_2_ip4(&gateway), config->gateway[0], config->gateway[1], config->gateway[2], config->gateway[3]);
 
     memset(&g_rmii_netif, 0, sizeof(g_rmii_netif));
-    if(netif_add(&g_rmii_netif, ip_2_ip4(&ipaddr), ip_2_ip4(&netmask), ip_2_ip4(&gateway), NULL, ethernetif_init, tcpip_input) == NULL) {
+    if(netif_add(&g_rmii_netif, ip_2_ip4(&ipaddr), ip_2_ip4(&netmask), ip_2_ip4(&gateway),
+                 (void *)config->mac, ethernetif_init, tcpip_input) == NULL) {
         netconf_log_text("[网络] lwIP网络接口添加失败\r\n");
         return 0U;
     }

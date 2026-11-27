@@ -9,6 +9,9 @@
 #define APPLICATION_H
 
 #include <QApplication>
+#ifdef Q_OS_WIN
+#include <QAbstractNativeEventFilter>
+#endif
 
 /**
  * @class Application
@@ -17,6 +20,9 @@
  * 封装 QApplication，提供统一的启动配置入口。
  */
 class Application : public QApplication
+#ifdef Q_OS_WIN
+                  , private QAbstractNativeEventFilter
+#endif
 {
     Q_OBJECT
 public:
@@ -27,8 +33,14 @@ public:
      */
     explicit Application(int &argc, char **argv);
 
-    /** @brief 在顶层窗口显示后同步原生标题栏主题并本地化标准按钮。 */
+    /** @brief 在顶层窗口显示后同步原生标题栏主题。 */
     bool notify(QObject *receiver, QEvent *event) override;
+
+#ifdef Q_OS_WIN
+private:
+    /** @brief 用主题底色填充 Windows 原生窗口的首帧背景。 */
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
+#endif
 };
 
 #endif // APPLICATION_H

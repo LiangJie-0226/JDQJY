@@ -9,10 +9,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
-#include <QMainWindow>
-#include <QStackedWidget>
-#include <QPushButton>
-#include <QLabel>
+#include <QQuickView>
 #include <QByteArray>
 
 class DeviceConnectionService;
@@ -29,25 +26,20 @@ class TemplateView;
 class HistoryView;
 class TestCaseView;
 class SettingsView;
-class QDialog;
-class QPlainTextEdit;
-class QComboBox;
-class QLineEdit;
+class QQuickItem;
 class QTimer;
-class QTableWidget;
-class QTabWidget;
 
-class MainWindow : public QMainWindow
+class MainWindow : public QQuickView
 {
     Q_OBJECT
 public:
-    explicit MainWindow(QWidget *parent = nullptr);
+    MainWindow();
     ~MainWindow() override;
 
-protected:
-    void showEvent(QShowEvent *e) override;
-
 private slots:
+    void showCommunicationLog();
+    void relogin();
+    void saveDisplayMode(const QString &mode);
     /**
      * @brief 切换中央堆叠视图的当前页面。
      * @param index 目标视图索引（0=任务执行, 1=校验报告, 2=型号管理, 3=测试案例）
@@ -81,7 +73,8 @@ private slots:
     void onHeartbeatFlashEnd();
 
     /** @brief 调试面板发送按钮：解析HEX输入并下发。 */
-    void onDebugSendClicked();
+    void onDebugSendClicked(int slot, const QString &text);
+    void clearCommunicationLog();
 
 private:
     /**
@@ -95,7 +88,7 @@ private:
     void setupTopBar();
 
     /**
-     * @brief 构建中央堆叠视图，将各功能页加入 QStackedWidget。
+     * @brief 构建中央堆叠视图，连接 QML 功能页与业务服务。
      */
     void setupViews();
 
@@ -103,9 +96,14 @@ private:
      * @brief 构建底部状态栏，显示会话、型号、批次、电压、轮次、时间。
      */
     void setupStatusBar();
+    void setStatusField(const char *field, const QString &value);
+    void showStatusMessage(const QString &message, int durationMs);
+    QQuickItem *m_statusView = nullptr;
+    QTimer *m_statusMessageTimer = nullptr;
 
     /** @brief 创建独立悬浮的临时TCP二进制日志窗口。 */
     void setupCommunicationLog();
+    void setLogHeartbeat(const QString &state, const QString &message);
 
     /** @brief 将指定工位的一条收发报文及协议说明追加到通信日志悬浮窗。 */
     void appendCommunicationLog(int slot, bool sentByServer, const QByteArray &data);
@@ -118,40 +116,15 @@ private:
      */
     void setupConnections();
 
-    QWidget *m_topBar = nullptr;       ///< 顶部导航栏容器
-    QStackedWidget *m_stack = nullptr; ///< 中央堆叠视图容器
+    QQuickItem *m_navigation = nullptr; ///< 自适应主导航。
 
-    QPushButton *m_navTask     = nullptr; ///< 「任务执行」导航按钮
-    QPushButton *m_navReport   = nullptr; ///< 「校验报告」导航按钮
-    QPushButton *m_navTemplate = nullptr; ///< 「型号管理」导航按钮
-    QPushButton *m_navTestCase = nullptr; ///< 「测试案例」导航按钮
-    QPushButton *m_navSettings = nullptr; ///< 「系统设置」导航按钮
-
-    QPushButton *m_userMenuButton = nullptr; ///< 当前用户下拉菜单按钮
-
-    QLabel *m_sbSession = nullptr; ///< 状态栏：会话号
-    QLabel *m_sbModel = nullptr;   ///< 状态栏：型号名称
-    QLabel *m_sbLot = nullptr;     ///< 状态栏：批次号
-    QLabel *m_sbVoltage = nullptr; ///< 状态栏：当前电压
-    QLabel *m_sbRound = nullptr;   ///< 状态栏：当前轮次
-    QLabel *m_sbTime = nullptr;    ///< 状态栏：实时时钟
-
-    QDialog *m_communicationLogDialog = nullptr; ///< 不占用主界面布局的临时通信日志弹窗。
-    QTableWidget *m_protocolFrameTable = nullptr; ///< 协议报文摘要表。
-    QTableWidget *m_protocolFieldTable = nullptr; ///< 当前报文字段详情表。
-    QPlainTextEdit *m_protocolRawHexEdit = nullptr; ///< 当前报文原始HEX。
-    QPlainTextEdit *m_connectionLogEdit = nullptr; ///< 独立TCP连接状态日志。
-    QTabWidget *m_communicationTabs = nullptr; ///< 报文与连接日志页签。
+    QQuickItem *m_logPage = nullptr; ///< 主窗口持有的通信日志页面。
 
     /* 心跳指示 */
-    QLabel *m_heartbeatLed = nullptr;       ///< 心跳指示灯（绿闪=活跃，灰=超时）
-    QLabel *m_heartbeatText = nullptr;      ///< 心跳状态文字
     QTimer *m_heartbeatTimeout = nullptr;   ///< 心跳超时定时器（5s无数据→灰）
     QTimer *m_heartbeatFlash = nullptr;     ///< 心跳闪烁定时器（150ms亮绿→稳绿）
 
     /* 协议调试 */
-    QComboBox *m_debugSlotCombo = nullptr;  ///< 调试目标槽位下拉框
-    QLineEdit *m_debugHexInput = nullptr;   ///< HEX指令输入框
     // 业务服务
     DeviceConnectionService *m_connection = nullptr; ///< Qt TCP服务端连接管理。
     RelayTestWorkflowService *m_testWorkflow = nullptr; ///< 试验启动流程编排服务。

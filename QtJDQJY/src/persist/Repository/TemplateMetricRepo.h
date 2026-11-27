@@ -24,7 +24,8 @@ public:
 
     /** @brief 在一个事务内全量替换指定型号的指标配置。 */
     static bool replaceByTemplate(
-        int templateId, const QList<TemplateItemConfig *> &configs);
+        int templateId, const QList<TemplateItemConfig *> &configs,
+        bool useOwnTransaction = true);
 };
 
 #endif // TEMPLATEMETRICREPO_H

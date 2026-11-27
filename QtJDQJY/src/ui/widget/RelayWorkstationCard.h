@@ -113,7 +113,10 @@ public:
     /** @brief 更新当前工位真实DUT序列号。 */
     void setSampleCode(const QString &sampleCode) { m_sampleCode = sampleCode.trimmed(); }
 
+    QString statusText() const;
+
 signals:
+    void presentationChanged();
     /** @brief 用户点击已识别卡片时发出。 */
     void selected(int slotIndex);
 

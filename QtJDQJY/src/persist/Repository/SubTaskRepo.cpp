@@ -114,8 +114,9 @@ HistoryWhereClause buildHistoryWhere(const QString &relaySn,
         clause.binds << DaoHelper::likeOf(taskNo);
     }
     if (!reportNo.isEmpty()) {
-        clause.conds << QStringLiteral("st.report_no LIKE ?");
-        clause.binds << DaoHelper::likeOf(reportNo);
+        clause.conds << QStringLiteral("(st.report_no LIKE ? OR st.relay_sn LIKE ?)");
+        const QString pattern = DaoHelper::likeOf(reportNo);
+        clause.binds << pattern << pattern;
     }
     if (!modelKeyword.isEmpty()) {
         clause.conds << QStringLiteral(
@@ -315,6 +316,7 @@ QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
         " COALESCE(NULLIF(tc.version,''),st.test_case_version_snap) AS test_case_version,"
         " st.test_case_name_snap,st.test_case_version_snap,"
         " ct.operator AS operator_name,st.relay_sn,st.slot,st.result,"
+        " ct.status AS calib_status,"
         " st.planned_cycle_count,st.cycle_count,st.pass_count,st.fail_count,"
         " st.started_at,st.finished_at"
         " FROM sub_task AS st"
@@ -323,8 +325,10 @@ QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
         " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id");
     if (!clause.conds.isEmpty())
         sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
+    // 按同一来源的创建时间排列，避免把本地创建时间与 UTC 开始时间混排。
     sql += QStringLiteral(
-        " ORDER BY COALESCE(st.started_at,st.created_at) DESC LIMIT ? OFFSET ?");
+        " ORDER BY ct.created_at DESC, ct.calib_task_id DESC, st.slot ASC,"
+        " st.created_at DESC, st.sub_task_id ASC LIMIT ? OFFSET ?");
 
     auto q = Database::instance()->prepare(sql);
     for (const QVariant &value : clause.binds)

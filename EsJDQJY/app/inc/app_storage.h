@@ -30,6 +30,8 @@ extern "C" {
 /* 16路ADS1278波形通道分段校准表，占用元数据分区第2个4KB扇区。 */
 #define APP_STORAGE_WAVEFORM_CALIB_ADDRESS      0x00001000UL
 #define APP_STORAGE_WAVEFORM_CALIB_SIZE         0x00001000UL
+#define APP_STORAGE_NETWORK_A_ADDRESS           0x00002000UL
+#define APP_STORAGE_NETWORK_B_ADDRESS           0x00003000UL
 #define APP_STORAGE_TEST_BASE                   0x00010000UL
 #define APP_STORAGE_TEST_SIZE                   0x00400000UL
 #define APP_STORAGE_TEST_SLOT_SIZE              0x00001000UL
@@ -48,6 +50,11 @@ extern "C" {
 /* 编译期检查：禁止分区重叠或越过W25Q256JV的32MB边界。 */
 #if ((APP_STORAGE_TEST_BASE + APP_STORAGE_TEST_SIZE) > APP_STORAGE_FAULT_BASE)
 #error "Data Flash test partition overlaps fault partition"
+#endif
+#if ((APP_STORAGE_WAVEFORM_CALIB_ADDRESS + APP_STORAGE_WAVEFORM_CALIB_SIZE) > APP_STORAGE_NETWORK_A_ADDRESS) \
+ || ((APP_STORAGE_NETWORK_A_ADDRESS + 0x1000UL) > APP_STORAGE_NETWORK_B_ADDRESS) \
+ || ((APP_STORAGE_NETWORK_B_ADDRESS + 0x1000UL) > (APP_STORAGE_METADATA_BASE + APP_STORAGE_METADATA_SIZE))
+#error "Data Flash network configuration overlaps another partition"
 #endif
 #if ((APP_STORAGE_FAULT_BASE + APP_STORAGE_FAULT_SIZE) > APP_STORAGE_SELF_TEST_ADDRESS)
 #error "Data Flash fault partition overlaps self-test sector"
@@ -102,6 +109,22 @@ app_storage_status_t app_storage_boot_self_test_status(void);
 app_storage_status_t app_storage_self_test(void);
 /* 计算标准IEEE CRC32；空数据长度为0时结果为0。 */
 uint32_t app_storage_crc32(const void *data, uint32_t length);
+
+/** @brief 网络配置的持久化字段，IPv4 数组按网络字节顺序排列。 */
+typedef struct {
+    uint32_t revision;
+    uint8_t mac[6];
+    uint8_t ip[4];
+    uint8_t mask[4];
+    uint8_t gateway[4];
+    uint8_t board_id;
+    uint8_t reserved;
+} app_storage_network_t;
+
+/** @brief 读取最近提交的网络配置。 */
+app_storage_status_t app_storage_network_load(app_storage_network_t *config);
+/** @brief 将配置写入备用扇区并回读确认。 */
+app_storage_status_t app_storage_network_save(const app_storage_network_t *config);
 
 /* 测试记录：每个sequence映射到一个4KB槽，保存前自动擦除该槽。 */
 app_storage_status_t app_storage_test_record_save(uint32_t sequence,

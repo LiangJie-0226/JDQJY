@@ -8,6 +8,7 @@ import "common"
 
 Rectangle {
     id: page
+    property bool operationsAllowed: true
     property bool touchMode: false
     property url downloadFolder
     property alias keyword: searchBox.text
@@ -144,7 +145,7 @@ Rectangle {
                     Action {
                         text: "新增案例"
                         icon.source: page.actionIcon("M12 5v14M5 12h14")
-                        enabled: !page.editing
+                        enabled: page.operationsAllowed && !page.editing
                         onClicked: page.beginEdit(-1)
                     }
                 }
@@ -179,9 +180,9 @@ Rectangle {
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     spacing: metrics.gap
-                    Action { text: "导入 XML"; icon.source: "../icons/action-export.svg"; enabled: !page.editing; onClicked: page.importXml(-1) }
+                    Action { text: "导入 XML"; icon.source: "../icons/action-export.svg"; enabled: page.operationsAllowed && !page.editing; onClicked: page.importXml(-1) }
                     Action {
-                        text: "下载模板"
+                        text: "下载模板"; enabled: page.operationsAllowed
                         icon.source: "../icons/action-export.svg"
                         onClicked: page.downloadXml(-1, String(page.downloadFolder).replace(/\/$/, "") + "/测试案例模板.xml")
                     }
@@ -232,13 +233,14 @@ Rectangle {
                             }
                             Action {
                                 display: AbstractButton.IconOnly
-                                text: "编辑案例"
+                                text: "编辑案例"; enabled: page.operationsAllowed
                                 icon.source: "../icons/action-edit.svg"
                                 onClicked: page.beginEdit(entry.modelData.caseId)
                             }
                             Action {
                                 display: AbstractButton.IconOnly
                                 text: "删除案例"
+                                enabled: page.operationsAllowed
                                 icon.source: "../icons/action-delete.svg"
                                 icon.color: metrics.error
                                 onClicked: { deletion.selectedCase = entry.modelData; deletion.open() }
@@ -310,8 +312,8 @@ Rectangle {
                     visible: !page.editing && Boolean(page.selectedCase)
                     spacing: 6
                     Item { Layout.fillWidth: true }
-                    Action { text: "下载 XML"; icon.source: "../icons/action-export.svg"; onClicked: page.downloadXml(page.selectedId, page.selectedCase.suggestedFile) }
-                    Action { text: "编辑案例"; primary: true; icon.source: "../icons/action-edit.svg"; onClicked: page.beginEdit(page.selectedId) }
+                    Action { text: "下载 XML"; enabled: page.operationsAllowed; icon.source: "../icons/action-export.svg"; onClicked: page.downloadXml(page.selectedId, page.selectedCase.suggestedFile) }
+                    Action { text: "编辑案例"; enabled: page.operationsAllowed; primary: true; icon.source: "../icons/action-edit.svg"; onClicked: page.beginEdit(page.selectedId) }
                 }
             }
         }

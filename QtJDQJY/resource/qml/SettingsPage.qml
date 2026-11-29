@@ -5,6 +5,7 @@ import "common"
 
 Rectangle {
     id: page
+    property bool operationsAllowed: true
     property bool touchMode: false
     property var information: []
     signal sectionRequested(int section)
@@ -25,8 +26,8 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
-            SystemConfiguration { objectName: "systemConfiguration"; touchMode: page.touchMode }
-            UserManagement { objectName: "userManagement"; touchMode: page.touchMode }
+            SystemConfiguration { operationsAllowed: page.operationsAllowed; objectName: "systemConfiguration"; touchMode: page.touchMode }
+            UserManagement { enabled: page.operationsAllowed; objectName: "userManagement"; touchMode: page.touchMode }
             SystemInformation { touchMode: page.touchMode; entries: page.information }
         }
     }

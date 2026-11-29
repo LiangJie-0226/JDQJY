@@ -7,6 +7,7 @@ import "common"
 
 ScrollView {
     id: overview
+    property bool operationsAllowed: true
     property bool touchMode: false
     property bool singleMode: false
     property var stations: []
@@ -480,7 +481,7 @@ ScrollView {
                             Accessible.name: text
                             ToolTip.visible: actions.iconOnly && hovered
                             ToolTip.text: text
-                            enabled: card.canConfigure
+                            enabled: overview.operationsAllowed && card.canConfigure
                             Layout.fillWidth: !overview.singleMode || !card.sideBySide
                             Layout.minimumHeight: overview.compact && overview.touchMode ? 44 : metrics.controlHeight
                             Layout.preferredHeight: overview.compact && overview.touchMode ? 44 : metrics.controlHeight

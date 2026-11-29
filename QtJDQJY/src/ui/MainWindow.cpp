@@ -241,6 +241,8 @@ void MainWindow::setupTopBar()
 
 void MainWindow::saveDisplayMode(const QString &mode)
 {
+    if (!AuthService::instance()->currentUser().isValid())
+        return;
     if (mode != QStringLiteral("auto") && mode != QStringLiteral("touch")
         && mode != QStringLiteral("desktop"))
         return;
@@ -346,6 +348,9 @@ bool MainWindow::ensureLoggedIn()
     const bool accepted = dialog.exec();
     m_loginOpen = false;
     refreshAccount();
+    if (accepted && !canOpenSystemSettings() && !rootObject()->property("homeOpen").toBool()
+        && rootObject()->property("currentPage").toInt() == 4)
+        switchView(0);
     return accepted && AuthService::instance()->currentUser().isValid();
 }
 
@@ -598,6 +603,8 @@ void MainWindow::clearCommunicationLog()
 /** @brief 解析HEX输入并向目标槽位发送原始BACP帧。 */
 void MainWindow::onDebugSendClicked(int slot, const QString &text)
 {
+    if (!AuthService::instance()->currentUser().isValid())
+        return;
     const QString hexText = text.trimmed();
     if (hexText.isEmpty())
         return;
@@ -733,6 +740,8 @@ void MainWindow::setupConnections()
     /* 工作台只提交工位和不可变配置快照，启动时序全部由流程服务执行。 */
     connect(m_taskExec, &TaskExecuteView::startExecutionRequested,
             this, [this](const QList<int> &slotIndices) {
+        if (!AuthService::instance()->currentUser().isValid())
+            return;
         QList<RelayTestProfile> profiles;
         profiles.reserve(slotIndices.size());
         for (int slot : slotIndices)
@@ -855,9 +864,7 @@ void MainWindow::switchView(int index)
 {
     if (!rootObject() || index < 0 || index > 5)
         return;
-    if (!ensureLoggedIn())
-        return;
-    if (index == 4 && !canOpenSystemSettings()) {
+    if (index == 4 && AuthService::instance()->currentUser().isValid() && !canOpenSystemSettings()) {
         showStatusMessage(tr("当前账号无权访问系统设置。"), 3000);
         index = 0;
     }

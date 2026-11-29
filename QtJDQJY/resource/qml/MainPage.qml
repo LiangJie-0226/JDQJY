@@ -63,12 +63,12 @@ Rectangle {
                 }
                 StackLayout {
                     currentIndex: shell.currentPage
-                    WorkbenchPage { id: workbench; objectName: "workbenchPage"; touchMode: shell.touchMode }
-                    HistoryReports { objectName: "historyPage"; touchMode: shell.touchMode }
-                    RelayModels { objectName: "modelsPage"; touchMode: shell.touchMode }
-                    TestCases { objectName: "testCasesPage"; touchMode: shell.touchMode }
-                    SettingsPage { id: settingsPage; objectName: "settingsPage"; touchMode: shell.touchMode }
-                    CommunicationLog { objectName: "communicationLogPage"; touchMode: shell.touchMode }
+                    WorkbenchPage { operationsAllowed: header.loggedIn; id: workbench; objectName: "workbenchPage"; touchMode: shell.touchMode }
+                    HistoryReports { operationsAllowed: header.loggedIn; objectName: "historyPage"; touchMode: shell.touchMode }
+                    RelayModels { operationsAllowed: header.loggedIn; objectName: "modelsPage"; touchMode: shell.touchMode }
+                    TestCases { operationsAllowed: header.loggedIn; objectName: "testCasesPage"; touchMode: shell.touchMode }
+                    SettingsPage { operationsAllowed: header.loggedIn && header.settingsAllowed; id: settingsPage; objectName: "settingsPage"; touchMode: shell.touchMode }
+                    CommunicationLog { operationsAllowed: header.loggedIn; objectName: "communicationLogPage"; touchMode: shell.touchMode }
                 }
             }
             MainStatus {

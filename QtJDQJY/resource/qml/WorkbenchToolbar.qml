@@ -7,6 +7,7 @@ import "common"
 
 Rectangle {
     id: toolbar
+    property bool operationsAllowed: true
     property bool touchMode: false
     UiMetrics { id: metrics; touch: toolbar.touchMode }
     property string title: "实验工作台"
@@ -21,7 +22,7 @@ Rectangle {
     property int batchCaseId: -1
     property bool batchCaseLocked: false
     property var stationSummary: []
-    readonly property string startHint: canStart || !stationSummary.length ? ""
+    readonly property string startHint: !operationsAllowed ? "登录后可操作" : canStart || !stationSummary.length ? ""
         : stationSummary.some(station => station.stateKey === "running") ? "试验进行中"
         : stationSummary.some(station => station.stateKey === "pending") ? "等待下位机确认"
         : !stationSummary.some(station => station.stateKey !== "offline") ? "当前无在线工位"
@@ -55,7 +56,7 @@ Rectangle {
             Layout.minimumWidth: toolbar.touchMode ? 142 : 120
             text: toolbar.startHint.length ? "开始试验" : toolbar.actionText.replace(/^▶\s*/, "")
             icon.source: text.indexOf("开始试验") >= 0 ? "../icons/action-start.svg" : ""
-            enabled: toolbar.canStart
+            enabled: toolbar.operationsAllowed && toolbar.canStart
             onClicked: toolbar.startRequested()
         }
         IndustrialButton {
@@ -70,6 +71,7 @@ Rectangle {
             icon.source: "../icons/action-stop.svg"
             Accessible.name: text
             Accessible.description: "停止正在运行的试验，可按工位选择"
+            enabled: toolbar.operationsAllowed
             onClicked: toolbar.stopRequested()
         }
         IndustrialComboBox {
@@ -85,7 +87,7 @@ Rectangle {
             valueRole: "id"
             currentIndex: toolbar.batchCaseId > 0 ? indexOfValue(toolbar.batchCaseId) : -1
             displayText: currentIndex >= 0 ? currentText : "选择试验类型"
-            enabled: count > 0 && !toolbar.batchCaseLocked
+            enabled: toolbar.operationsAllowed && count > 0 && !toolbar.batchCaseLocked
             Accessible.name: "批次试验类型"
             onActivated: toolbar.batchCaseRequested(currentValue)
         }

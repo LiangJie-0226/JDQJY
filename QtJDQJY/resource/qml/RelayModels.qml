@@ -7,6 +7,7 @@ import "common"
 
 Rectangle {
     id: page
+    property bool operationsAllowed: true
     property bool touchMode: false
     property bool editorOpen: false
     property string editorTitle: ""
@@ -138,7 +139,7 @@ Rectangle {
                 Action {
                     text: "新增型号"
                     icon.source: page.actionIcon("M12 5v14M5 12h14")
-                    enabled: !page.editorOpen
+                    enabled: page.operationsAllowed && !page.editorOpen
                     onClicked: {
                         page.selectedModelId = -1
                         page.addRequested()
@@ -240,7 +241,7 @@ Rectangle {
                             }
                             Action {
                                 text: "编辑"
-                                enabled: !page.editorOpen
+                                enabled: page.operationsAllowed && !page.editorOpen
                                 display: AbstractButton.IconOnly
                                 icon.source: "../icons/action-edit.svg"
                                 ToolTip.visible: hovered
@@ -252,7 +253,7 @@ Rectangle {
                             }
                             Action {
                                 text: "删除"
-                                enabled: !page.editorOpen
+                                enabled: page.operationsAllowed && !page.editorOpen
                                 display: AbstractButton.IconOnly
                                 icon.source: "../icons/action-delete.svg"
                                 icon.color: metrics.error

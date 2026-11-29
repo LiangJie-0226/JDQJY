@@ -7,6 +7,7 @@ import "common"
 
 Rectangle {
     id: page
+    property bool operationsAllowed: true
     property bool touchMode: false
     property string heartbeatState: "lost"
     property string heartbeatText: "心跳未建立"
@@ -262,7 +263,7 @@ Rectangle {
                             text: "发送"
                             anchors.right: parent.right
                             y: input.y
-                            enabled: input.text.trim().length > 0
+                            enabled: page.operationsAllowed && input.text.trim().length > 0
                             height: metrics.controlHeight
                             onClicked: page.sendRequested(station.currentIndex, input.text)
                         }
@@ -290,6 +291,7 @@ Rectangle {
                 touchMode: page.touchMode
                 text: "清空"
                 icon.source: "../icons/action-delete.svg"
+                enabled: page.operationsAllowed
                 onClicked: page.clearRequested()
             }
             IndustrialButton {

@@ -13,6 +13,7 @@
  * 再交给RelayTestCommandService完成协议编码和网络发送。
  */
 #include "TaskExecuteView.h"
+#include "service/AuthService.h"
 
 #include "model/SubTask.h"
 #include "service/RelayTestProfileService.h"

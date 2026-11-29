@@ -6,6 +6,7 @@ import "common"
 
 Rectangle {
     id: page
+    property bool operationsAllowed: true
     property bool touchMode: false
     property bool configurationOpen: false
     property var stationSummary: []
@@ -29,6 +30,7 @@ Rectangle {
         anchors.margins: metrics.gap
         spacing: metrics.gap
         WorkbenchToolbar {
+            operationsAllowed: page.operationsAllowed
             objectName: "workbenchToolbar"
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
@@ -36,6 +38,7 @@ Rectangle {
             stationSummary: page.stationSummary
         }
         WorkstationOverview {
+            operationsAllowed: page.operationsAllowed
             objectName: "workstationOverview"
             Layout.fillWidth: true
             Layout.fillHeight: true

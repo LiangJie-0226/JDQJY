@@ -8,6 +8,7 @@ import "common"
 
 Rectangle {
     id: page
+    property bool operationsAllowed: true
     property bool touchMode: false
     property string reportFilter: ""
     property string batchFilter: ""
@@ -113,7 +114,7 @@ Rectangle {
                                         visible: !page.batchMode
                                         text: "整批重新试验"
                                         icon.source: "../icons/tab-task.svg"
-                                        enabled: !page.archiveBusy && !row.reportData.archived
+                                        enabled: page.operationsAllowed && !page.archiveBusy && !row.reportData.archived
                                         onClicked: page.batchRetryRequested(row.reportData.id)
                                     }
                                     Item { Layout.fillWidth: true }
@@ -125,6 +126,7 @@ Rectangle {
 
                                     ReportAction {
                                         text: "PDF"
+                                        enabled: page.operationsAllowed
                                         Accessible.name: "导出 PDF"
                                         icon.source: "../icons/action-export.svg"
                                         onClicked: {
@@ -296,7 +298,7 @@ Rectangle {
             }
             ReportAction {
                 text: page.archiveBusy ? "后台处理中…" : "备份此归档"
-                enabled: !page.archiveBusy
+                enabled: page.operationsAllowed && !page.archiveBusy
                 icon.source: "../icons/action-export.svg"
                 onClicked: {
                     const target = IndustrialFilePicker.choose(page, IndustrialFilePicker.SaveFile,
@@ -342,6 +344,7 @@ Rectangle {
                             }
                             ReportAction {
                                 text: "导出 PDF"
+                                enabled: page.operationsAllowed
                                 icon.source: "../icons/action-export.svg"
                                 onClicked: {
                                     const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.SaveFile,
@@ -755,7 +758,7 @@ Rectangle {
                                                 text: batchCell.modelData.caseName && batchCell.modelData.caseName.includes("老化")
                                                       ? "继续试验" : "整批重新试验"
                                                 icon.source: "../icons/tab-task.svg"
-                                                enabled: !page.archiveBusy && !batchCell.modelData.archived && batchCell.modelData.pending === 0
+                                                enabled: page.operationsAllowed && !page.archiveBusy && !batchCell.modelData.archived && batchCell.modelData.pending === 0
                                                 onClicked: page.batchRetryRequested(batchCell.modelData.representativeId)
                                             }
                                             ReportAction {
@@ -763,7 +766,7 @@ Rectangle {
                                                 text: batchCell.modelData.archived ? "查看归档" : "归档"
                                                 icon.source: "../icons/tab-report.svg"
                                                 enabled: !page.archiveBusy && (batchCell.modelData.archived
-                                                         || (batchCell.modelData.pending === 0
+                                                         || (page.operationsAllowed && batchCell.modelData.pending === 0
                                                              && (batchCell.modelData.calibStatus === "COMPLETED"
                                                                  || batchCell.modelData.calibStatus === "ABORTED")))
                                                 onClicked: {
@@ -778,7 +781,7 @@ Rectangle {
                                                 Accessible.name: "删除主任务"
                                                 palette.buttonText: metrics.error
                                                 icon.source: "../icons/action-delete.svg"
-                                                enabled: !page.archiveBusy && batchCell.modelData.pending === 0
+                                                enabled: page.operationsAllowed && !page.archiveBusy && batchCell.modelData.pending === 0
                                                          && (batchCell.modelData.calibStatus === "COMPLETED"
                                                              || batchCell.modelData.calibStatus === "ABORTED")
                                                 onClicked: {
@@ -791,6 +794,7 @@ Rectangle {
                                     ReportAction {
                                         visible: Boolean(batchCell.modelData.archived)
                                         text: "重新定位归档"
+                                        enabled: page.operationsAllowed
                                         icon.source: "../icons/tab-report.svg"
                                         onClicked: {
                                             const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.OpenFile,

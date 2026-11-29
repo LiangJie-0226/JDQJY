@@ -7,6 +7,7 @@ import "common"
 
 Rectangle {
     id: page
+    property bool operationsAllowed: true
     property bool touchMode: false
     property var fields: []
     property var edits: ({})
@@ -41,6 +42,7 @@ Rectangle {
         Repeater {
             model: group.definitions
             SettingsField {
+                enabled: page.operationsAllowed
                 required property var modelData
                 Layout.fillWidth: true
                 definition: modelData
@@ -156,7 +158,7 @@ Rectangle {
                 touchMode: page.touchMode
                 text: "放弃更改"
                 icon.source: "../icons/action-reset.svg"
-                visible: Object.keys(page.edits).length > 0
+                visible: page.operationsAllowed && Object.keys(page.edits).length > 0
                 Layout.minimumHeight: metrics.controlHeight
                 onClicked: page.resetRequested()
             }
@@ -164,6 +166,7 @@ Rectangle {
                 objectName: "saveSettingsButton"
                 touchMode: page.touchMode
                 primary: true
+                visible: page.operationsAllowed
                 text: "保存"
                 icon.source: "../icons/check.svg"
                 enabled: Object.keys(page.edits).length > 0

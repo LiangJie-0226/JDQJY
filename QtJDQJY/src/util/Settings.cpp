@@ -11,10 +11,30 @@
  */
 #include "Settings.h"
 #include "SettingMeta.h"
+#include "SettingsValidation.h"
+#include "persist/Database.h"
+#include "persist/TransactionGuard.h"
 #include "persist/Repository/SystemConfigRepo.h"
 #include "persist/Repository/SystemConfigAuditRepo.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
+#include <memory>
+
+namespace {
+/**
+ * @brief 配置文件路径，默认 <exe>/config/settings.ini。
+ *
+ * 测试运行器通过环境变量 RELAY_SETTINGS_FILE 指向临时文件：与上位机同目录的测试程序
+ * 不会再改写上位机自己的配置（例如把电源留在模拟模式）。
+ */
+QString settingsFilePath()
+{
+    const QString override = qEnvironmentVariable("RELAY_SETTINGS_FILE");
+    return override.isEmpty()
+        ? QCoreApplication::applicationDirPath() + "/config/settings.ini" : override;
+}
+}
 
 /**
  * @brief 获取 Settings 单例（惰性创建，线程安全）。
@@ -30,15 +50,25 @@ Settings *Settings::instance()
  * @brief 构造函数：绑定 <exe>/config/settings.ini 并确保目录存在。
  */
 Settings::Settings()
-    : m_settings(QCoreApplication::applicationDirPath() + "/config/settings.ini",
-                 QSettings::IniFormat)
+    : m_settings(settingsFilePath(), QSettings::IniFormat)
 {
-    // 首次运行时 config/ 可能不存在，提前创建避免 QSettings 写入失败
-    QDir().mkpath(QCoreApplication::applicationDirPath() + "/config");
+    // 首次运行时配置目录可能不存在，提前创建避免 QSettings 写入失败
+    QDir().mkpath(QFileInfo(m_settings.fileName()).absolutePath());
     // 保留原卡槽1的实际串口，避免设置页以COM9缺省值覆盖已有接线配置。
     if (!m_settings.contains("power_supply/portName")
         && m_settings.contains("power_supply/slot1/portName"))
         m_settings.setValue("power_supply/portName", m_settings.value("power_supply/slot1/portName"));
+    // 本次产品策略升级：一次性启用自动归档；之后尊重设置页显式关闭。
+    if (m_settings.value("archive/policyVersion",0).toInt()<1) {
+        const QDir data(QFileInfo(dbPath()).absolutePath());
+        if(m_settings.value("archive/directory").toString().trimmed().isEmpty())
+            m_settings.setValue("archive/directory",data.filePath("archive"));
+        if(m_settings.value("archive/backupDirectory").toString().trimmed().isEmpty())
+            m_settings.setValue("archive/backupDirectory",data.filePath("archive-backup"));
+        m_settings.setValue("archive/enabled",true);
+        m_settings.setValue("archive/policyVersion",1);
+        m_settings.sync();
+    }
 }
 
 /**
@@ -49,7 +79,10 @@ Settings::Settings()
  */
 QVariant Settings::value(const QString &key, const QVariant &defaultValue) const
 {
-    return m_settings.value(key, defaultValue);
+    const QVariant stored = m_settings.value(key, defaultValue);
+    /* INI 里写成 @Invalid() 的键（无效写入）不会触发 QSettings 的默认值回退，会被读成 0 或 false；
+       测试或异常退出可能留下这种值，这里一律按“未设置”处理，让默认值重新生效。 */
+    return stored.isValid() ? stored : defaultValue;
 }
 
 /**
@@ -60,6 +93,11 @@ QVariant Settings::value(const QString &key, const QVariant &defaultValue) const
 void Settings::setValue(const QString &key, const QVariant &value)
 {
     m_settings.setValue(key, value);
+}
+
+void Settings::remove(const QString &key)
+{
+    m_settings.remove(key);
 }
 
 /**
@@ -150,4 +188,56 @@ QList<QPair<QString, QString>> Settings::systemConfigByCategory(const QString &c
 void Settings::setAuditActorProvider(std::function<QString()> provider)
 {
     m_auditActorProvider = std::move(provider);
+}
+
+bool Settings::saveChanges(const QVariantMap &edits, QString *error)
+{
+    QVariantMap current, normalized;
+    for (const auto &meta:defaultSettingMetas()) current.insert(meta.key,value(meta.key,meta.defaultValue));
+    if(!SettingsValidation::normalize(edits,current,&normalized,error)) return false;
+    if(normalized.isEmpty()) return true;
+    QVariantMap previous; QStringList absent;
+    bool hasDb=false;
+    for(auto it=normalized.cbegin();it!=normalized.cend();++it) {
+        if(m_settings.contains(it.key())) previous.insert(it.key(),m_settings.value(it.key()));
+        else absent.append(it.key());
+        for(const auto &meta:defaultSettingMetas()) if(meta.key==it.key() && meta.storage==SettingStorage::Db) hasDb=true;
+    }
+    // INI/SQLite不能组成跨文件原子事务；INI先同步，DB提交失败时显式补偿恢复。
+    const auto restoreIni=[&] {
+        for(const auto &key:absent) m_settings.remove(key);
+        for(auto it=previous.cbegin();it!=previous.cend();++it) m_settings.setValue(it.key(),it.value());
+        m_settings.sync();
+    };
+    std::unique_ptr<TransactionGuard> transaction;
+    if(hasDb) {
+        transaction=std::make_unique<TransactionGuard>(Database::instance());
+        if(!*transaction) { if(error)*error=QStringLiteral("数据库事务无法启动，设置未保存。"); return false; }
+        auto *repo=SystemConfigRepo::instance();
+        const auto actor=m_auditActorProvider ? m_auditActorProvider() : QString();
+        for(const auto &meta:defaultSettingMetas()) {
+            if(meta.storage!=SettingStorage::Db || !normalized.contains(meta.key)) continue;
+            const QString key=meta.key.section('/',1), next=normalized.value(meta.key).toString();
+            const QString old=repo->value(key);
+            if(!repo->setValue(key,next) || (old!=next && SystemConfigAuditRepo::criticalKeys().contains(key)
+                && !SystemConfigAuditRepo::append(key,old,next,actor))) {
+                if(error)*error=QStringLiteral("数据库或配置审计写入失败，设置未保存。");
+                return false;
+            }
+        }
+    }
+    for(auto it=normalized.cbegin();it!=normalized.cend();++it) m_settings.setValue(it.key(),it.value());
+    m_settings.sync();
+    if(m_settings.status()!=QSettings::NoError) {
+        restoreIni();
+        if(error)*error=QStringLiteral("配置文件写入失败，请检查文件权限和磁盘空间；未发布设置变更。");
+        return false;
+    }
+    if(transaction && !transaction->commit()) {
+        restoreIni();
+        if(error)*error=QStringLiteral("数据库提交失败，已恢复原配置；请检查数据库与配置文件。");
+        return false;
+    }
+    if(error)error->clear();
+    return true;
 }

@@ -57,7 +57,9 @@ SOURCES += \
     src/service/TemplateService.cpp \
     src/service/TestCaseService.cpp \
     src/service/TestCaseXmlCodec.cpp \
+    src/service/MeasurementWriter.cpp \
     src/service/TaskMetricService.cpp \
+    src/service/ArchiveService.cpp \
     src/ui/MainWindow.cpp \
     src/ui/view/HistoryView.cpp \
     src/ui/view/LoginDialog.cpp \
@@ -66,7 +68,6 @@ SOURCES += \
     src/ui/view/TaskMetricDialog.cpp \
     src/ui/view/TemplateEditDialog.cpp \
     src/ui/view/TemplateView.cpp \
-    src/ui/view/TestCaseEditDialog.cpp \
     src/ui/view/TestCaseView.cpp \
     src/util/Logger.cpp \
     src/util/SettingMeta.cpp \
@@ -121,17 +122,19 @@ HEADERS += \
     src/service/TemplateService.h \
     src/service/TestCaseService.h \
     src/service/TestCaseXmlCodec.h \
+    src/service/MeasurementWriter.h \
     src/service/TaskMetricService.h \
+    src/service/ArchiveService.h \
     src/ui/MainWindow.h \
     src/ui/Theme.h \
     src/ui/view/HistoryView.h \
     src/ui/view/LoginDialog.h \
     src/ui/view/SettingsView.h \
     src/ui/view/TaskExecuteView.h \
+    src/ui/view/MetricRoundModel.h \
     src/ui/view/TaskMetricDialog.h \
     src/ui/view/TemplateEditDialog.h \
     src/ui/view/TemplateView.h \
-    src/ui/view/TestCaseEditDialog.h \
     src/ui/view/TestCaseView.h \
     src/util/Logger.h \
     src/util/SettingMeta.h \
@@ -139,12 +142,8 @@ HEADERS += \
     src/util/ThemeManager.h \
     src/util/WindowChrome.h
 
-# 资源
+# 资源：图标、样式、建表脚本和 QML 页面都登记在 resource/relay.qrc 里（页面 URL 为 qrc:/qml/<页面>.qml）。
 RESOURCES += resource/relay.qrc
-workbenchQml.files = resource/qml/common/IndustrialTextArea.qml resource/qml/common/IndustrialTextField.qml resource/qml/common/IndustrialCheckBox.qml resource/qml/common/IndustrialComboBox.qml resource/qml/common/IndustrialTab.qml resource/qml/common/IndustrialSurface.qml resource/qml/common/ResultBadge.qml resource/qml/common/IndustrialPanel.qml resource/qml/common/StationBadge.qml resource/qml/common/SettingsField.qml resource/qml/HomePage.qml resource/qml/common/IndustrialButton.qml resource/qml/common/ActionDialog.qml resource/qml/MainPage.qml resource/qml/WorkbenchToolbar.qml resource/qml/LoginPage.qml resource/qml/MainNavigation.qml resource/qml/common/UiMetrics.qml resource/qml/SlotConfiguration.qml resource/qml/WorkstationOverview.qml resource/qml/TaskMetrics.qml resource/qml/HistoryReports.qml resource/qml/TestCaseEditor.qml resource/qml/TestCases.qml resource/qml/RelayModels.qml resource/qml/RelayModelBasics.qml resource/qml/RelayModelCases.qml resource/qml/RelayModelMetrics.qml resource/qml/RelayModelEditor.qml resource/qml/SystemConfiguration.qml resource/qml/SystemInformation.qml resource/qml/SettingsNavigation.qml resource/qml/UserManagement.qml resource/qml/CommunicationLog.qml resource/qml/MainStatus.qml resource/qml/MainHeader.qml resource/qml/StartupError.qml resource/qml/common/KeyboardAvoidance.qml resource/qml/SettingsPage.qml resource/qml/WorkbenchPage.qml
-workbenchQml.prefix = /qml
-workbenchQml.base = resource/qml
-RESOURCES += workbenchQml
 
 # Windows 图标与元信息
 win32 {
@@ -204,3 +203,8 @@ CONFIG(release, debug|release) {
 CONFIG(debug, debug|release) {
     DEFINES += QT_DEBUG
 }
+
+SOURCES += src/service/TaskRecoveryStore.cpp
+HEADERS += src/service/TaskRecoveryStore.h
+
+HEADERS += src/util/SettingsValidation.h

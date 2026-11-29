@@ -18,7 +18,8 @@ Rectangle {
         }
         return null
     }
-    readonly property bool splitView: width >= (touchMode ? 1100 : 920) && !Qt.inputMethod.visible
+    readonly property bool compact: touchMode && height <= 650
+    readonly property bool splitView: width >= (touchMode ? 900 : 920) && !Qt.inputMethod.visible
     readonly property Item editorItem: inlineEditor.item
     readonly property Item previewItem: previewLoader.item
     property int currentSection: 0
@@ -76,14 +77,15 @@ Rectangle {
 
     component Action: IndustrialButton {
         touchMode: page.touchMode
-        Layout.minimumHeight: metrics.controlHeight
+        implicitHeight: page.compact ? 44 : metrics.controlHeight
+        Layout.minimumHeight: implicitHeight
         font.pixelSize: metrics.bodySize
     }
     component FilterPicker: IndustrialComboBox {
         touchMode: page.touchMode
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        Layout.preferredHeight: metrics.controlHeight
+        Layout.preferredHeight: page.compact ? 44 : metrics.controlHeight
         onActivated: page.searchRequested()
     }
     component TextLine: Label {
@@ -121,14 +123,14 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
-            Layout.preferredWidth: page.splitView ? workspace.width * 0.32 : -1
+            Layout.preferredWidth: page.splitView ? workspace.width * 0.36 : -1
             Layout.preferredHeight: page.splitView || !page.selectedModel ? -1 : workspace.height * 0.42
             visible: !page.editorOpen || page.splitView
             touchMode: page.touchMode
             ColumnLayout {
             anchors.fill: parent
             anchors.margins: metrics.gap
-            spacing: metrics.gap
+            spacing: page.compact ? 6 : metrics.gap
             RowLayout {
                 Layout.fillWidth: true
                 TextLine { text: "型号列表"; font.pixelSize: metrics.titleSize; font.bold: true }
@@ -146,7 +148,7 @@ Rectangle {
             GridLayout {
                 id: filters
                 Layout.fillWidth: true
-                    columns: width >= 270 ? 3 : 2
+                    columns: width >= 420 ? 3 : 2
                     columnSpacing: metrics.gap
                     rowSpacing: metrics.gap
                     IndustrialTextField {
@@ -188,6 +190,7 @@ Rectangle {
             }
             ListView {
                 id: listing
+                objectName: "relayModelList"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
@@ -298,7 +301,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
-            Layout.preferredWidth: page.splitView ? workspace.width * 0.66 : -1
+            Layout.preferredWidth: page.splitView ? workspace.width * 0.62 : -1
             sourceComponent: RelayModelEditor {
                 objectName: "relayModelInlineEditor"
                 touchMode: page.touchMode

@@ -5,7 +5,6 @@
 #include "SettingsView.h"
 #include <QQuickItem>
 #include <QJSValue>
-#include <cmath>
 #include <algorithm>
 #include "service/AuthService.h"
 #include "ui/widget/IndustrialFilePicker.h"
@@ -128,39 +127,12 @@ void SettingsView::saveValues(const QVariant &edits)
         ? edits.value<QJSValue>().toVariant().toMap() : edits.toMap();
     if (submitted.isEmpty())
         return;
-    QVariantMap normalized;
-    for (const auto &meta : defaultSettingMetas()) {
-        if (!submitted.contains(meta.key))
-            continue;
-        QVariant value = submitted.value(meta.key);
-        if (meta.type == "spin" || meta.type == "doublespin") {
-            bool ok = false;
-            const double number = value.toString().toDouble(&ok);
-            if (!ok || !std::isfinite(number) || number < meta.min.toDouble()
-                || number > meta.max.toDouble() || (meta.type == "spin" && std::floor(number) != number)) {
-                page->setProperty("feedback", tr("请检查「%1」，允许范围为 %2～%3。")
-                    .arg(meta.label, meta.min.toString(), meta.max.toString()));
-                return;
-            }
-            value = meta.type == "spin" ? QVariant(int(number)) : QVariant(number);
-        } else if (meta.type == "combo") {
-            if (meta.key == QStringLiteral("system_config/theme")) {
-                if (value != QStringLiteral("light") && value != QStringLiteral("dark_industrial"))
-                    return;
-            } else if (!meta.options.contains(value.toString())) {
-                return;
-            }
-        } else if (meta.type == "check") {
-            value = value.toBool();
-        } else {
-            value = value.toString().trimmed();
-        }
-        normalized.insert(meta.key, value);
+    QString error;
+    if (!Settings::instance()->saveChanges(submitted, &error)) {
+        page->setProperty("feedback", error);
+        return;
     }
-    auto *settings = Settings::instance();
-    for (auto it = normalized.cbegin(); it != normalized.cend(); ++it)
-        settings->setValue(it.key(), it.value());
-    settings->syncSystemConfigToDb();
+    const QVariantMap &normalized = submitted;
     if (normalized.contains("system_config/theme"))
         emit themeChanged(normalized.value("system_config/theme").toString());
     emit settingsChanged();
@@ -252,6 +224,7 @@ void SettingsView::previewTheme(const QString &theme)
 /// 导航切换槽：切到对应内容页并顺带刷新用户列表。
 void SettingsView::onSectionChanged(int index)
 {
+    Q_UNUSED(index);
     refreshUsers();
 }
 

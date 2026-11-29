@@ -37,6 +37,12 @@ const QList<SettingMeta> &defaultSettingMetas()
          "Qt作为TCP服务端监听该端口，修改后重新启动软件生效。"},
 
         // ============ 程控电源串口配置 ============
+        {"power_supply/simulationEnabled", "启用模拟电源", false, S::Ini, "程控电源", "check",
+         {}, {}, 1.0, {}, "仅软件联调，不打开串口。运行中修改将在批次结束后或下次启动生效。"},
+        {"power_supply/simulationRiseMs", "模拟到压时间（ms）", 300, S::Ini, "程控电源", "spin",
+         0, 30000, 50.0, {}, "模拟电压逐步接近目标，仍按到压容差及连续稳定次数判定。"},
+        {"power_supply/simulationScenario", "模拟异常场景", "正常", S::Ini, "程控电源", "combo",
+         {}, {}, 1.0, {"正常", "不到压", "通信中断"}, "仅模拟模式有效；不到压触发超时，通信中断触发故障收尾。"},
         {"power_supply/portName",
          "共享电源串口",
          "COM9", S::Ini, "程控电源", "line", {}, {}, 1.0, {},
@@ -103,6 +109,14 @@ const QList<SettingMeta> &defaultSettingMetas()
          768, S::Ini, "窗口显示", "spin", 540, 2160, 10.0},
 
         // ============ 历史查询 ============
+        {"archive/enabled", "空闲自动归档", true, S::Ini, "历史归档", "check",
+         {}, {}, 1.0, {}, "无运行或待启动试验时，每分钟检查一次，每次处理一个完整批次。"},
+        {"archive/retainDays", "主库明细保留天数", 30, S::Ini, "历史归档", "spin",
+         1, 3650, 1.0, {}, "超过保留期的已结束批次归档并清理明细。"},
+        {"archive/directory", "归档目录", QCoreApplication::applicationDirPath() + "/data/archive",
+         S::Ini, "历史归档", "path"},
+        {"archive/backupDirectory", "归档备份目录", QCoreApplication::applicationDirPath() + "/data/archive-backup", S::Ini, "历史归档", "path",
+         {}, {}, 1.0, {}, "自动归档必须先备份到独立目录，校验成功后才清理主库。"},
         {"system_config/historyPageSize",
          "历史记录每页条数",
          20, S::Ini, "历史记录", "spin", 10, 200, 10.0},

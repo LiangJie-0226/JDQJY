@@ -41,10 +41,10 @@ bool SubTaskMetricRuleRepo::insertRules(
 }
 
 QList<SubTaskMetricRuleRow> SubTaskMetricRuleRepo::findBySubTask(
-    const QString &subTaskId)
+    const QString &subTaskId, Database *source)
 {
     return DaoHelper::queryRows(
-        Database::instance(),
+        (source ? source : Database::instance()),
         "SELECT template_link_id,item_bit,item_name,channel,unit,"
         " std_min_snap,std_max_snap,required FROM sub_task_metric_rule"
         " WHERE sub_task_id=? ORDER BY item_bit,channel",

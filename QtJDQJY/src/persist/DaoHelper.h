@@ -41,6 +41,7 @@
 #include <QSqlError>
 #include <QString>
 #include <QSqlQuery>
+#include <QTimeZone>
 #include <QVariant>
 #include <type_traits>
 #include <utility>
@@ -187,6 +188,48 @@ inline QVariant nullIfInvalid(const QDateTime &dt)
     return dt.isValid()
                ? QVariant(dt)
                : QVariant(QMetaType::fromType<QDateTime>());
+}
+
+/**
+ * @brief 把数据库时间列读成本地时间。
+ *
+ * 时间列有两种文本：C++ 绑定 QDateTime 写入的 ISO 文本（本地时间，带 'T'），以及
+ * SQLite CURRENT_TIMESTAMP 写入的 "YYYY-MM-DD HH:MM:SS"（UTC，无时区标记）。
+ * 后者直接 QVariant::toDateTime() 会被当成本地时间，在东八区慢 8 小时。
+ * @param value 查询返回的时间列。
+ * @return 本地时间；列为空或无法解析时返回无效时间。
+ */
+inline QDateTime storedDateTime(const QVariant &value)
+{
+    const QString text = value.toString().trimmed();
+    if (!text.isEmpty() && !text.contains(QLatin1Char('T'))) {
+        const QDateTime wallClock =
+            QDateTime::fromString(text.left(19), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        if (wallClock.isValid())
+            return QDateTime(wallClock.date(), wallClock.time(), QTimeZone::UTC).toLocalTime();
+    }
+    return value.toDateTime().toLocalTime();
+}
+
+/** @brief 本地时间换成 UTC 文本 "YYYY-MM-DD HH:MM:SS"，与 utcTextExpression() 的结果可比。 */
+inline QString utcText(const QDateTime &local)
+{
+    return local.toUTC().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+}
+
+/**
+ * @brief 生成把时间列归一化为 UTC 文本 "YYYY-MM-DD HH:MM:SS" 的 SQL 表达式。
+ *
+ * 时间列两种文本并存（见 storedDateTime），不能直接与绑定参数做字符串比较：驱动把
+ * QDateTime 写成带 'T' 的 ISO 文本，与空格分隔的文本比较时同一天的记录会被整体排除。
+ * @param column 列名或任意返回时间文本的 SQL 表达式。
+ */
+inline QString utcTextExpression(const QString &column)
+{
+    const QString plain = QStringLiteral("replace(substr(%1,1,19),'T',' ')").arg(column);
+    return QStringLiteral(
+               "CASE WHEN instr(%1,'T')>0 THEN datetime(%2,'utc') ELSE datetime(%2) END")
+        .arg(column, plain);
 }
 
 } // namespace DaoHelper

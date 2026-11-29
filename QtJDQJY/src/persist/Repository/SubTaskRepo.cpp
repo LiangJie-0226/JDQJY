@@ -11,6 +11,7 @@
 #include "persist/Database.h"
 
 #include <QSqlQuery>
+#include <QSqlRecord>
 #include <QVariant>
 #include <QDateTime>
 #include <QUuid>
@@ -48,8 +49,8 @@ void hydrateSubTask(const QSqlQuery &q, SubTask *out)
     out->setFailCount(q.value("fail_count").toInt());
     out->setResult(q.value("result").toString());
     out->setFailItems(q.value("fail_items").toInt());
-    out->setStartedAt(q.value("started_at").toDateTime());
-    out->setFinishedAt(q.value("finished_at").toDateTime());
+    out->setStartedAt(DaoHelper::storedDateTime(q.value("started_at")));
+    out->setFinishedAt(DaoHelper::storedDateTime(q.value("finished_at")));
     out->setCreatedAt(q.value("created_at").toDateTime());
 }
 
@@ -58,6 +59,8 @@ void hydrateHistoryRow(const QSqlQuery &q, SubTaskHistoryRow *out)
 {
     if (!out)
         return;
+    const int archiveColumn = q.record().indexOf(QStringLiteral("archive_path"));
+    out->archived = archiveColumn >= 0 && !q.value(archiveColumn).toString().isEmpty();
     out->subTaskId = q.value("sub_task_id").toString();
     out->calibTaskId = q.value("calib_task_id").toString();
     out->reportNo = q.value("report_no").toString();
@@ -84,8 +87,8 @@ void hydrateHistoryRow(const QSqlQuery &q, SubTaskHistoryRow *out)
     out->completedCycleCount = q.value("cycle_count").toInt();
     out->passCount = q.value("pass_count").toInt();
     out->failCount = q.value("fail_count").toInt();
-    out->startedAt = q.value("started_at").toDateTime();
-    out->finishedAt = q.value("finished_at").toDateTime();
+    out->startedAt = DaoHelper::storedDateTime(q.value("started_at"));
+    out->finishedAt = DaoHelper::storedDateTime(q.value("finished_at"));
 }
 
 /** @brief 构建历史查询 WHERE 片段，返回条件和绑定值。 */
@@ -132,13 +135,18 @@ HistoryWhereClause buildHistoryWhere(const QString &relaySn,
         clause.binds << DaoHelper::likeOf(testCaseKeyword)
                      << DaoHelper::likeOf(testCaseKeyword);
     }
-    if (from.isValid()) {
-        clause.conds << QStringLiteral("COALESCE(st.started_at,st.created_at) >= ?");
-        clause.binds << from;
-    }
-    if (to.isValid()) {
-        clause.conds << QStringLiteral("COALESCE(st.started_at,st.created_at) <= ?");
-        clause.binds << to;
+    if (from.isValid() || to.isValid()) {
+        /* 时间列两种文本并存，两侧统一换算成 UTC 文本后再比较。 */
+        const QString started = DaoHelper::utcTextExpression(
+            QStringLiteral("COALESCE(st.started_at,st.created_at)"));
+        if (from.isValid()) {
+            clause.conds << started + QStringLiteral(" >= ?");
+            clause.binds << DaoHelper::utcText(from);
+        }
+        if (to.isValid()) {
+            clause.conds << started + QStringLiteral(" <= ?");
+            clause.binds << DaoHelper::utcText(to);
+        }
     }
     if (!result.isEmpty()) {
         clause.conds << QStringLiteral("st.result = ?");
@@ -301,7 +309,7 @@ QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
     const QDateTime &to,
     const QString &result,
     int offset,
-    int limit)
+    int limit, bool byBatch)
 {
     const auto clause = buildHistoryWhere(relaySn, taskNo, reportNo,
                                           modelKeyword, testCaseKeyword,
@@ -318,17 +326,25 @@ QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
         " ct.operator AS operator_name,st.relay_sn,st.slot,st.result,"
         " ct.status AS calib_status,"
         " st.planned_cycle_count,st.cycle_count,st.pass_count,st.fail_count,"
-        " st.started_at,st.finished_at"
+        " st.started_at,st.finished_at,COALESCE(ab.archive_path,'') AS archive_path"
         " FROM sub_task AS st"
         " JOIN calib_task AS ct ON ct.calib_task_id=st.calib_task_id"
         " LEFT JOIN relay_template AS rt ON rt.relay_template_id=st.relay_template_id"
-        " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id");
-    if (!clause.conds.isEmpty())
+        " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id"
+        " LEFT JOIN archive_batch AS ab ON ab.batch_id=st.calib_task_id");
+    const QString batchOrder = QStringLiteral("COALESCE(%1,%2) DESC, ct.calib_task_id DESC")
+        .arg(DaoHelper::utcTextExpression(QStringLiteral("ct.start_time")),
+             DaoHelper::utcTextExpression(QStringLiteral("ct.created_at")));
+    if(byBatch) {
+        QString selected=QStringLiteral("SELECT ct.calib_task_id FROM sub_task st JOIN calib_task ct ON ct.calib_task_id=st.calib_task_id LEFT JOIN relay_template rt ON rt.relay_template_id=st.relay_template_id LEFT JOIN test_case tc ON tc.test_case_id=st.test_case_id");
+        if(!clause.conds.isEmpty()) selected += " WHERE " + clause.conds.join(" AND ");
+        selected += " GROUP BY ct.calib_task_id ORDER BY " + batchOrder + " LIMIT ? OFFSET ?";
+        sql += " WHERE st.calib_task_id IN (" + selected + ")";
+    } else if (!clause.conds.isEmpty())
         sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
-    // 按同一来源的创建时间排列，避免把本地创建时间与 UTC 开始时间混排。
-    sql += QStringLiteral(
-        " ORDER BY ct.created_at DESC, ct.calib_task_id DESC, st.slot ASC,"
-        " st.created_at DESC, st.sub_task_id ASC LIMIT ? OFFSET ?");
+    sql += QStringLiteral(" ORDER BY ") + batchOrder
+        + QStringLiteral(", st.slot ASC, st.created_at DESC, st.sub_task_id ASC");
+    if(!byBatch) sql += " LIMIT ? OFFSET ?";
 
     auto q = Database::instance()->prepare(sql);
     for (const QVariant &value : clause.binds)
@@ -357,16 +373,17 @@ int SubTaskRepo::countHistory(const QString &relaySn,
                               const QString &testCaseKeyword,
                               const QDateTime &from,
                               const QDateTime &to,
-                              const QString &result)
+                              const QString &result, bool byBatch)
 {
     const auto clause = buildHistoryWhere(relaySn, taskNo, reportNo,
                                           modelKeyword, testCaseKeyword,
                                           from, to, result);
     QString sql = QStringLiteral(
-        "SELECT COUNT(*) FROM sub_task AS st"
+        "SELECT COUNT(%1) FROM sub_task AS st"
         " JOIN calib_task AS ct ON ct.calib_task_id=st.calib_task_id"
         " LEFT JOIN relay_template AS rt ON rt.relay_template_id=st.relay_template_id"
         " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id");
+    sql = sql.arg(byBatch ? QStringLiteral("DISTINCT ct.calib_task_id") : QStringLiteral("*"));
     if (!clause.conds.isEmpty())
         sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
 
@@ -382,11 +399,11 @@ int SubTaskRepo::countHistory(const QString &relaySn,
 }
 
 bool SubTaskRepo::findHistoryById(const QString &subTaskId,
-                                  SubTaskHistoryRow *out)
+                                  SubTaskHistoryRow *out, Database *source)
 {
     if (subTaskId.isEmpty() || !out)
         return false;
-    auto q = Database::instance()->prepare(QStringLiteral(
+    auto q = (source ? source : Database::instance())->prepare(QStringLiteral(
         "SELECT st.sub_task_id,st.calib_task_id,st.report_no,ct.task_no,ct.relay_model,"
         " st.relay_template_id,"
         " COALESCE(NULLIF(rt.code,''),NULLIF(st.model_code_snap,''),ct.relay_model) AS model_code,"
@@ -413,6 +430,11 @@ bool SubTaskRepo::findHistoryById(const QString &subTaskId,
     if (!q.next())
         return false;
     hydrateHistoryRow(q, out);
+    if(!source) {
+        auto registered=Database::instance()->prepare("SELECT 1 FROM archive_batch WHERE batch_id=?");
+        registered.addBindValue(out->calibTaskId);
+        out->archived=registered.exec() && registered.next();
+    }
     return true;
 }
 
@@ -425,9 +447,11 @@ bool SubTaskRepo::removeById(const QString &subTaskId)
 {
     if (subTaskId.isEmpty())
         return false;
-    return DaoHelper::execUpdate(Database::instance(),
-        QStringLiteral("DELETE FROM sub_task WHERE sub_task_id=?"),
-        {subTaskId});
+    auto query = Database::instance()->prepare(QStringLiteral(
+        "DELETE FROM sub_task WHERE sub_task_id=? AND NOT EXISTS"
+        " (SELECT 1 FROM archive_batch WHERE batch_id=sub_task.calib_task_id)"));
+    query.addBindValue(subTaskId);
+    return query.exec() && query.numRowsAffected() == 1;
 }
 
 /**
@@ -485,7 +509,7 @@ bool SubTaskRepo::markStarted(const QString &id)
         return false;
     return DaoHelper::execUpdate(
         Database::instance(),
-        "UPDATE sub_task SET started_at=CURRENT_TIMESTAMP"
+        "UPDATE sub_task SET started_at=COALESCE(started_at,CURRENT_TIMESTAMP)"
         " WHERE sub_task_id=? AND result='PENDING'",
         {id});
 }

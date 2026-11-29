@@ -26,8 +26,7 @@
  *   （onClientConnected 等）均在主线程执行；跨线程信号通过 Qt::AutoConnection
  *   自动排队。
  * - **m_clients 线程安全**：仅主线程访问（私槽 + 公共查询接口），无需额外加锁。
- * - **sendRawData** 可从任意线程调用：内部 writeToSocket 在非通信线程中
- *   通过 BlockingQueuedConnection 将写入委托给通信线程。
+ * - 公共 API 均由本对象所属线程调用；writeToSocket 委托通信线程写入。
  */
 class DeviceConnectionService final : public QObject
 {
@@ -44,7 +43,7 @@ public:
     /**
      * @brief 在指定端口启动单一 TCP 服务端，可接收多个嵌入式客户端。
      * @param port 监听端口，默认 6000。
-     * @return 成功启动监听返回 true。
+     * @return 已提交启动请求返回true，实际结果由tcpServerStateChanged或errorOccurred报告。
      */
     bool startTcpServer(quint16 port = 6000U);
     /** @brief 停止监听并断开所有嵌入式客户端。 */
@@ -53,8 +52,7 @@ public:
      * @brief 向指定 slot 的已连接嵌入式客户端发送原始二进制数据。
      * @param slot 设备槽位（0..N-1，由嵌入式心跳帧上报的设备号决定）。
      * @param data 待发送字节。
-     * @note 线程安全：可从任意线程调用；内部 writeToSocket 在非通信线程中
-     *       自动通过 BlockingQueuedConnection 跨线程写入。
+     * @note 在本对象所属线程调用，内部跨线程等待套接字缓冲区接收结果。
      */
     bool sendRawData(int slot, const QByteArray &data);
     /** @brief 返回服务端是否正在监听。 */
@@ -63,6 +61,8 @@ public:
     bool isConnected(int slot) const;
     /** @brief 返回实际监听端口，未监听时返回0。 */
     quint16 listenPort() const;
+    /** @brief 写入高水位背压；只暂停接收，不影响STOP等命令发送。 */
+    void setReceptionPaused(bool paused);
 
 signals:
     /** @brief TCP 服务端监听状态发生变化。 */
@@ -112,6 +112,7 @@ private:
     QThread *m_thread = nullptr;        ///< TCP 监听和套接字事件线程。
     /** @brief 按 socket 索引的多路客户端会话；仅主线程访问，无需锁。 */
     QMap<QTcpSocket *, ClientSession> m_clients;
+    bool m_receptionPaused = false;
     quint16 m_listenPort = 0U;         ///< 当前实际监听端口。
 };
 

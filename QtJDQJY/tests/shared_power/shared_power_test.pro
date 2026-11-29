@@ -55,3 +55,9 @@ DESTDIR = $$clean_path($$PWD/../../build/6.10.2)
 OBJECTS_DIR = $$clean_path($$PWD/../../build/6.10.2/tests/shared_power/.obj)
 MOC_DIR = $$clean_path($$PWD/../../build/6.10.2/tests/shared_power/.moc)
 RCC_DIR = $$clean_path($$PWD/../../build/6.10.2/tests/shared_power/.rcc)
+
+SOURCES += ../../src/service/MeasurementWriter.cpp
+HEADERS += ../../src/service/MeasurementWriter.h
+
+SOURCES += ../../src/service/TaskRecoveryStore.cpp
+HEADERS += ../../src/service/TaskRecoveryStore.h

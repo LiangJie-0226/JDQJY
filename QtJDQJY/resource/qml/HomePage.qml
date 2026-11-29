@@ -12,44 +12,49 @@ ScrollView {
     property var stationSummary: []
     readonly property bool compact: height < 450
     signal pageRequested(int index)
-    signal logRequested()
     UiMetrics { id: metrics; touch: home.touchMode }
     contentWidth: availableWidth
+    contentHeight: dashboard.height
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
     ColumnLayout {
-        width: Math.max(0, home.availableWidth - 2 * (home.compact ? 8 : 16))
-        x: (home.availableWidth - width) / 2
-        spacing: home.compact ? 10 : 18
+        id: dashboard
+        width: Math.max(0, Math.min(1600, home.availableWidth - 2 * (home.compact ? 8 : 16)))
+        x: Math.max(0, (home.availableWidth - width) / 2)
+        height: launcher.wide ? Math.max(implicitHeight, home.availableHeight) : implicitHeight
+        spacing: home.compact ? 10 : 16
         Item { Layout.preferredHeight: home.compact ? 0 : 10 }
         IndustrialPanel {
             id: statusPanel
-            Layout.preferredWidth: Math.min(950, parent.width)
-            Layout.maximumWidth: parent.width
-            Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: true
             touchMode: home.touchMode
-            heading: !inlineHeading && !home.compact ? "工位状态" : ""
             visible: home.stationSummary.length > 0
-            readonly property bool inlineHeading: availableWidth >= 840
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
                 Label {
-                    visible: statusPanel.inlineHeading
+                    Layout.fillWidth: true
                     text: "工位状态"
                     color: metrics.text
                     font.bold: true
                     font.pixelSize: metrics.bodySize
                 }
-                Rectangle { visible: statusPanel.inlineHeading; implicitWidth: 1; implicitHeight: 30; color: metrics.border }
+                Label {
+                    text: "在线 " + home.stationSummary.filter(station => station.stateKey !== "offline").length
+                          + "/" + home.stationSummary.length
+                    color: metrics.secondaryText
+                    font.pixelSize: metrics.bodySize
+                }
+            }
                 Flow {
                     id: stations
                     objectName: "homeStationStrip"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     spacing: 6
-                    readonly property int columns: width >= 608 ? 8 : width >= 300 ? 4 : 2
+                    readonly property int columns: width >= (home.touchMode ? 760 : 608) ? 8
+                                                   : width >= (home.touchMode ? 352 : 300) ? 4 : 2
                     Repeater {
                         model: home.stationSummary
                         IndustrialSurface {
@@ -57,7 +62,7 @@ ScrollView {
                             required property var modelData
                             objectName: "homeStationTile"
                             width: Math.floor((stations.width - (stations.columns - 1) * stations.spacing) / stations.columns)
-                            height: home.compact ? 46 : 60
+                            height: home.compact && !home.touchMode ? 46 : 60
                             touchMode: home.touchMode
                             inset: false
                             Column {
@@ -73,23 +78,26 @@ ScrollView {
                                 StationBadge {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     touchMode: home.touchMode
-                                    stateKey: station.modelData.stateKey
+                                    stateKey: station.modelData.stateKey === "offline" ? "offline" : "online"
                                     indicatorOnly: true
                                 }
                             }
                         }
                     }
                 }
-            }
         }
-        Flow {
+        GridLayout {
             id: launcher
             Layout.fillWidth: true
-            spacing: 14
-            function tileWidth(index) {
-                const count = width >= 590 ? (index < 3 ? 3 : 2) : width >= 440 ? 2 : 1
-                return Math.floor((width - (count - 1) * spacing) / count)
-            }
+            Layout.fillHeight: wide
+            columns: dashboard.width >= (home.touchMode ? 960 : 800) ? 4
+                   : dashboard.width >= (home.touchMode ? 480 : 380) ? 2 : 1
+            uniformCellWidths: true
+            rowSpacing: dashboard.spacing
+            columnSpacing: dashboard.spacing
+            readonly property bool wide: columns === 4
+            readonly property int cardHeight: wide ? Math.max(home.touchMode ? 124 : 104,
+                Math.min(216, (home.availableHeight - 200) / 2)) : (home.touchMode ? 96 : 76)
 
             Repeater {
                 model: [
@@ -105,9 +113,19 @@ ScrollView {
                     required property var modelData
                     text: modelData.title
                     enabled: index !== 4 || home.settingsAllowed
-                    width: launcher.tileWidth(index)
-                    height: home.compact ? 100 : launcher.width < 590 ? 142
-                            : Math.max(155, Math.min(250, (home.height - 205) / 2))
+                    readonly property bool primary: index === 0
+                    objectName: "homeLauncher" + index
+                    Layout.row: primary ? 0 : launcher.wide ? Math.floor((index - 1) / 2)
+                                             : 1 + Math.floor((index - 1) / launcher.columns)
+                    Layout.column: primary ? 0 : launcher.wide ? 2 + (index - 1) % 2
+                                                : (index - 1) % launcher.columns
+                    Layout.columnSpan: primary ? Math.min(2, launcher.columns) : 1
+                    Layout.rowSpan: primary && launcher.wide ? 2 : 1
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: primary ? (launcher.wide ? 2 * launcher.cardHeight + launcher.rowSpacing
+                                                       : home.touchMode ? 176 : 144) : launcher.cardHeight
                     padding: home.compact ? 10 : 16
                     Accessible.name: text
                     Accessible.description: enabled ? modelData.detail : "需要管理员权限"
@@ -129,7 +147,7 @@ ScrollView {
                             }
                         }
                         Image {
-                            visible: !home.compact && tile.enabled
+                            visible: !tile.primary && !home.compact && tile.enabled
                             source: "../icons/home-arrow.svg"
                             width: 20
                             height: 20
@@ -140,14 +158,15 @@ ScrollView {
                         }
                     }
                     contentItem: GridLayout {
-                        columns: 1
-                        columnSpacing: 20
+                        columns: tile.primary ? 1 : 2
+                        columnSpacing: metrics.gap
                         rowSpacing: 6
+                        width: tile.availableWidth
                         Image {
                             source: "../icons/" + tile.modelData.icon
                             sourceSize.width: 96
                             sourceSize.height: 96
-                            Layout.preferredWidth: home.compact ? 28 : 60
+                            Layout.preferredWidth: tile.primary && launcher.wide ? 60 : 28
                             Layout.preferredHeight: Layout.preferredWidth
                             Layout.alignment: Qt.AlignHCenter
                             opacity: tile.enabled ? 1 : 0.55
@@ -163,28 +182,32 @@ ScrollView {
                                 color: tile.enabled ? metrics.text : metrics.secondaryText
                                 font.pixelSize: metrics.titleSize + (home.compact ? 1 : 4)
                                 font.bold: true
-                                horizontalAlignment: Text.AlignHCenter
+                                horizontalAlignment: tile.primary ? Text.AlignHCenter : Text.AlignLeft
+                                elide: Text.ElideRight
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: tile.enabled ? tile.modelData.detail : "需要管理员权限"
+                                visible: tile.primary || !tile.enabled
+                                text: tile.enabled ? "配置试验参数并执行校验" : "需要管理员权限"
                                 color: metrics.secondaryText
                                 font.pixelSize: metrics.captionSize
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
                             }
                         }
+                        Label {
+                            visible: tile.primary
+                            Layout.alignment: Qt.AlignHCenter
+                            padding: metrics.controlPadding
+                            text: "进入工作台"
+                            font.pixelSize: metrics.bodySize
+                            font.bold: true
+                            color: "#08111f"
+                            background: Rectangle { radius: metrics.controlRadius; color: metrics.accent }
+                        }
                     }
                 }
             }
-        }
-        IndustrialButton {
-            Layout.alignment: Qt.AlignRight
-            objectName: "homeCommunicationLog"
-            touchMode: home.touchMode
-            text: "通信日志"
-            icon.source: "../icons/tab-report.svg"
-            onClicked: home.logRequested()
         }
         Item { Layout.preferredHeight: 10 }
     }

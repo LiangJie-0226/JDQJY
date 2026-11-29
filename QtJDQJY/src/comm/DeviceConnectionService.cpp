@@ -35,12 +35,26 @@ bool DeviceConnectionService::startTcpServer(quint16 port)
     m_thread = new QThread(this);
     m_link = new TcpLink; // 无 parent：需要 moveToThread(m_thread)，Qt 禁止有父对象的 QObject 跨线程迁移
     m_link->setListenPort(port);
+    m_link->setReceptionCreditEnabled(true);
     m_link->moveToThread(m_thread);
+    TcpLink *const source = m_link;
+    connect(source, &TcpLink::listeningChanged, this,
+            [this, source](bool listening, quint16 port) {
+        if (source != m_link)
+            return;
+        m_listenPort = listening ? port : 0U;
+        emit tcpServerStateChanged(listening, m_listenPort);
+    });
 
     /* 链路信号统一携带socket指针，便于按客户端路由。 */
     connect(m_link, &TcpLink::clientConnected, this, &DeviceConnectionService::onClientConnected);
     connect(m_link, &TcpLink::clientDisconnected, this, &DeviceConnectionService::onClientDisconnected);
-    connect(m_link, &TcpLink::clientDataReceived, this, &DeviceConnectionService::onClientDataReceived);
+    connect(source,&TcpLink::clientDataReceived,this,[this,source](QTcpSocket *socket,const QByteArray &data) {
+        if(source!=m_link) return;
+        onClientDataReceived(socket,data);
+        // 每个客户端只允许一个4KiB块在跨线程投递中，避免无界Qt事件队列。
+        QMetaObject::invokeMethod(source,[source,socket]{source->acknowledgeReceived(socket);},Qt::QueuedConnection);
+    });
     connect(m_link, &TcpLink::errorOccurred, this, &DeviceConnectionService::onLinkError);
 
     connect(m_thread, &QThread::finished, m_link, &QObject::deleteLater);
@@ -74,6 +88,8 @@ void DeviceConnectionService::stopAll()
     m_link = nullptr;
     m_clients.clear();
     m_listenPort = 0U;
+    m_receptionPaused=false;
+    emit tcpServerStateChanged(false, 0U);
 }
 
 /** @brief 向指定 slot 的客户端发送原始数据，写入成功后发射 rawDataSent 信号。 */
@@ -99,7 +115,7 @@ bool DeviceConnectionService::sendRawData(int slot, const QByteArray &data)
 /** @brief 查询 TcpLink 是否处于监听状态。 */
 bool DeviceConnectionService::isListening() const
 {
-    return m_link != nullptr && m_link->isListening();
+    return m_listenPort != 0U;
 }
 
 /** @brief 遍历 m_clients 检查指定 slot 是否有已连接并已识别的客户端。 */
@@ -115,7 +131,7 @@ bool DeviceConnectionService::isConnected(int slot) const
 /** @brief 返回 TcpLink 当前监听端口，链路已销毁时返回缓存的 m_listenPort。 */
 quint16 DeviceConnectionService::listenPort() const
 {
-    return m_link != nullptr ? m_link->listenPort() : m_listenPort;
+    return m_listenPort;
 }
 
 /** @brief 根据 QTcpSocket 指针查找对应 session 的 slot 号，未找到返回 -1。 */
@@ -157,9 +173,7 @@ void DeviceConnectionService::onClientConnected(QTcpSocket *socket)
     session.connected = false;
     m_clients.insert(socket, session);
 
-    qDebug().noquote()
-        << QStringLiteral("[DevConn] 客户端已连接 peer=%1:%2")
-               .arg(socket->peerAddress().toString(), QString::number(socket->peerPort()));
+    qDebug().noquote() << QStringLiteral("[DevConn] 客户端已连接，等待心跳识别");
 }
 
 /** @brief 清理离线客户端会话，已识别设备号的发射 connectionStateChanged(false)。 */
@@ -217,4 +231,12 @@ void DeviceConnectionService::onClientDataReceived(QTcpSocket *socket, const QBy
 void DeviceConnectionService::onLinkError(const QString &message)
 {
     emit errorOccurred(-1, message);
+}
+
+void DeviceConnectionService::setReceptionPaused(bool paused)
+{
+    if(m_receptionPaused==paused)return;
+    m_receptionPaused=paused;
+    auto *link=m_link;
+    if(link) QMetaObject::invokeMethod(link,[link,paused]{link->setReceptionPaused(paused);},Qt::QueuedConnection);
 }

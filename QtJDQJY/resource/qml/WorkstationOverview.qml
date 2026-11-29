@@ -10,7 +10,10 @@ ScrollView {
     property bool touchMode: false
     property bool singleMode: false
     property var stations: []
-    readonly property int columnCount: singleMode ? 1 : Math.max(1, Math.min(4,
+    readonly property bool compact: availableWidth >= 900 && availableHeight < 620
+    readonly property bool tightCards: compact && availableHeight < 500
+    readonly property int cardInset: tightCards ? 4 : compact ? 8 : metrics.gap
+    readonly property int columnCount: singleMode ? 1 : compact ? 4 : Math.max(1, Math.min(4,
         Math.floor((availableWidth + metrics.gap) / ((touchMode ? 264 : 232) + metrics.gap))))
     ListModel { id: stationRows }
     onStationsChanged: {
@@ -25,10 +28,58 @@ ScrollView {
     }
     signal configurationRequested(int slot)
     signal detailsRequested(int slot)
-    UiMetrics { id: metrics; touch: overview.touchMode }
+    UiMetrics { id: metrics; touch: overview.touchMode && !overview.compact }
     contentWidth: availableWidth
     contentHeight: grid.height
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+    component ContactDiagram: Canvas {
+        id: contactDiagram
+        required property bool online
+        property bool compactDiagram: false
+        property string groupLabel: ""
+        onGroupLabelChanged: requestPaint()
+        readonly property color inactiveColor: metrics.dark ? "#778494" : "#697586"
+        Layout.fillWidth: true
+        Layout.preferredHeight: compactDiagram ? (overview.tightCards ? 21 : 32) : 76
+        Layout.fillHeight: !compactDiagram
+        Accessible.name: online ? "非实时释放位置示意，COM 与 NC 相连，NO 断开"
+                                : "未连接，灰色触点示意"
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onOnlineChanged: requestPaint()
+        Connections {
+            target: metrics
+            function onDarkChanged() { contactDiagram.requestPaint() }
+        }
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            const left = width * (groupLabel.length ? 0.40 : 0.31)
+            const right = width * 0.70
+            const ncY = height * 0.23
+            const comY = height * 0.50
+            const noY = height * 0.73
+            ctx.lineWidth = compactDiagram ? 1 : 2
+            ctx.strokeStyle = online ? metrics.success : inactiveColor
+            ctx.beginPath()
+            ctx.moveTo(left, comY)
+            ctx.lineTo(online ? right : right - 11, online ? ncY : comY - 4)
+            ctx.stroke()
+            ctx.fillStyle = online ? metrics.success : inactiveColor
+            ctx.fillRect(right - 3, ncY - 3, 6, 6)
+            ctx.fillStyle = online ? metrics.text : inactiveColor
+            ctx.fillRect(left - 3, comY - 3, 6, 6)
+            ctx.fillStyle = online ? metrics.accent : inactiveColor
+            ctx.fillRect(right - 3, noY - 3, 6, 6)
+            ctx.font = compactDiagram ? "10px sans-serif" : "12px sans-serif"
+            ctx.fillStyle = online ? metrics.text : inactiveColor
+            if (groupLabel.length) ctx.fillText(groupLabel, 1, 8)
+            ctx.fillText("COM", groupLabel.length ? 17 : Math.max(0, left - 39), comY + 4)
+            ctx.fillText("NC", right + (compactDiagram ? 5 : 8), ncY + 3)
+            ctx.fillText("NO", right + 8, noY + 3)
+        }
+    }
 
     component RoundBar: ProgressBar {
         id: bar
@@ -91,37 +142,48 @@ ScrollView {
                 required property bool running
                 required property bool canConfigure
                 readonly property int sketchContacts: contacts > 0 ? contacts : 4
+                readonly property bool showProgress: connected && hasTask && plannedRounds > 0
+                readonly property bool hasResult: hasTask && status.startsWith("完成·")
+                readonly property int exceededCount: exceededMetrics.length ? exceededMetrics.split("\n").length : 0
                 readonly property bool sideBySide: overview.singleMode && width >= (overview.touchMode ? 760 : 680)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredWidth: 1
-                implicitHeight: body.implicitHeight + 2 * metrics.gap
+                implicitHeight: Math.max(body.implicitHeight, body.Layout.minimumHeight) + 2 * overview.cardInset
                 radius: 8
                 color: metrics.card
-                border.color: card.selected ? metrics.accent : metrics.border
+                border.color: card.selected && card.connected ? metrics.accent : metrics.border
+                // 离线卡片整体变暗，一眼区分“离线”和“在线未配置”。
+                opacity: card.connected ? 1 : 0.62
 
                 ColumnLayout {
                     id: body
                     anchors.fill: parent
-                    anchors.margins: metrics.gap
-                    spacing: 6
+                    anchors.margins: overview.cardInset
+                    spacing: overview.tightCards ? 0 : 5
 
                     RowLayout {
                         Layout.fillWidth: true
-                        Layout.minimumHeight: metrics.controlHeight
+                        Layout.minimumHeight: overview.tightCards ? 24 : metrics.controlHeight
                         spacing: metrics.gap
                         Label {
-                            text: (overview.singleMode ? "工位 " : "") + String(card.slotIndex + 1).padStart(2, "0")
+                            Layout.fillWidth: true
+                            text: "工位 " + String(card.slotIndex + 1).padStart(2, "0")
                             color: metrics.text
                             font.pixelSize: metrics.titleSize + (overview.singleMode ? 6 : 3)
                             font.bold: true
                             elide: Text.ElideRight
                         }
                         StationBadge {
-                            touchMode: overview.touchMode
+                            touchMode: overview.touchMode && !overview.compact
                             stateKey: card.stateKey || (card.running ? "running" : card.connected ? "online" : "offline")
+                            captionOverride: overview.singleMode || !card.connected ? ""
+                                             : card.hasResult ? (card.status.endsWith("全部通过") ? "合格" : "不合格")
+                                             : card.status.startsWith("已停止·") ? "已停止"
+                                             : card.running ? "试验中"
+                                             : (stateKey === "ready" && card.recognized && card.serial.length > 0)
+                                               ? "待启动" : ""
                         }
-                        Item { Layout.fillWidth: true }
                     }
                     Rectangle {
                         Layout.fillWidth: true
@@ -129,26 +191,25 @@ ScrollView {
                         color: metrics.border
                     }
                     Label {
-                        visible: !overview.singleMode
+                        visible: !overview.singleMode && card.connected
                         Layout.fillWidth: true
-                        text: !card.connected ? "未连接被测继电器"
-                               : card.modelName ? "型号  " + card.modelName : "未配置"
+                        text: card.modelName ? "型号  " + card.modelName : "未配置"
                         color: card.modelName ? metrics.text : metrics.secondaryText
                         font.pixelSize: metrics.bodySize
                         elide: Text.ElideRight
                     }
                     Label {
-                        visible: !overview.singleMode
+                        visible: !overview.singleMode && card.connected && card.serial.length > 0
                         Layout.fillWidth: true
-                        text: !card.connected ? "请接入设备后配置"
-                               : card.serial ? "DUT SN  " + card.serial : ""
+                        text: "SN  " + card.serial
                         color: metrics.secondaryText
                         font.pixelSize: metrics.captionSize
                         elide: Text.ElideRight
                     }
                     GridLayout {
+                        visible: overview.singleMode
                         Layout.fillWidth: true
-                        Layout.fillHeight: overview.singleMode
+                        Layout.fillHeight: true
                         columns: card.sideBySide ? 2 : 1
                         columnSpacing: metrics.gap
                         rowSpacing: metrics.gap
@@ -226,7 +287,7 @@ ScrollView {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: card.recognized ? card.status : "等待板卡接入"
+                                    text: !card.recognized ? "等待板卡接入" : card.running ? "试验中" : card.status
                                     color: card.exceededMetrics.length > 0 ? metrics.error : metrics.text
                                     font.bold: true
                                     wrapMode: Text.Wrap
@@ -260,7 +321,7 @@ ScrollView {
                                         font.bold: true
                                     }
                                     Label {
-                                        text: card.connected && card.contacts > 0 ? "释放位置" : "未连接"
+                                        text: card.connected && card.contacts > 0 ? "非实时接线示意" : "未连接"
                                         color: metrics.secondaryText
                                     }
                                 }
@@ -274,7 +335,7 @@ ScrollView {
                                     rowSpacing: metrics.gap
                                     columns: card.sketchContacts > 1 && width >= (overview.singleMode ? 208 : 150) ? 2 : 1
                                     Repeater {
-                                        model: card.sketchContacts
+                                        model: overview.singleMode ? card.sketchContacts : 0
                                         Frame {
                                             id: contact
                                             required property int index
@@ -297,48 +358,8 @@ ScrollView {
                                                     font.pixelSize: metrics.captionSize
                                                     Layout.alignment: overview.singleMode ? Qt.AlignLeft : Qt.AlignHCenter
                                                 }
-                                                Canvas {
-                                                    id: contactDiagram
-                                                    readonly property bool online: card.connected && card.contacts > 0
-                                                    readonly property color inactiveColor: metrics.dark ? "#778494" : "#697586"
-                                                    Layout.fillWidth: true
-                                                    Layout.preferredHeight: overview.singleMode ? 76 : 36
-                                                    Layout.fillHeight: overview.singleMode
-                                                    Accessible.name: online ? "释放位置示意，COM 与 NC 相连，NO 断开"
-                                                                            : "未连接，灰色触点示意"
-                                                    onWidthChanged: requestPaint()
-                                                    onHeightChanged: requestPaint()
-                                                    onOnlineChanged: requestPaint()
-                                                    Connections {
-                                                        target: metrics
-                                                        function onDarkChanged() { contactDiagram.requestPaint() }
-                                                    }
-                                                    onPaint: {
-                                                        const ctx = getContext("2d")
-                                                        ctx.clearRect(0, 0, width, height)
-                                                        const left = width * 0.31
-                                                        const right = width * 0.70
-                                                        const ncY = height * 0.23
-                                                        const comY = height * 0.50
-                                                        const noY = height * 0.73
-                                                        ctx.lineWidth = 2
-                                                        ctx.strokeStyle = online ? metrics.success : inactiveColor
-                                                        ctx.beginPath()
-                                                        ctx.moveTo(left, comY)
-                                                        ctx.lineTo(online ? right : right - 11, online ? ncY : comY - 4)
-                                                        ctx.stroke()
-                                                        ctx.fillStyle = online ? metrics.success : inactiveColor
-                                                        ctx.fillRect(right - 3, ncY - 3, 6, 6)
-                                                        ctx.fillStyle = online ? metrics.text : inactiveColor
-                                                        ctx.fillRect(left - 3, comY - 3, 6, 6)
-                                                        ctx.fillStyle = online ? metrics.accent : inactiveColor
-                                                        ctx.fillRect(right - 3, noY - 3, 6, 6)
-                                                        ctx.font = "12px sans-serif"
-                                                        ctx.fillStyle = online ? metrics.text : inactiveColor
-                                                        ctx.fillText("COM", Math.max(0, left - 39), comY + 4)
-                                                        ctx.fillText("NC", right + 8, ncY + 3)
-                                                        ctx.fillText("NO", right + 8, noY + 3)
-                                                    }
+                                                ContactDiagram {
+                                                    online: card.connected && card.contacts > 0
                                                 }
                                             }
                                         }
@@ -347,14 +368,104 @@ ScrollView {
                             }
                         }
                     }
+                    Label {
+                        visible: !overview.singleMode && !overview.compact && card.connected && card.contacts > 0
+                                 && !card.showProgress
+                        // 已载入配置时用测试模式和参数替代触点组一览，不增加卡片高度。
+                        readonly property bool showsProfile: !overview.compact && card.modeText.length > 0
+                        Layout.fillWidth: true
+                        text: showsProfile
+                              ? card.modeText + (card.parameters.length ? " · " + card.parameters : "")
+                              : "触点组  " + Array.from({length: card.contacts}, (_, i) => "G" + (i + 1)).join("  ")
+                        elide: Text.ElideRight
+                        color: metrics.secondaryText
+                        font.pixelSize: metrics.captionSize
+                        ToolTip.visible: truncated && profileHover.hovered
+                        ToolTip.text: text
+                        HoverHandler { id: profileHover }
+                    }
+                    RowLayout {
+                        visible: !overview.singleMode && card.showProgress
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: "轮次  " + card.completedRounds + " / " + card.plannedRounds
+                            color: metrics.text
+                        }
+                        Label {
+                            text: Math.floor(card.progress / 10) + "%"
+                            color: metrics.accent
+                        }
+                    }
                     RoundBar {
-                        visible: !overview.singleMode && card.running
+                        visible: !overview.singleMode && card.showProgress
                         value: card.progress
                     }
-                    Item {
+                    Label {
+                        visible: !overview.singleMode && card.connected && card.exceededCount > 0
+                        Layout.fillWidth: true
+                        // 直接列出超限指标名称，不必打开详情就能定位；放不下时悬停看全文。
+                        text: "超限  " + card.exceededMetrics.split("\n").join("、")
+                        color: metrics.error
+                        font.bold: true
+                        elide: Text.ElideRight
+                        ToolTip.visible: truncated && exceededHover.hovered
+                        ToolTip.text: card.exceededMetrics.split("\n").join("\n")
+                        HoverHandler { id: exceededHover }
+                    }
+                    ColumnLayout {
                         visible: !overview.singleMode
+                        Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.preferredHeight: 0
+                        Layout.minimumHeight: overview.compact && card.connected ? 0 : implicitHeight
+                        spacing: overview.compact ? 0 : metrics.gap
+                        Item { Layout.fillHeight: true }
+                        GridLayout {
+                            visible: card.connected && card.contacts > 0
+                            Layout.fillWidth: true
+                            columns: 2
+                            uniformCellWidths: true
+                            columnSpacing: 4
+                            rowSpacing: overview.tightCards ? 2 : 7
+                            Accessible.name: "继电器释放位置示意，非实时"
+                            Repeater {
+                                model: card.connected && !overview.singleMode ? card.contacts : 0
+                                delegate: ColumnLayout {
+                                    id: compactContact
+                                    required property int index
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    Label {
+                                        visible: !overview.compact
+                                        text: "G" + (compactContact.index + 1)
+                                        color: metrics.secondaryText
+                                        font.pixelSize: metrics.captionSize
+                                    }
+                                    ContactDiagram {
+                                        online: true
+                                        compactDiagram: true
+                                        groupLabel: overview.compact ? "G" + (compactContact.index + 1) : ""
+                                    }
+                                }
+                            }
+                        }
+                        Label {
+                            visible: !card.connected
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: "未连接被测继电器"
+                            color: metrics.text
+                            font.pixelSize: metrics.bodySize
+                        }
+                        Label {
+                            visible: !card.connected
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: "接入设备后可配置"
+                            color: metrics.secondaryText
+                            font.pixelSize: metrics.captionSize
+                        }
+                        Item { Layout.fillHeight: true }
                     }
                     RowLayout {
                         id: actions
@@ -371,7 +482,9 @@ ScrollView {
                             ToolTip.text: text
                             enabled: card.canConfigure
                             Layout.fillWidth: !overview.singleMode || !card.sideBySide
-                            Layout.minimumHeight: metrics.controlHeight
+                            Layout.minimumHeight: overview.compact && overview.touchMode ? 44 : metrics.controlHeight
+                            Layout.preferredHeight: overview.compact && overview.touchMode ? 44 : metrics.controlHeight
+                            Layout.maximumHeight: overview.compact ? 44 : Infinity
                             onClicked: overview.configurationRequested(card.slotIndex)
                         }
                         IndustrialButton {
@@ -384,7 +497,9 @@ ScrollView {
                             ToolTip.text: text
                             enabled: card.recognized && card.hasTask
                             Layout.fillWidth: !overview.singleMode || !card.sideBySide
-                            Layout.minimumHeight: metrics.controlHeight
+                            Layout.minimumHeight: overview.compact && overview.touchMode ? 44 : metrics.controlHeight
+                            Layout.preferredHeight: overview.compact && overview.touchMode ? 44 : metrics.controlHeight
+                            Layout.maximumHeight: overview.compact ? 44 : Infinity
                             onClicked: overview.detailsRequested(card.slotIndex)
                         }
                     }

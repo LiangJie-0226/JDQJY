@@ -11,7 +11,11 @@
 
 #include <QQuickView>
 #include <QByteArray>
+#include <QDateTime>
+#include <QQueue>
+#include <functional>
 
+class QCloseEvent;
 class DeviceConnectionService;
 class TemplateService;
 class HistoryService;
@@ -36,9 +40,14 @@ public:
     MainWindow();
     ~MainWindow() override;
 
+protected:
+    /** @brief 试验运行中关闭窗口前先确认；下位机会因通信中断安全停止，但未完成的试验会记为中止。 */
+    void closeEvent(QCloseEvent *event) override;
+
 private slots:
     void showCommunicationLog();
     void relogin();
+    void loginFromHome();
     void saveDisplayMode(const QString &mode);
     /**
      * @brief 切换中央堆叠视图的当前页面。
@@ -75,6 +84,8 @@ private slots:
     /** @brief 调试面板发送按钮：解析HEX输入并下发。 */
     void onDebugSendClicked(int slot, const QString &text);
     void clearCommunicationLog();
+    /** @brief 用户在“试验进行中”确认框里选择继续后，执行被拦下的退出动作。 */
+    void runBusyAction();
 
 private:
     /**
@@ -106,19 +117,62 @@ private:
     void setLogHeartbeat(const QString &state, const QString &message);
 
     /** @brief 将指定工位的一条收发报文及协议说明追加到通信日志悬浮窗。 */
-    void appendCommunicationLog(int slot, bool sentByServer, const QByteArray &data);
+    void appendCommunicationLog(int slot, bool sentByServer, const QByteArray &data,
+                                 const QDateTime &receivedAt = QDateTime());
 
     /** @brief 追加服务端监听、客户端连接和错误等链路状态日志。 */
-    void appendConnectionLog(const QString &category, const QString &message);
+    void appendConnectionLog(const QString &category, const QString &message,
+                             const QDateTime &occurredAt = QDateTime());
+
+    /** @brief 通信日志页当前是否显示在界面上。 */
+    bool logPageVisible() const;
+    /** @brief 把日志页不可见期间缓存的日志按到达顺序补写入页面。 */
+    void flushPendingLogs();
+    /** @brief 延迟刷新历史列表：同一轮事件循环内多个工位结束只刷新一次。 */
+    void scheduleHistoryReload();
+
+    /** @brief 是否有工位正在执行试验或等待下位机确认启动。 */
+    bool isTestBusy() const;
+    /** @brief 弹出“试验进行中”确认框，用户选择继续后执行 proceed。 */
+    void confirmWhileBusy(const QString &prompt, std::function<void()> proceed);
+    /** @brief 不再确认，直接关闭子窗口、注销并弹出登录框。 */
+    void performRelogin();
+    bool ensureLoggedIn();
+    void refreshAccount();
+    bool m_loginOpen = false;
+    std::function<void()> m_busyProceed; ///< 确认“继续退出”后要执行的动作。
+    bool m_closeApproved = false;        ///< 已确认在试验运行中关闭窗口。
+
+    /** @brief 日志页不可见时暂存的一条收发报文。 */
+    struct PendingFrame {
+        int slot = -1;
+        bool sentByServer = false;
+        QDateTime receivedAt;
+        QByteArray data;
+    };
+
+    /** @brief 日志页不可见时暂存的一条链路状态日志。 */
+    struct PendingConnection {
+        QDateTime occurredAt;
+        QString category;
+        QString message;
+    };
 
     /**
      * @brief 连接各控件与业务对象之间的 Qt 信号/槽。
      */
     void setupConnections();
+    Q_SLOT void prepareReportRetry(const QString &subTaskId);
+    Q_SLOT void previewBatchReportRetry(const QString &subTaskId);
+    Q_SLOT void confirmBatchReportRetry(const QVariant &selectedIds);
+    QString m_retryBatchId;
 
     QQuickItem *m_navigation = nullptr; ///< 自适应主导航。
 
     QQuickItem *m_logPage = nullptr; ///< 主窗口持有的通信日志页面。
+    QQueue<PendingFrame> m_pendingFrames;           ///< 日志页不可见时暂存的报文，有界。
+    QQueue<PendingConnection> m_pendingConnections; ///< 日志页不可见时暂存的链路日志，有界。
+    bool m_historyReloadPending = false;            ///< 是否已安排延迟刷新历史列表。
 
     /* 心跳指示 */
     QTimer *m_heartbeatTimeout = nullptr;   ///< 心跳超时定时器（5s无数据→灰）

@@ -87,6 +87,7 @@ Rectangle {
                 spacing: metrics.gap
                 GridLayout {
                     Layout.fillWidth: true
+                    // 左右两栏按带说明后的高度配平，避免一栏溢出、另一栏大片留白。
                     columns: width >= (page.touchMode ? 960 : 850) ? 2 : 1
                     columnSpacing: metrics.gap
                     rowSpacing: metrics.gap
@@ -98,15 +99,29 @@ Rectangle {
                         spacing: metrics.gap
                         ConfigGroup {
                             Layout.fillWidth: true
+                            heading: "程控电源"
+                            hint: "所有工位共用一台程控电源"
+                            iconSource: page.sectionIcon("M12 3v8M7 6a8 8 0 1 0 10 0")
+                            definitions: page.fields.filter(entry => entry.group === "程控电源")
+                        }
+                        ConfigGroup {
+                            Layout.fillWidth: true
                             heading: "设备通信"
                             iconSource: page.sectionIcon("M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4m-6 4v-4h12v4")
                             definitions: page.fields.filter(entry => entry.group === "设备通信")
                         }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 1
+                        Layout.alignment: Qt.AlignTop
+                        spacing: metrics.gap
                         ConfigGroup {
                             Layout.fillWidth: true
-                            heading: "报告存储"
-                            iconSource: page.sectionIcon("M3 19V5h6l2 3h9v3M3 19l4-8h15l-4 8z")
-                            definitions: page.fields.filter(entry => entry.key === "system_config/report_output_dir")
+                            heading: "历史归档"
+                            iconName: "tab-report.svg"
+                            definitions: page.fields.filter(entry => entry.group === "历史归档")
                         }
                         ConfigGroup {
                             Layout.fillWidth: true
@@ -115,16 +130,12 @@ Rectangle {
                             definitions: page.fields.filter(entry => entry.group === "应用行为"
                                 && entry.key !== "system_config/lockIntervalSeconds")
                         }
-                    }
-                    ConfigGroup {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        Layout.preferredWidth: 1
-                        Layout.alignment: Qt.AlignTop
-                        heading: "程控电源"
-                        hint: "所有工位共用一台程控电源"
-                        iconSource: page.sectionIcon("M12 3v8M7 6a8 8 0 1 0 10 0")
-                        definitions: page.fields.filter(entry => entry.group === "程控电源")
+                        ConfigGroup {
+                            Layout.fillWidth: true
+                            heading: "报告存储"
+                            iconSource: page.sectionIcon("M3 19V5h6l2 3h9v3M3 19l4-8h15l-4 8z")
+                            definitions: page.fields.filter(entry => entry.key === "system_config/report_output_dir")
+                        }
                     }
                 }
             }
@@ -136,16 +147,31 @@ Rectangle {
             color: metrics.secondaryText
             wrapMode: Text.WrapAnywhere
         }
-        IndustrialButton {
+        RowLayout {
             Layout.alignment: Qt.AlignRight
-            touchMode: page.touchMode
-            primary: true
-            text: "保存"
-            icon.source: "../icons/check.svg"
-            Layout.minimumHeight: metrics.controlHeight
-            onClicked: {
-                Qt.inputMethod.hide()
-                page.saveRequested(page.edits)
+            spacing: metrics.gap
+            // 有未保存的修改时才能保存，并提供放弃入口。
+            IndustrialButton {
+                objectName: "resetSettingsButton"
+                touchMode: page.touchMode
+                text: "放弃更改"
+                icon.source: "../icons/action-reset.svg"
+                visible: Object.keys(page.edits).length > 0
+                Layout.minimumHeight: metrics.controlHeight
+                onClicked: page.resetRequested()
+            }
+            IndustrialButton {
+                objectName: "saveSettingsButton"
+                touchMode: page.touchMode
+                primary: true
+                text: "保存"
+                icon.source: "../icons/check.svg"
+                enabled: Object.keys(page.edits).length > 0
+                Layout.minimumHeight: metrics.controlHeight
+                onClicked: {
+                    Qt.inputMethod.hide()
+                    page.saveRequested(page.edits)
+                }
             }
         }
     }

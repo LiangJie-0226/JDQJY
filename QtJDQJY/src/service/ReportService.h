@@ -12,6 +12,8 @@
 #include <QString>
 #include <QVariantMap>
 
+class Database;
+
 /**
  * @class ReportService
  * @brief 生成单只继电器测量报告，支持 HTML 预览与 PDF 导出。
@@ -22,11 +24,14 @@ class ReportService : public QObject
 public:
     explicit ReportService(QObject *parent = nullptr);
 
-    /** @brief 导出 PDF 报告。 @param subTaskId 子任务 UUID。 */
-    bool exportPdf(const QString &subTaskId, const QString &outputPath);
+    /** @brief 导出 PDF 报告。工作线程须传入该线程创建的 mainSource 和非 null 公司名称快照。 */
+    bool exportPdf(const QString &subTaskId, const QString &outputPath,
+                   const QString &archivePath = QString(),
+                   Database *mainSource = nullptr, const QString &companyName = QString());
 
     /** @brief 生成 HTML 字符串；子任务不存在时返回空串。 */
-    QString generateHtml(const QString &subTaskId);
+    QString generateHtml(const QString &subTaskId, const QString &archivePath = QString(),
+                         Database *mainSource = nullptr, const QString &companyName = QString());
 
 private:
     QString loadTemplate();

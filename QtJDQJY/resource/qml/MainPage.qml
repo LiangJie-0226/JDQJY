@@ -10,7 +10,8 @@ Rectangle {
     property bool homeOpen: true
     readonly property bool workbenchOverviewOpen: !homeOpen && currentPage === 0
     readonly property bool framed: homeOpen || workbenchOverviewOpen
-    readonly property int outerMargin: !framed ? 0 : width < 760 || height < 540 ? 8 : width < 1200 ? 14 : 22
+    readonly property bool compactWorkbench: workbenchOverviewOpen && touchMode && width >= 900 && height <= 650
+    readonly property int outerMargin: compactWorkbench ? 8 : !framed ? 0 : width < 760 || height < 540 ? 8 : width < 1200 ? 14 : 22
     UiMetrics { id: metrics; touch: shell.touchMode }
     color: metrics.canvas
 
@@ -37,7 +38,7 @@ Rectangle {
             id: header
             objectName: "mainHeader"
             Layout.fillWidth: true
-            Layout.preferredHeight: shell.touchMode ? 68 : 50
+            Layout.preferredHeight: shell.compactWorkbench ? 56 : shell.touchMode ? 68 : 50
             touchMode: shell.touchMode
             currentPage: shell.currentPage
             homeOpen: shell.homeOpen
@@ -59,7 +60,6 @@ Rectangle {
                     settingsAllowed: header.settingsAllowed
                     stationSummary: workbench.stationSummary
                     onPageRequested: index => header.pageRequested(index)
-                    onLogRequested: header.logRequested()
                 }
                 StackLayout {
                     currentIndex: shell.currentPage
@@ -75,6 +75,8 @@ Rectangle {
                 objectName: "mainStatus"
                 Layout.fillWidth: true
                 touchMode: shell.touchMode
+                bottomCornerRadius: shell.framed
+                    ? Math.max(0, outerCard.radius - outerCard.border.width) : 0
                 connectedStations: workbench.stationSummary.length > 0
                                    ? workbench.stationSummary.filter(item => item.stateKey !== "offline").length : -1
             }

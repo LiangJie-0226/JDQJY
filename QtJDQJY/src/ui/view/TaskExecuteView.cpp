@@ -29,6 +29,7 @@
 
 #include <QDate>
 #include <QDateTime>
+#include <QJSValue>
 #include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -181,9 +182,12 @@ QString profileMetricText(const RelayTestProfile &profile)
  */
 TaskExecuteView::TaskExecuteView(RelayTestProfileService *profileService,
                                  TaskMetricService *metricService,
-                                 QQuickItem *page, QObject *parent)
+                                 QQuickItem *page,
+                                 RelayTestWorkflowService *workflow,
+                                 QObject *parent)
     : QObject(parent)
     , m_profileService(profileService)
+    , m_workflow(workflow)
     , m_metricService(metricService)
 {
     buildUi(page);
@@ -241,8 +245,12 @@ void TaskExecuteView::buildUi(QQuickItem *page)
     if (m_toolbar) {
         connect(m_toolbar, SIGNAL(modeRequested()), this, SLOT(handleModeButtonClicked()));
         connect(m_toolbar, SIGNAL(startRequested()), this, SLOT(handleActionButtonClicked()));
+        connect(m_toolbar, SIGNAL(stopRequested()), this, SLOT(handleStopRequested()));
         connect(m_toolbar, SIGNAL(slotRequested(int)), this, SLOT(selectSlot(int)));
+        connect(m_toolbar, SIGNAL(batchCaseRequested(int)), this, SLOT(selectBatchCase(int)));
     }
+    if (m_workbench)
+        connect(m_workbench, SIGNAL(stopConfirmed(QVariant)), this, SLOT(confirmStopRequested(QVariant)));
     if (m_overview) {
         connect(m_overview, SIGNAL(configurationRequested(int)), this, SLOT(showSlotConfiguration(int)));
         connect(m_overview, SIGNAL(detailsRequested(int)), this, SLOT(openOverviewDetails(int)));
@@ -281,6 +289,8 @@ void TaskExecuteView::buildUi(QQuickItem *page)
  */
 void TaskExecuteView::handleModeButtonClicked()
 {
+    m_reportRetrySlots.clear();
+    m_originalReports.clear();
     m_singleMode = !m_singleMode;
     setToolbarProperty("modeText", m_singleMode
         ? QStringLiteral("▦ 切换8工位")
@@ -304,6 +314,66 @@ void TaskExecuteView::handleActionButtonClicked()
     startValidation();
 }
 
+bool TaskExecuteView::isBusy() const
+{
+    return std::any_of(m_slotContexts.cbegin(), m_slotContexts.cend(),
+                       [](const SlotExecutionContext &context) {
+                           return context.running || context.startPending;
+                       });
+}
+
+/**
+ * @brief 响应工具栏“停止试验”：列出运行中的工位并默认全选，等用户确认。
+ *
+ * 等待启动应答（startPending）的工位还不能撤回，不在可停止范围内。
+ */
+void TaskExecuteView::handleStopRequested()
+{
+    if (!m_workbench)
+        return;
+    QVariantList rows;
+    QVariantList selected;
+    for (int slot = 0; slot < m_slotContexts.size(); ++slot) {
+        const SlotExecutionContext &context = m_slotContexts.at(slot);
+        if (!context.running)
+            continue;
+        rows.append(QVariantMap{
+            {"slot", slot},
+            {"label", tr("工位 %1 · SN %2 · 已完成 %3/%4 轮")
+                          .arg(slot + 1).arg(context.dutSerial)
+                          .arg(context.completedRounds).arg(qMax(1, context.taskRounds))}});
+        selected.append(slot);
+    }
+    if (rows.isEmpty())
+        return;
+    m_workbench->setProperty("stopDialogRows", rows);
+    m_workbench->setProperty("stopSelectedSlots", selected);
+    m_workbench->setProperty("stopDialogOpen", true);
+}
+
+/**
+ * @brief 用户确认停止后，向勾选的工位下发停止命令。
+ *
+ * 停止命令与收尾由流程服务负责：下位机安全停止后回 TEST_FINISHED，卡片状态在
+ * onTestFinished() 里按“已停止”显示。命令发送失败由流程服务报错并按整组收尾，
+ * 这里不提前改写卡片。
+ */
+void TaskExecuteView::confirmStopRequested(const QVariant &selected)
+{
+    const QVariantList selectedSlots = selected.metaType() == QMetaType::fromType<QJSValue>()
+        ? selected.value<QJSValue>().toVariant().toList() : selected.toList();
+    RelayTestWorkflowService *workflow = m_workflow;
+    for (const QVariant &entry : selectedSlots) {
+        const int slot = entry.toInt();
+        if (slot < 0 || slot >= m_slotContexts.size() || !m_slotContexts.at(slot).running)
+            continue;
+        if (workflow && !workflow->stopTest(slot))
+            continue;
+        m_stopRequestedSlots.insert(slot);
+        setStationStatus(slot, tr("正在停止…"));
+    }
+}
+
 /**
  * @brief 计算本次点击“开始任务”时应该进入同一批次的卡槽集合。
  * @return 单台模式只包含当前卡槽；8工位模式包含全部已识别、在线且配置有效的空闲卡槽。
@@ -316,10 +386,21 @@ QList<int> TaskExecuteView::participatingSlots() const
         [](const SlotExecutionContext &context) { return context.running || context.startPending; })) {
         return slotIndices;
     }
+    // 已载入的复测集合必须整体可用；载入后掉线不能静默缩减为半批。
+    for(int slot : m_reportRetrySlots) {
+        const auto &context=m_slotContexts.at(slot);
+        if(!context.connected || !context.recognized || !context.profileLoaded
+            || context.dutSerial.trimmed().isEmpty()) return slotIndices;
+    }
     const int first = m_singleMode ? m_currentSlot : 0;
     const int last = m_singleMode ? m_currentSlot + 1 : m_slotContexts.size();
     for (int slot = first; slot < last; ++slot) {
         const SlotExecutionContext &context = m_slotContexts.at(slot);
+        if ((!m_reportRetrySlots.isEmpty() && !m_reportRetrySlots.contains(slot))) continue;
+        if (m_reportRetrySlots.isEmpty() && !m_singleMode && m_sharedCaseId > 0
+            && context.connected && context.recognized
+            && (!context.profileLoaded || context.plan.testCaseId != m_sharedCaseId))
+            return {};
         if (m_slotContexts.at(slot).recognized && context.connected
             && context.profileLoaded && !context.dutSerial.trimmed().isEmpty()
             && !context.running && !context.startPending) {
@@ -356,6 +437,14 @@ void TaskExecuteView::handleRelayTypeChanged(int slot, int templateId)
  * @param slot 发生变化的零基工位编号。
  * @param testCaseId 用户选中的测试案例主键。
  */
+void TaskExecuteView::selectBatchCase(int caseId)
+{
+    if (!m_reportRetrySlots.isEmpty() || std::any_of(m_slotContexts.cbegin(), m_slotContexts.cend(),
+        [](const SlotExecutionContext &context) { return context.running || context.startPending; }))
+        return;
+    handleTestPlanChanged(m_currentSlot, caseId);
+}
+
 void TaskExecuteView::handleTestPlanChanged(int slot, int testCaseId)
 {
     SlotExecutionContext &context = currentContext();
@@ -365,8 +454,18 @@ void TaskExecuteView::handleTestPlanChanged(int slot, int testCaseId)
     }
 
     invalidateValidation();
-    context.plan.testCaseId = testCaseId;
-    resolveCurrentSelection();
+    m_sharedCaseId = testCaseId;
+    for (int index = 0; index < m_slotContexts.size(); ++index) {
+        auto &station = m_slotContexts[index];
+        if (!station.connected || station.running || station.startPending)
+            continue;
+        m_currentSlot = index;
+        station.plan.testCaseId = testCaseId;
+        resolveCurrentSelection();
+    }
+    m_currentSlot = slot;
+    selectSlot(slot);
+    refreshOverview();
 }
 
 /*=============================================================================
@@ -449,12 +548,14 @@ void TaskExecuteView::applyModelOption(const RelayModelOption &option, int prefe
     context.recognized = true;
     context.plan = TestPlan{};
     context.plan.templateId = option.id;
+    if (m_sharedCaseId > 0)
+        preferredCaseId = m_sharedCaseId;
     const auto preferredIt = std::find_if(option.cases.cbegin(), option.cases.cend(),
         [preferredCaseId](const RelayTestCaseOption &testCase) {
             return testCase.id == preferredCaseId;
         });
     const RelayTestCaseOption *selectedCase = preferredIt != option.cases.cend()
-        ? &(*preferredIt) : (option.cases.isEmpty() ? nullptr : &option.cases.first());
+        ? &(*preferredIt) : (m_sharedCaseId > 0 || option.cases.isEmpty() ? nullptr : &option.cases.first());
     context.plan.testCaseId = selectedCase ? selectedCase->id : -1;
     context.plan.modelName = option.code;
     context.plan.endVoltage = option.ratedVoltage;
@@ -482,6 +583,12 @@ bool TaskExecuteView::resolveCurrentSelection()
         return false;
     }
 
+    if (context.plan.testCaseId <= 0 && m_sharedCaseId > 0) {
+        setStationStatus(m_currentSlot, tr("型号不支持当前批次案例"));
+        refreshActionButton();
+        return false;
+    }
+
     if (modelIt->cases.isEmpty()) {
         setStationStatus(m_currentSlot, QStringLiteral("配置待完善"));
         refreshActionButton();
@@ -493,7 +600,8 @@ bool TaskExecuteView::resolveCurrentSelection()
             return option.id == context.plan.testCaseId;
         });
     if (caseIt == modelIt->cases.cend()) {
-        setStationStatus(m_currentSlot, QStringLiteral("配置失败"));
+        setStationStatus(m_currentSlot, m_sharedCaseId > 0
+            ? tr("型号不支持当前批次案例") : tr("配置失败"));
         refreshActionButton();
         return false;
     }
@@ -617,7 +725,8 @@ void TaskExecuteView::refreshOverview()
             {"modeText", context.profileLoaded ? profileModeText(context.profile) : QString()},
             {"parameters", context.profileLoaded ? profileParameterText(context.profile) : QString()},
             {"metricsSummary", context.profileLoaded ? profileMetricText(context.profile) : QString()},
-            {"status", context.status},
+            {"status", !m_reportRetrySlots.isEmpty() && !m_reportRetrySlots.contains(slot) && !context.running
+                ? tr("未参与本次批次复测") : context.status},
             {"exceededMetrics", context.subTaskId.isEmpty() ? QString() : context.exceededMetrics},
             {"progress", context.progressPermille},
             {"completedRounds", context.subTaskId.isEmpty() ? 0 : context.completedRounds},
@@ -627,7 +736,8 @@ void TaskExecuteView::refreshOverview()
                 && !context.running && !context.startPending}
         });
     }
-    overview->setProperty("stations", items);
+    if (overview->property("stations").toList() != items)
+        overview->setProperty("stations", items);
 }
 
 void TaskExecuteView::openOverviewDetails(int slot)
@@ -690,8 +800,7 @@ void TaskExecuteView::showTaskMetrics(int slotIndex)
             .arg(rule.startVoltageMv / 1000.0, 0, 'f', 3)
             .arg(rule.maxVoltageMv / 1000.0, 0, 'f', 3)
             .arg(rule.stepVoltageMv / 1000.0, 0, 'f', 3));
-        auto *workflow = parent() ? parent()->findChild<RelayTestWorkflowService *>() : nullptr;
-        if (workflow) {
+        if (auto *workflow = m_workflow) {
             connect(workflow, &RelayTestWorkflowService::measuredVoltageChanged, detail,
                     [detail, slotIndex](int slot, double voltage) {
                 if (slot == slotIndex)
@@ -762,6 +871,14 @@ void TaskExecuteView::refreshConfigurationPreview()
         page->setProperty("previewParameters", QVariantList());
         page->setProperty("profileValid", false);
         return;
+    }
+    for (int index = 0; index < m_slotContexts.size(); ++index) {
+        const auto &station = m_slotContexts.at(index);
+        if (station.running || station.startPending) {
+            page->setProperty("preview", tr("试验运行期间不能更改批次案例"));
+            page->setProperty("profileValid", false);
+            return;
+        }
     }
     const auto ratedText = [&profile](int bit, const QString &fallback) {
         const auto it = std::find_if(profile.metrics.cbegin(), profile.metrics.cend(),
@@ -925,6 +1042,23 @@ void TaskExecuteView::refreshCurrentRelaySummary()
  */
 void TaskExecuteView::refreshActionButton()
 {
+    QVariantList cases;
+    QSet<int> seenCases;
+    for (const auto &model : m_catalog) {
+        for (const auto &entry : model.cases) {
+            if (seenCases.contains(entry.id))
+                continue;
+            seenCases.insert(entry.id);
+            cases.append(QVariantMap{{"id", entry.id}, {"label", entry.name}});
+        }
+    }
+    setToolbarProperty("batchCases", cases);
+    const int currentCase = currentContext().plan.testCaseId;
+    setToolbarProperty("batchCaseId", m_reportRetrySlots.isEmpty() && m_sharedCaseId > 0
+        ? m_sharedCaseId : currentCase);
+    setToolbarProperty("batchCaseLocked", !m_reportRetrySlots.isEmpty()
+        || std::any_of(m_slotContexts.cbegin(), m_slotContexts.cend(),
+            [](const SlotExecutionContext &context) { return context.running || context.startPending; }));
     const bool canStart = !participatingSlots().isEmpty();
     if (std::any_of(m_slotContexts.cbegin(), m_slotContexts.cend(),
         [](const SlotExecutionContext &context) { return context.running; })) {
@@ -938,7 +1072,7 @@ void TaskExecuteView::refreshActionButton()
         setToolbarProperty("canStart", false);
         return;
     }
-    setToolbarProperty("actionText", QStringLiteral("▶ 开始试验"));
+    setToolbarProperty("actionText", QStringLiteral("开始试验"));
     setToolbarProperty("canStart", canStart);
 }
 
@@ -977,7 +1111,9 @@ void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
     if (!connected) {
         m_slotContexts[slot].recognized = false;
     } else if (!m_slotContexts.at(slot).recognized) {
-        if (context.profileLoaded || context.running) {
+        if (context.running || (context.profileLoaded
+            && (m_sharedCaseId <= 0 || context.plan.testCaseId == m_sharedCaseId
+                || m_reportRetrySlots.contains(slot)))) {
             m_slotContexts[slot].recognized = true;
         } else if (!m_catalog.isEmpty()) {
             const int previousSlot = m_currentSlot;
@@ -1026,6 +1162,87 @@ void TaskExecuteView::onConnectionStateChanged(int slot, bool connected)
  * @param slot 零基工位编号。
  * @param protocolTaskId BACP任务流水号。
  */
+QString TaskExecuteView::reportRetryBlockReason(int slot) const
+{
+    if(slot<0 || slot>=m_slotContexts.size()) return tr("原工位编号无效");
+    const auto &context=m_slotContexts[slot];
+    if(!context.connected || !context.recognized) return tr("工位离线");
+    if(context.running || context.startPending) return tr("工位正在执行或等待启动");
+    return {};
+}
+
+bool TaskExecuteView::prepareBatchReportRetry(const QList<int> &slotIndices,
+                                            const QList<RelayTestProfile> &profiles, QString *error,
+                                            const QHash<int, QString> &originalReports)
+{
+    const auto fail=[&](const QString &message) { if(error)*error=message; return false; };
+    if(slotIndices.isEmpty() || slotIndices.size()!=profiles.size()) return fail(tr("请选择至少一个可用工位"));
+    for(const auto &context:m_slotContexts)
+        if(context.running || context.startPending) return fail(tr("当前还有试验运行或等待启动，请结束后再载入整批复测"));
+    QSet<int> selected;
+    for(int i=0;i<slotIndices.size();++i) {
+        const int slot=slotIndices[i]; const auto reason=reportRetryBlockReason(slot);
+        if(!reason.isEmpty()) return fail(tr("工位%1：%2").arg(slot+1).arg(reason));
+        if(selected.contains(slot) || !profiles[i].isValid() || profiles[i].dutSerial.trimmed().isEmpty())
+            return fail(tr("工位重复或报告参数不完整，未载入任何配置"));
+        if(i>0 && !RelayTestWorkflowService::retryProfilesCompatible(profiles.first(),profiles[i]))
+            return fail(tr("工位参数不兼容，请按电压与执行计划分批复测"));
+        selected.insert(slot);
+    }
+    // 先完整预检再改工位，避免只载入半批；不改未选择工位的原配置。
+    for(int i=0;i<slotIndices.size();++i) {
+        auto &context=m_slotContexts[slotIndices[i]]; const auto &profile=profiles[i];
+        context.profile=profile; context.profileLoaded=true; context.dutSerial=profile.dutSerial;
+        context.plan.templateId=profile.templateId; context.plan.testCaseId=profile.testCaseId;
+        context.plan.modelName=profile.templateCode; context.plan.taskMode=profile.testCaseName;
+        context.plan.rounds=profile.caseRule.cycleCount; context.plan.intervalMs=int(profile.caseRule.cycleDelayMs);
+        context.subTaskId.clear(); context.plan.calibTaskId.clear(); context.protocolTaskId=0;
+        context.completedRounds=0; context.progressPermille=0; context.exceededMetrics.clear();
+        context.validated=false; context.status=tr("批次复测已载入，待统一启动");
+    }
+    m_originalReports = originalReports;
+    m_reportRetrySlots=selected; m_singleMode=false; selectSlot(slotIndices.first()); refreshOverview();
+    if(error)error->clear();
+    return true;
+}
+
+bool TaskExecuteView::prepareReportRetry(int preferredSlot, const RelayTestProfile &profile, QString *error)
+{
+    const auto available = [this](int slot) {
+        return slot>=0 && slot<m_slotContexts.size() && m_slotContexts[slot].recognized
+            && m_slotContexts[slot].connected && !m_slotContexts[slot].running && !m_slotContexts[slot].startPending;
+    };
+    int slot=preferredSlot;
+    if (!available(slot)) { slot=-1; for(int i=0;i<m_slotContexts.size();++i) if(available(i)) {slot=i;break;} }
+    if(slot<0 || !profile.isValid()) { if(error)*error=tr("没有在线空闲工位或案例参数不可用"); return false; }
+    auto &context=m_slotContexts[slot];
+    context.profile=profile; context.profileLoaded=true; context.dutSerial=profile.dutSerial;
+    context.plan.templateId=profile.templateId; context.plan.testCaseId=profile.testCaseId;
+    context.plan.modelName=profile.templateCode; context.plan.taskMode=profile.testCaseName;
+    context.plan.rounds=profile.caseRule.cycleCount; context.plan.intervalMs=int(profile.caseRule.cycleDelayMs);
+    context.subTaskId.clear(); context.plan.calibTaskId.clear(); context.protocolTaskId=0;
+    context.completedRounds=0; context.progressPermille=0; context.exceededMetrics.clear();
+    m_reportRetrySlots.clear();
+    m_originalReports.clear();
+    m_singleMode=true; selectSlot(slot); refreshOverview();
+    setStationStatus(slot,tr("报告参数已载入，请核对后开始新试验")); return true;
+}
+
+void TaskExecuteView::onTestRestored(int slot, quint32 taskId, const QString &calibTaskId,
+                                     const QString &subTaskId, const RelayTestProfile &profile)
+{
+    if (slot < 0 || slot >= m_slotContexts.size()) return;
+    auto &context = m_slotContexts[slot];
+    context.profile = profile; context.profileLoaded = true; context.recognized = true;
+    context.dutSerial = profile.dutSerial;
+    context.plan.templateId = profile.templateId; context.plan.testCaseId = profile.testCaseId;
+    context.plan.modelName = profile.templateCode; context.plan.taskMode = profile.testCaseName;
+    context.plan.rounds = profile.caseRule.cycleCount;
+    context.plan.intervalMs = int(profile.caseRule.cycleDelayMs);
+    onTestStarted(slot, taskId, calibTaskId, subTaskId);
+    setStationStatus(slot, tr("已恢复接管，继续接收测量"));
+}
+
 void TaskExecuteView::onTestStarted(int slot,
                                     quint32 protocolTaskId,
                                     const QString &calibTaskId,
@@ -1041,11 +1258,17 @@ void TaskExecuteView::onTestStarted(int slot,
     context.progressPermille = 0;
     context.completedRounds = 0;
     context.taskRounds = qMax(1, context.plan.rounds);
+    SubTask stored;
+    if (SubTaskRepo::findById(subTaskId, &stored)) {
+        context.completedRounds = qBound(0, stored.cycleCount(), context.taskRounds);
+        context.progressPermille = context.completedRounds * 1000 / context.taskRounds;
+    }
     context.validated = false;
     context.startPending = false;
     context.protocolTaskId = protocolTaskId;
     context.plan.calibTaskId = calibTaskId;
     context.subTaskId = subTaskId;
+    m_stopRequestedSlots.remove(slot);
     if (slot == m_currentSlot)
         refreshActionButton();
     context.exceededMetrics.clear();
@@ -1112,8 +1335,12 @@ void TaskExecuteView::onTestFinished(int slot,
     context.startPending = false;
     /* 保留已完成任务号和subTaskId，供用户点击卡片追溯本次指标明细。 */
     /* 解锁配置：任务完成后允许在当前工位直接执行下一个任务（报告入口走校验报告页）。 */
-    context.exceededMetrics = failNames.join(QLatin1Char('\n'));
-    setStationStatus(slot, passed
+    /* 人工停止的失败位图表示必测项未完成，不是指标超限，卡片不列“超限项”。 */
+    const bool stopped = m_stopRequestedSlots.remove(slot);
+    context.exceededMetrics = stopped ? QString() : failNames.join(QLatin1Char('\n'));
+    setStationStatus(slot, stopped
+                                ? QStringLiteral("已停止·完成%1轮").arg(context.completedRounds)
+                                : passed
                                 ? QStringLiteral("完成·%1轮·全部通过").arg(completedCycles)
                                 : QStringLiteral("完成·%1轮·%2项超限")
                                       .arg(completedCycles)
@@ -1147,7 +1374,7 @@ void TaskExecuteView::onStateChanged(int slot,
     refreshOverview();
 
     if (state == 9U) {
-        setStationStatus(slot, QStringLiteral("已完成"));
+        setStationStatus(slot, context.running ? QStringLiteral("正在提交结果") : QStringLiteral("已完成"));
     } else if (state == 10U) {
         setStationStatus(slot, QStringLiteral("故障告警"));
     } else if (state >= 1U && state <= 8U) {

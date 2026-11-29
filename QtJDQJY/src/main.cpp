@@ -6,7 +6,7 @@
  *   1. 创建运行时目录   —— QDir::mkpath 幂等，重复调用无副作用
  *   2. 初始化日志       —— 越早越好，后续所有模块的错误都能被记录
  *   3. 打开数据库       —— DDL + 种子数据幂等执行（CREATE IF NOT EXISTS / INSERT OR IGNORE）
- *   4. 登录对话框       —— 认证通过才进入主窗口，拒绝/关闭直接退出
+ *   4. 主窗口首页       —— 进入功能时认证
  *   5. 主窗口事件循环
  *
  * 便携目录结构（均位于 exe 同级）：
@@ -23,7 +23,6 @@
 #include "util/Settings.h"
 #include "util/Logger.h"
 #include "util/ThemeManager.h"
-#include "ui/view/LoginDialog.h"
 #include "ui/MainWindow.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -81,9 +80,12 @@ int main(int argc, char *argv[])
         Settings::instance()->syncSystemConfigFromDb();
         Logger::info("Main", "system_config 已同步到 INI");
 
-        // 掉电/异常退出恢复：残留未完成任务统一标记 ABORTED
-        CalibTaskRepo::recoverInterruptedTasks();
-        Logger::info("Main", "残留 PENDING/RUNNING 任务已恢复为 ABORTED");
+        // 保留板卡侧可能仍在执行的任务，连接后再核对运行身份。
+        if (!CalibTaskRepo::recoverInterruptedTasks()) {
+            Logger::error("Main", "启动任务状态恢复失败，禁止进入试验工作台");
+            return EXIT_FAILURE;
+        }
+        Logger::info("Main", "未下发任务已中止，已下发任务等待板卡状态核对");
     } else {
         Logger::error("Main", "数据库初始化失败：" + dbError);
         QQuickView errorView;
@@ -107,14 +109,7 @@ int main(int argc, char *argv[])
 
     ThemeManager::instance()->loadDefaultTheme();
 
-    // ④ 登录认证：用户取消或关闭窗口则退出进程
-    {
-        LoginDialog loginDlg;
-        if (!loginDlg.exec())
-            return 0;
-    }
-
-    // ⑤ 主窗口
+    // 启动时展示只读首页，功能入口负责登录认证。
     MainWindow w;
     if (w.status() != QQuickView::Ready)
         return EXIT_FAILURE;

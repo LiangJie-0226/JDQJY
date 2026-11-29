@@ -3,6 +3,7 @@
  * @brief TaskMetricService实现。
  */
 #include "TaskMetricService.h"
+#include "ArchiveService.h"
 
 #include "persist/Repository/MeasureRecordRepo.h"
 #include "persist/Repository/SubTaskMetricRuleRepo.h"
@@ -19,17 +20,59 @@ TaskMetricService::TaskMetricService(QObject *parent)
 {
 }
 
+bool TaskMetricService::refresh(TaskMetricSnapshot *snapshot, QString *error) const
+{
+    if (!snapshot || snapshot->subTaskId.isEmpty()) {
+        if (error) *error = QStringLiteral("尚未加载任务快照");
+        return false;
+    }
+    SubTaskHistoryRow row;
+    if (!SubTaskRepo::findHistoryById(snapshot->subTaskId, &row)) {
+        if (error) *error = QStringLiteral("未找到子任务");
+        return false;
+    }
+    const QString status = row.result.trimmed().toUpper();
+    if (status == QStringLiteral("PASS") || status == QStringLiteral("FAIL")
+        || status == QStringLiteral("ABORTED"))
+        return load(snapshot->subTaskId, snapshot, error);
+
+    QList<MeasureRecord> added;
+    if (!MeasureRecordRepo::findAfter(snapshot->subTaskId, snapshot->lastRecordId, &added)) {
+        if (error) *error = QStringLiteral("读取新增测量记录失败");
+        return false;
+    }
+    snapshot->result = row.result;
+    snapshot->completedCycleCount = qMax(0, row.completedCycleCount);
+    for (const auto &record : added) {
+        snapshot->lastRecordId = qMax(snapshot->lastRecordId, record.id());
+        const QString channel = record.channel().trimmed().toUpper();
+        const int group = channel.startsWith(QLatin1Char('G')) ? channel.mid(1).toInt()
+            : (channel.startsWith(QStringLiteral("NC")) || channel.startsWith(QStringLiteral("NO")))
+              ? channel.mid(2).toInt() : 0;
+        snapshot->profile.contactGroups = qMax(snapshot->profile.contactGroups, group);
+    }
+    snapshot->records.append(added);
+    return true;
+}
+
 bool TaskMetricService::load(const QString &subTaskId,
                              TaskMetricSnapshot *snapshot,
-                             QString *error) const
+                             QString *error, Database *source) const
 {
+    if (!source) {
+        QString archived;
+        if (!ArchiveService::resolve(subTaskId, &archived, error))
+            return false;
+        if (!archived.isEmpty())
+            return ArchiveService::load(archived, subTaskId, snapshot, error);
+    }
     if (snapshot == nullptr || subTaskId.trimmed().isEmpty()) {
         if (error) *error = QStringLiteral("子任务编号为空");
         return false;
     }
 
     SubTaskHistoryRow row;
-    if (!SubTaskRepo::findHistoryById(subTaskId, &row)) {
+    if (!SubTaskRepo::findHistoryById(subTaskId, &row, source)) {
         if (error) *error = QStringLiteral("未找到子任务");
         return false;
     }
@@ -50,7 +93,7 @@ bool TaskMetricService::load(const QString &subTaskId,
     result.slot = row.slot;
     result.plannedCycleCount = qMax(1, row.plannedCycleCount);
     result.completedCycleCount = qMax(0, row.completedCycleCount);
-    result.records = MeasureRecordRepo::findBySubTask(subTaskId);
+    result.records = MeasureRecordRepo::findBySubTask(subTaskId, source);
 
     RelayTestProfile &profile = result.profile;
     profile.templateId = row.relayTemplateId;
@@ -64,7 +107,7 @@ bool TaskMetricService::load(const QString &subTaskId,
 
     int maximumGroup = 0;
     const QList<SubTaskMetricRuleRow> rows =
-        SubTaskMetricRuleRepo::findBySubTask(subTaskId);
+        SubTaskMetricRuleRepo::findBySubTask(subTaskId, source);
     for (const SubTaskMetricRuleRow &rowRule : rows) {
         RelayMetricRule rule;
         rule.linkId = rowRule.templateLinkId;
@@ -87,6 +130,7 @@ bool TaskMetricService::load(const QString &subTaskId,
     profile.caseRule.metricMask = profile.enabledMetricMask;
 
     for (const MeasureRecord &record : std::as_const(result.records)) {
+        result.lastRecordId = qMax(result.lastRecordId, record.id());
         const QString channel = record.channel().trimmed().toUpper();
         if ((channel.startsWith(QStringLiteral("NC"))
              || channel.startsWith(QStringLiteral("NO"))) && channel.size() > 2) {
@@ -97,7 +141,7 @@ bool TaskMetricService::load(const QString &subTaskId,
     }
     profile.contactGroups = maximumGroup > 0 ? maximumGroup : 4;
 
-    const auto modelStandards = TemplateMetricRepo::findByTemplate(row.relayTemplateId);
+    const auto modelStandards = TemplateMetricRepo::findByTemplate(row.relayTemplateId, nullptr, source);
     for (const auto *item : modelStandards) {
         if (!item->hasMin() && !item->hasMax())
             continue;
@@ -113,7 +157,7 @@ bool TaskMetricService::load(const QString &subTaskId,
     }
     qDeleteAll(modelStandards);
 
-    const auto defaults = TemplateMetricRepo::findAllDefinitions();
+    const auto defaults = TemplateMetricRepo::findAllDefinitions(nullptr, source);
     for (const auto *item : defaults) {
         if (!item->status() || (!item->hasMin() && !item->hasMax()))
             continue;

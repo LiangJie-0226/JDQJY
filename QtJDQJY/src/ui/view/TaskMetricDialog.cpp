@@ -1,9 +1,16 @@
 /** @file TaskMetricDialog.cpp @brief 测量详情 QML 界面与数据库快照同步。 */
 #include "TaskMetricDialog.h"
 #include "ui/DisplayMode.h"
+#include "service/ArchiveService.h"
 
 #include <QGuiApplication>
 #include <QMap>
+#include <QSet>
+#include <QThread>
+#include <QCoreApplication>
+#include <QUuid>
+#include <memory>
+#include "persist/Database.h"
 #include <QQuickItem>
 #include <QScreen>
 #include <QShowEvent>
@@ -118,11 +125,12 @@ QColor outcomeColor(const MeasureRecord *record)
 TaskMetricDialog::TaskMetricDialog(TaskMetricService *service,
                                    const QString &subTaskId,
                                    bool running,
-                                   QWindow *parent)
+                                   QWindow *parent, const QString &archivePath)
     : QQuickView()
     , m_service(service)
     , m_subTaskId(subTaskId)
     , m_running(running)
+    , m_archivePath(archivePath)
     , m_deleteOnClose(parent != nullptr)
     , m_refreshTimer(new QTimer(this))
 {
@@ -142,6 +150,7 @@ TaskMetricDialog::TaskMetricDialog(TaskMetricService *service,
                           {"liveText", running ? tr("执行中") : QString()}});
     setSource(QUrl(QStringLiteral("qrc:/qml/TaskMetrics.qml")));
     if (auto *page = rootObject()) {
+        page->setProperty("roundModel", QVariant::fromValue(static_cast<QAbstractItemModel *>(&m_roundModel)));
         connect(page, SIGNAL(closeRequested()), this, SLOT(close()));
         connect(page, SIGNAL(reportsRequested()), this, SLOT(openReports()));
     }
@@ -150,7 +159,10 @@ TaskMetricDialog::TaskMetricDialog(TaskMetricService *service,
     connect(m_refreshTimer, &QTimer::timeout, this, &TaskMetricDialog::reloadRecords);
     if (m_running)
         m_refreshTimer->start();
-    reloadRecords();
+    if (!m_running && !m_subTaskId.isEmpty() && m_service)
+        loadHistory();
+    else
+        reloadRecords();
 }
 
 void TaskMetricDialog::openReports()
@@ -202,6 +214,11 @@ void TaskMetricDialog::updateLiveState(quint8 state, quint8,
     auto *page = rootObject();
     if (!page)
         return;
+    if (m_running && state >= 1U && state <= 10U) {
+        m_liveCompletedRounds = qMax(m_liveCompletedRounds, int(cycleIndex));
+        page->setProperty("completedRounds", qBound(0, m_liveCompletedRounds,
+            qMax(1, page->property("plannedRounds").toInt())));
+    }
     if (state == 9U) {
         m_running = false;
         page->setProperty("liveText", QString());
@@ -210,7 +227,7 @@ void TaskMetricDialog::updateLiveState(quint8 state, quint8,
         page->setProperty("liveText", tr("故障告警"));
     } else if (state >= 1U && state <= 8U) {
         page->setProperty("liveText", page->property("showRoundNumbers").toBool()
-            ? tr("执行中 · 第%1轮").arg(qMax<quint16>(1U, cycleIndex))
+            ? tr("执行中 · 第%1轮").arg(qMax(1, m_liveCompletedRounds))
             : tr("执行中"));
     }
 }
@@ -220,12 +237,66 @@ void TaskMetricDialog::reloadRecords()
     auto *page = rootObject();
     if (!page || !m_service)
         return;
-    TaskMetricSnapshot snapshot;
+    const bool initial = m_snapshot.subTaskId.isEmpty();
     QString error;
-    if (!m_service->load(m_subTaskId, &snapshot, &error)) {
+    if (!(m_archivePath.isEmpty()
+          ? (initial ? m_service->load(m_subTaskId, &m_snapshot, &error)
+                     : m_service->refresh(&m_snapshot, &error))
+          : ArchiveService::load(m_archivePath, m_subTaskId, &m_snapshot, &error))) {
         page->setProperty("errorText", error);
         return;
     }
+    renderSnapshot();
+}
+
+void TaskMetricDialog::loadHistory()
+{
+    const QString databasePath = Database::instance()->filePath();
+    const QString archivePath = m_archivePath;
+    const QString subTaskId = m_subTaskId;
+    struct Result { bool ok = false; QString error; TaskMetricSnapshot snapshot; };
+    auto result = std::make_shared<Result>();
+    if (auto *page = rootObject()) page->setProperty("liveText", tr("正在读取报告…"));
+    auto *worker = QThread::create([databasePath, archivePath, subTaskId, result] {
+        if (!archivePath.isEmpty()) {
+            result->ok = ArchiveService::load(archivePath, subTaskId, &result->snapshot, &result->error);
+            return;
+        }
+        Database database(QUuid::createUuid().toString());
+        if (!database.openReadOnly(databasePath)) {
+            result->error = database.lastError();
+            if (result->error.isEmpty()) result->error = QStringLiteral("主库路径未配置或不可读取");
+            return;
+        }
+        QString resolved;
+        if (!ArchiveService::resolve(subTaskId, &resolved, &result->error, &database)) return;
+        TaskMetricService service;
+        result->ok = resolved.isEmpty()
+            ? service.load(subTaskId, &result->snapshot, &result->error, &database)
+            : ArchiveService::load(resolved, subTaskId, &result->snapshot, &result->error);
+    });
+    // The worker captures values only. Closing the dialog disconnects this completion
+    // without waiting for file I/O; application shutdown still joins outstanding reads.
+    connect(worker, &QThread::finished, this, [this, result] {
+        auto *page = rootObject();
+        if (!page) return;
+        page->setProperty("liveText", QString());
+        page->setProperty("errorText", result->error);
+        if (!result->ok) return;
+        m_snapshot = std::move(result->snapshot);
+        renderSnapshot();
+    });
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, worker, [worker] { worker->wait(); });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
+
+void TaskMetricDialog::renderSnapshot()
+{
+    auto *page = rootObject();
+    if (!page) return;
+    const bool initial = m_lastRecordCount < 0;
+    const auto &snapshot = m_snapshot;
     page->setProperty("errorText", QString());
     setTitle(tr("%1 · %2 · %3")
         .arg(snapshot.slot >= 0 ? tr("工位 %1").arg(snapshot.slot + 1, 2, 10, QLatin1Char('0')) : tr("历史任务"),
@@ -233,12 +304,16 @@ void TaskMetricDialog::reloadRecords()
     page->setProperty("heading", title());
     page->setProperty("dutSerial", snapshot.profile.dutSerial);
     page->setProperty("showRoundNumbers", snapshot.plannedCycleCount > 1);
-    page->setProperty("completedRounds", snapshot.completedCycleCount);
+
+    page->setProperty("hasMeasurements", !snapshot.records.isEmpty());
     page->setProperty("plannedRounds", snapshot.plannedCycleCount);
 
     const QString status = snapshot.result.trimmed().toUpper();
     const bool completed = status == QStringLiteral("PASS") || status == QStringLiteral("FAIL");
     const bool aborted = status == QStringLiteral("ABORTED");
+    page->setProperty("completedRounds", m_running && !completed && !aborted
+        ? qBound(0, qMax(snapshot.completedCycleCount, m_liveCompletedRounds), qMax(1, snapshot.plannedCycleCount))
+        : snapshot.completedCycleCount);
     page->setProperty("finishedText", completed ? tr("已完成") : aborted ? tr("已中止") : QString());
     page->setProperty("finishedTone", completed ? QStringLiteral("pass") : QStringLiteral("neutral"));
     QString emptyText = status == QStringLiteral("ABORTED")
@@ -251,10 +326,25 @@ void TaskMetricDialog::reloadRecords()
         m_refreshTimer->stop();
     }
     page->setProperty("showEmptyMessage", !m_running && snapshot.records.isEmpty());
-    if (snapshot.records.size() == m_lastRecordCount)
+    if (!initial && !completed && !aborted && snapshot.records.size() == m_lastRecordCount)
         return;
+    const bool rebuild = initial || completed || aborted
+        || (m_lastRecordCount == 0 && !snapshot.records.isEmpty())
+        || snapshot.records.size() < m_lastRecordCount
+        || snapshot.profile.contactGroups != m_lastContactGroups;
+    QSet<int> changedCycles;
+    if (rebuild) m_cycleRecords.clear();
+    const int start = rebuild ? 0 : qMax(0, m_lastRecordCount);
+    for (qsizetype i = start; i < snapshot.records.size(); ++i) {
+        const auto &record = snapshot.records.at(i);
+        m_cycleRecords[record.cycleNo()].append(record);
+        changedCycles.insert(record.cycleNo());
+    }
+    if (m_cycleRecords.isEmpty()) changedCycles.insert(1);
     m_lastRecordCount = snapshot.records.size();
+    m_lastContactGroups = snapshot.profile.contactGroups;
     QMap<int, QVariantList> cycles;
+    for (int cycle : changedCycles) cycles.insert(cycle, {});
     const auto standard = [&snapshot](int bit, const QString &channel, const QString &unit, int linkId)
         -> std::pair<QString, QString> {
         if (const auto *rule = matchingStandard(snapshot.profile.metrics, bit, channel, unit, linkId))
@@ -265,7 +355,8 @@ void TaskMetricDialog::reloadRecords()
             return {ruleRangeText(*rule), QObject::tr("参考标准来源：指标库默认值")};
         return {QStringLiteral("—"), {}};
     };
-    for (const auto &record : snapshot.records) {
+    for (int cycle : changedCycles) {
+    for (const auto &record : m_cycleRecords.value(cycle)) {
         const auto [range, source] = standard(record.itemBit(), record.channel(), record.unit(),
                                               record.templateLinkId());
         const QString formula = metricFormula(record.itemBit());
@@ -280,6 +371,7 @@ void TaskMetricDialog::reloadRecords()
             {"formula", source.isEmpty() ? formula : source + QLatin1Char('\n') + formula},
             {"fault", record.faultFlags() ? decodeFaultFlags(record.faultFlags(), record.itemBit()) : QString()}
         });
+    }
     }
     // 用快照预留测量项的位置，等待上报期间不生成实测值。
     for (const auto &rule : snapshot.profile.metrics) {
@@ -317,8 +409,12 @@ void TaskMetricDialog::reloadRecords()
             }
         }
     }
-    QVariantList rows;
-    for (auto it = cycles.cbegin(); it != cycles.cend(); ++it)
-        rows.append(QVariantMap{{"cycle", it.key()}, {"label", tr("第%1轮").arg(it.key())}, {"records", it.value()}});
-    page->setProperty("rounds", rows);
+    m_roundModel.updateRounds(cycles, rebuild);
+    // The compact single-round sizing helper uses only this small compatibility snapshot.
+    if (m_roundModel.rowCount() == 1 && !cycles.isEmpty()) {
+        const auto it = cycles.cbegin();
+        page->setProperty("rounds", QVariantList{QVariantMap{{"cycle", it.key()}, {"records", it.value()}}});
+    }
+    if (page->property("followLatest").toBool())
+        QMetaObject::invokeMethod(page, "showLatestRound");
 }

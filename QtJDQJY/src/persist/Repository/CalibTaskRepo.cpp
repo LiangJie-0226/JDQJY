@@ -10,6 +10,7 @@
 
 #include <QDateTime>
 #include <QSqlQuery>
+#include <QStringList>
 #include <QUuid>
 
 /**
@@ -162,15 +163,36 @@ bool CalibTaskRepo::refreshSummary(const QString &taskId)
 
 bool CalibTaskRepo::recoverInterruptedTasks()
 {
-    const bool subtasksUpdated = DaoHelper::execUpdate(
-        Database::instance(),
+    auto *db = Database::instance();
+    if (!db->transaction())
+        return false;
+
+    // 已下发协议任务必须保留，待连接后按板卡任务身份核对接管。
+    // 未下发的准备任务无法在板卡侧继续，才在启动时中止。
+    QStringList taskIds;
+    auto query = db->exec("SELECT calib_task_id FROM calib_task WHERE status IN ('PENDING','RUNNING')");
+    if (query.lastError().isValid()) {
+        db->rollback();
+        return false;
+    }
+    while (query.next())
+        taskIds.append(query.value(0).toString());
+    query.finish();
+    bool ok = DaoHelper::execUpdate(db,
         "UPDATE sub_task SET result='ABORTED', finished_at=CURRENT_TIMESTAMP"
-        " WHERE result='PENDING'",
-        {});
-    const bool tasksUpdated = DaoHelper::execUpdate(
-        Database::instance(),
-        "UPDATE calib_task SET status='ABORTED', end_time=CURRENT_TIMESTAMP"
-        " WHERE status IN ('PENDING','RUNNING')",
-        {});
-    return subtasksUpdated && tasksUpdated;
+        " WHERE result='PENDING' AND COALESCE(protocol_task_id,0)=0", {});
+    for (const auto &taskId : taskIds) {
+        if (!ok)
+            break;
+        auto count = db->prepare("SELECT COUNT(*) FROM sub_task WHERE calib_task_id=?");
+        count.addBindValue(taskId);
+        ok = count.exec() && count.next();
+        if (ok)
+            ok = count.value(0).toInt() > 0 ? refreshSummary(taskId) : markAborted(taskId);
+    }
+    if (!ok || !db->commit()) {
+        db->rollback();
+        return false;
+    }
+    return true;
 }

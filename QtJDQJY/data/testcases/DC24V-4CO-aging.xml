@@ -13,7 +13,7 @@
     </Preparation>
     <RelayTestRule mode="AGING"
                    ratedVoltageMv="24000"
-                   cycleCount="10"
+                   cycleCount="1000"
                    cycleDelayMs="3000"/>
     <Workflow mode="AGING">
         <Step 

@@ -26,6 +26,7 @@ struct HistoryQuery {
 
 /** @brief 历史列表行：一个 sub_task 对应一只被测继电器。 */
 struct HistoryRecord {
+    bool archived = false; ///< 主库是否登记了批次归档。
     QString subTaskId;      ///< sub_task UUID。
     QString calibTaskId;    ///< calib_task UUID。
     QString taskNo;         ///< 批次任务号。
@@ -45,6 +46,7 @@ struct HistoryRecord {
     QString relaySn;        ///< 被测继电器 SN。
     int slot = -1;          ///< 0 基槽位。
     QString result;         ///< PENDING / PASS / FAIL / ABORTED。
+    QString calibStatus;
     int plannedCycleCount = 1;
     int completedCycleCount = 0;
     int passCount = 0;
@@ -65,10 +67,10 @@ public:
     explicit HistoryService(QObject *parent = nullptr);
 
     /** @brief 按条件分页查询历史记录（按开始时间降序）。 */
-    QList<HistoryRecord> search(const HistoryQuery &q) const;
+    QList<HistoryRecord> search(const HistoryQuery &q, bool byBatch = false) const;
 
     /** @brief 同条件下总记录数。 */
-    int totalCount(const HistoryQuery &q) const;
+    int totalCount(const HistoryQuery &q, bool byBatch = false) const;
 
     /** @brief 按 sub_task UUID 取单条历史记录。 */
     bool recordById(const QString &subTaskId, HistoryRecord *out) const;
@@ -83,6 +85,8 @@ public:
      * @param errorText 失败时返回可显示的中文原因，可为空。
      * @return 删除成功返回true；记录不存在或删除失败返回false。
      */
+    bool deleteBatch(const QString &batchId, QString *errorText = nullptr,
+                     QStringList *deletedReports = nullptr);
     bool deleteRecord(const QString &subTaskId, QString *errorText = nullptr);
 };
 

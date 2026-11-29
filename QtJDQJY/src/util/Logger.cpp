@@ -13,13 +13,15 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
-#include <QFile>
-#include <QTextStream>
 #include <QMutex>
 #include <QMutexLocker>
+#include <fstream>
+#include <filesystem>
 
 static QMutex   s_mutex;       // 保护 s_logFilePath 及文件写入
 static QString  s_logFilePath; // 当前日志文件完整路径（init 后有效）
+static QString s_logDirectory;
+static std::ofstream s_logStream;
 
 /**
  * @brief 初始化日志系统：确定日志目录并生成当日日志文件路径。
@@ -39,6 +41,9 @@ void Logger::init(const QString &logDir)
 
     // 文件名格式：20260427.log，同一天的日志追加到同一文件
     s_logFilePath = dir + "/" + QDateTime::currentDateTime().toString("yyyyMMdd") + ".log";
+    s_logDirectory = dir;
+    s_logStream.close();
+    s_logStream.clear();
 }
 
 /**
@@ -61,9 +66,19 @@ void Logger::log(LogLevel level, const QString &tag, const QString &msg)
 
     // init() 未调用时 s_logFilePath 为空，此时只输出到控制台，不崩溃
     if (!s_logFilePath.isEmpty()) {
-        QFile f(s_logFilePath);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-            QTextStream(&f) << line << "\n";
+        const QString path = s_logDirectory + "/"
+            + QDateTime::currentDateTime().toString("yyyyMMdd") + ".log";
+        if (path != s_logFilePath || !s_logStream.is_open()) {
+            s_logStream.close();
+            s_logStream.clear();
+            s_logFilePath = path;
+            s_logStream.open(std::filesystem::path(path.toStdWString()),
+                             std::ios::out | std::ios::app | std::ios::binary);
+        }
+        if (s_logStream.is_open()) {
+            s_logStream << line.toUtf8().constData() << '\n';
+            // 保留每条日志立即可见的行为，同时复用文件句柄。
+            s_logStream.flush();
         }
     }
 }

@@ -17,9 +17,14 @@ static const QString kDbFile = QStringLiteral("jdqjy.db");
 static const QString kConnectionName = QStringLiteral("RelayTesterHost.MainDatabase");
 
 Database::Database(QObject *parent)
+    : Database(kConnectionName, parent)
+{
+}
+
+Database::Database(const QString &connectionName, QObject *parent)
     : QObject(parent)
-    , m_db(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), kConnectionName))
-    , m_connectionName(kConnectionName)
+    , m_db(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connectionName))
+    , m_connectionName(connectionName)
     , m_ownerThread(QThread::currentThread())
 {
 }
@@ -78,11 +83,12 @@ bool Database::open(const QString &path)
         return false;
     }
 
-    const QStringList pragmas {
-        QStringLiteral("PRAGMA journal_mode=WAL"),
+    QStringList pragmas {
         QStringLiteral("PRAGMA foreign_keys=ON"),
         QStringLiteral("PRAGMA busy_timeout=5000")
     };
+    if (!m_readOnly)
+        pragmas.prepend(QStringLiteral("PRAGMA journal_mode=WAL"));
     for (const QString &pragma : pragmas) {
         QSqlQuery query(m_db);
         if (!query.exec(pragma)) {
@@ -101,7 +107,34 @@ bool Database::open(const QString &path)
         m_db.close();
         return false;
     }
+    if (!m_readOnly) {
+        QSqlQuery catalog(m_db);
+        if (!catalog.exec(QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS archive_batch ("
+            "batch_id TEXT PRIMARY KEY NOT NULL,archive_path TEXT NOT NULL,"
+            "sha256 TEXT NOT NULL,record_count INTEGER NOT NULL,"
+            "archived_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"))) {
+            setError(QStringLiteral("open/archive_catalog"), catalog.lastError().text());
+            m_db.close();
+            return false;
+        }
+    }
     return true;
+}
+
+bool Database::openReadOnly(const QString &path)
+{
+    if (!checkThread("openReadOnly") || path.isEmpty())
+        return false;
+    close();
+    m_readOnly = true;
+    m_db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+    return open(path);
+}
+
+QString Database::filePath() const
+{
+    return m_db.databaseName();
 }
 
 /** @brief 关闭数据库连接。 */

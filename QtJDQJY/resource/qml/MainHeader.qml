@@ -11,14 +11,26 @@ Rectangle {
     property bool homeOpen: true
     property real topCornerRadius: 0
     property int currentPage: 0
+    property bool loggedIn: false
     property string accountName: ""
     property string accountRole: ""
     property string displayMode: "auto"
+    /** @brief 试验运行中执行退出类操作前的确认文字。 */
+    property string busyPrompt: ""
     signal pageRequested(int index)
     signal homeRequested()
     signal displayModeRequested(string mode)
     signal logRequested()
+    signal loginRequested()
     signal logoutConfirmed()
+    /** @brief 用户在“试验进行中”确认框里选择继续。 */
+    signal busyActionConfirmed()
+
+    /** @brief 弹出“试验进行中”确认框；只有工位在运行时才由主窗口调用。 */
+    function confirmWhileBusy(prompt) {
+        busyPrompt = prompt
+        busyDialog.open()
+    }
     UiMetrics { id: metrics; touch: header.touchMode }
 
     component AccountMenuItem: MenuItem {
@@ -120,10 +132,13 @@ Rectangle {
         IndustrialButton {
             id: account
             touchMode: header.touchMode
-            text: header.accountName || "账号"
+            text: header.loggedIn ? header.accountName : "登录"
             Accessible.name: text + "，账户与显示设置"
             icon.source: "../icons/nav-users.svg"
-            onClicked: accountMenu.open()
+            onClicked: {
+                if (header.loggedIn) accountMenu.open()
+                else header.loginRequested()
+            }
             Menu {
                 id: accountMenu
                 popupType: Popup.Window
@@ -186,5 +201,20 @@ Rectangle {
         confirmText: "退出登录"
         contentItem: Label { text: "确定要退出当前登录吗？"; wrapMode: Text.Wrap }
         onAccepted: header.logoutConfirmed()
+    }
+    ActionDialog {
+        id: busyDialog
+        // 自动化测试按这个名字找到确认框，验证关窗/退出登录前的拦截。
+        objectName: "busyConfirmDialog"
+        touchMode: header.touchMode
+        popupType: Popup.Window
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(400, parent.width - 24)
+        title: "试验进行中"
+        confirmText: "继续退出"
+        contentItem: Label { text: header.busyPrompt; wrapMode: Text.Wrap }
+        onAccepted: header.busyActionConfirmed()
     }
 }

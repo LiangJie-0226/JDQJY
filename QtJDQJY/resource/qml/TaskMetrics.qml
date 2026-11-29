@@ -20,8 +20,10 @@ Rectangle {
     property string errorText: ""
     property string emptyText: "暂无测量记录"
     property var rounds: []
+    property var roundModel: null
     property bool showRoundNumbers: false
     property int completedRounds: 0
+    property bool hasMeasurements: false
     property int plannedRounds: 1
     property bool showEmptyMessage: false
     signal closeRequested()
@@ -275,7 +277,7 @@ Rectangle {
         }
         Label {
             id: notice
-            visible: page.errorText.length > 0 || page.showEmptyMessage || page.rounds.length === 0
+            visible: page.errorText.length > 0 || page.showEmptyMessage || !page.hasMeasurements
             text: page.errorText || (page.liveText ? "等待测量结果上报" : page.emptyText)
             Layout.fillWidth: true
             color: page.errorText ? metrics.error : metrics.secondaryText
@@ -283,21 +285,23 @@ Rectangle {
         }
         ListView {
             id: listing
+            objectName: "metricRoundList"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: metrics.gap
-            model: page.rounds.length
+            model: page.roundModel || page.rounds.length
             ScrollBar.vertical: ScrollBar {}
             delegate: Frame {
                 id: round
                 required property int index
-                readonly property var roundData: page.rounds[index] || ({records: []})
+                required property var model
+                readonly property var roundData: page.roundModel ? model.roundEntry : page.rounds[index] || ({records: []})
                 readonly property var metricGroups: page.groups(roundData.records)
                 readonly property bool voltageOnly: metricGroups.length > 0
                     && metricGroups.every(group => group.title.includes("电压"))
                 readonly property bool wideVoltage: voltageOnly && availableWidth >= 680
-                readonly property bool latest: page.liveText.length > 0 && index === page.rounds.length - 1
+                readonly property bool latest: page.liveText.length > 0 && index === listing.count - 1
                 width: listing.width
                 padding: metrics.gap
                 background: Rectangle {
@@ -408,6 +412,10 @@ Rectangle {
                                                 id: rowName
                                                 TableCell {
                                                     text: cell.modelData
+                                                    wrapMode: cell.standardColumn ? Text.NoWrap : Text.WrapAtWordBoundaryOrAnywhere
+                                                    fontSizeMode: cell.standardColumn ? Text.HorizontalFit : Text.FixedSize
+                                                    minimumPixelSize: 10
+                                                    elide: cell.standardColumn ? Text.ElideRight : Text.ElideNone
                                                     horizontalAlignment: cell.standardColumn ? Text.AlignHCenter : Text.AlignLeft
                                                     color: cell.standardColumn ? metrics.secondaryText : metrics.text
                                                 }
@@ -439,6 +447,10 @@ Rectangle {
                                         MetricCell {
                                             required property int index
                                             readonly property int column: index % 3
+                                            wrapMode: column === 2 ? Text.NoWrap : Text.WrapAtWordBoundaryOrAnywhere
+                                            fontSizeMode: column === 2 ? Text.HorizontalFit : Text.FixedSize
+                                            minimumPixelSize: 10
+                                            elide: column === 2 ? Text.ElideRight : Text.ElideNone
                                             record: section.modelData.rows[Math.floor(index / 3)]
                                             Layout.fillWidth: true
                                             text: column === 0 ? record.label + (record.channel ? " · " + record.channel : "")

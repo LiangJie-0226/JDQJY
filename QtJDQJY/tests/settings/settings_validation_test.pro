@@ -1,0 +1,16 @@
+QT += core sql testlib
+CONFIG += console testcase c++17
+CONFIG -= debug_and_release app_bundle
+TEMPLATE = app
+TARGET = settings_validation_test
+INCLUDEPATH += ../../src
+SOURCES += settings_validation_test.cpp ../../src/util/Settings.cpp ../../src/util/SettingMeta.cpp ../../src/util/Logger.cpp
+SOURCES += ../../src/persist/Database.cpp ../../src/persist/Schema.cpp ../../src/persist/TransactionGuard.cpp
+SOURCES += ../../src/persist/Repository/SystemConfigRepo.cpp ../../src/persist/Repository/SystemConfigAuditRepo.cpp
+HEADERS += ../../src/persist/Database.h ../../src/util/SettingsValidation.h
+RESOURCES += ../../resource/relay.qrc
+isEmpty(BUILD_ROOT): BUILD_ROOT = $$clean_path($PWD/../../build/6.10.2/settings-validation-qa)
+DESTDIR = $$BUILD_ROOT
+OBJECTS_DIR = $$BUILD_ROOT/.obj
+MOC_DIR = $$BUILD_ROOT/.moc
+RCC_DIR = $$BUILD_ROOT/.rcc

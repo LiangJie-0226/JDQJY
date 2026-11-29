@@ -67,7 +67,20 @@ QStringList PowerSupplyService::availablePorts() const
 
 void PowerSupplyService::reloadSettings()
 {
+    if (m_preparing || m_outputEnabled) {
+        emit logGenerated(tr("电源设置暂不切换：当前仍在准备或输出中"));
+        return;
+    }
     Settings *settings = Settings::instance();
+    const bool simulated = settings->value("power_supply/simulationEnabled", false).toBool();
+    if (simulated != m_simulationEnabled) {
+        close();
+        m_simulationEnabled = simulated;
+        m_useFallbackQuery = false;
+        emit simulationModeChanged(simulated);
+    }
+    m_simulationRiseMs = qBound(0, settings->value("power_supply/simulationRiseMs", 300).toInt(), 30000);
+    m_simulationScenario = settings->value("power_supply/simulationScenario", QStringLiteral("正常")).toString();
     const QString newPortName = settings->powerSupplyPortName(m_slot).trimmed();
     const qint32 newBaudRate = settings->powerSupplyBaudRate();
     const bool serialParametersChanged = newPortName != m_portName
@@ -84,6 +97,14 @@ void PowerSupplyService::reloadSettings()
 
 bool PowerSupplyService::open()
 {
+    if (m_simulationEnabled) {
+        if (!m_simulationOpen) {
+            m_simulationOpen = true;
+            emit openedChanged(true);
+            emit logGenerated(tr("[模拟电源] 已打开软件电源，不连接串口；场景：%1").arg(m_simulationScenario));
+        }
+        return true;
+    }
     if (m_serial->isOpen())
         return true;
     if (m_portName.isEmpty()) {
@@ -103,6 +124,7 @@ bool PowerSupplyService::open()
         return false;
     }
 
+    m_useFallbackQuery = false;
     m_receiveBuffer.clear();
     emit openedChanged(true);
     emit logGenerated(tr("串口已打开：%1，%2 baud，8N1")
@@ -113,16 +135,24 @@ bool PowerSupplyService::open()
 void PowerSupplyService::close()
 {
     cancelPreparation();
+    if (m_simulationOpen) {
+        m_simulationOpen = false; m_outputEnabled = false;
+        m_measuredVoltageV = 0.0;
+        emit openedChanged(false);
+        emit measuredVoltageChanged(0.0);
+        return;
+    }
     if (!m_serial->isOpen())
         return;
     m_serial->close();
+    m_outputEnabled = false;
     emit openedChanged(false);
     emit logGenerated(tr("串口已关闭"));
 }
 
 bool PowerSupplyService::isOpen() const
 {
-    return m_serial->isOpen();
+    return m_simulationEnabled ? m_simulationOpen : m_serial->isOpen();
 }
 
 bool PowerSupplyService::prepareVoltage(double targetVoltageV)
@@ -147,6 +177,8 @@ bool PowerSupplyService::prepareVoltage(double targetVoltageV)
         return false;
     }
 
+    m_simulationStartVoltage = m_measuredVoltageV;
+    m_simulationClock.restart();
     m_targetVoltageV = targetVoltageV;
     m_stableSampleCount = 0;
     m_preparing = true;
@@ -156,12 +188,17 @@ bool PowerSupplyService::prepareVoltage(double targetVoltageV)
                           .arg(m_targetVoltageV, 0, 'f', 3)
                           .arg(m_voltageToleranceV, 0, 'f', 3)
                           .arg(m_requiredStableSamples));
-    QTimer::singleShot(50, this, &PowerSupplyService::handlePollTimeout);
+    emit preparationStarted(targetVoltageV);
+    const quint64 generation = m_preparationGeneration;
+    QTimer::singleShot(50, this, [this, generation] {
+        if (generation == m_preparationGeneration) handlePollTimeout();
+    });
     return true;
 }
 
 void PowerSupplyService::cancelPreparation()
 {
+    ++m_preparationGeneration;
     m_pollTimer->stop();
     m_timeoutTimer->stop();
     m_stableSampleCount = 0;
@@ -171,7 +208,9 @@ void PowerSupplyService::cancelPreparation()
 bool PowerSupplyService::disableOutput()
 {
     cancelPreparation();
-    return m_serial->isOpen() && writeCommand(kOutputOffCommand);
+    const bool disabled = isOpen() && writeCommand(kOutputOffCommand);
+    if (disabled) reloadSettings();
+    return disabled;
 }
 
 double PowerSupplyService::measuredVoltage() const
@@ -181,20 +220,47 @@ double PowerSupplyService::measuredVoltage() const
 
 bool PowerSupplyService::writeCommand(const QString &command)
 {
-    if (!m_serial->isOpen())
-        return false;
+    if (!isOpen()) return false;
+    if (m_simulationEnabled) {
+        if (command == kOutputOnCommand) m_outputEnabled = true;
+        if (command == kOutputOffCommand) {
+            m_outputEnabled = false; m_measuredVoltageV = 0.0;
+            emit measuredVoltageChanged(0.0);
+        }
+        emit logGenerated(tr("[模拟电源] 上位机 → 电源 | %1").arg(command));
+        return true;
+    }
     QByteArray payload = command.toUtf8();
     payload.append('\n');
     if (m_serial->write(payload) != payload.size()) {
         emit errorOccurred(tr("程控电源命令写入失败：%1").arg(m_serial->errorString()));
         return false;
     }
+    if (command == kOutputOnCommand) m_outputEnabled = true;
+    if (command == kOutputOffCommand) m_outputEnabled = false;
     emit logGenerated(tr("上位机 → 电源 | %1").arg(command));
     return true;
 }
 
 bool PowerSupplyService::queryVoltage()
 {
+    if (m_simulationEnabled) {
+        if (!m_simulationOpen) return false;
+        if (m_simulationScenario == QStringLiteral("通信中断")) {
+            m_simulationOpen = false; m_outputEnabled = false;
+            emit openedChanged(false);
+            emit errorOccurred(tr("[模拟电源] 注入通信中断"));
+            return false;
+        }
+        const double ratio = m_simulationRiseMs > 0
+            ? qBound(0.0, double(m_simulationClock.elapsed()) / m_simulationRiseMs, 1.0) : 1.0;
+        const double voltage = !m_outputEnabled ? 0.0
+            : m_simulationScenario == QStringLiteral("不到压") ? m_targetVoltageV + qMax(1.0, m_voltageToleranceV * 2)
+            : m_simulationStartVoltage + (m_targetVoltageV - m_simulationStartVoltage) * ratio;
+        // Use the same parser, tolerance check and stable-sample counter as serial responses.
+        handleResponseLine(QString::number(voltage, 'f', 6));
+        return true;
+    }
     return writeCommand(m_useFallbackQuery
                             ? kFallbackQueryVoltageCommand
                             : kQueryVoltageCommand);

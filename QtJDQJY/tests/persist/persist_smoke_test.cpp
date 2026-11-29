@@ -199,6 +199,39 @@ int main(int argc, char *argv[])
                 QStringLiteral("全部卡槽结束后主任务汇总不正确")))
         return 17;
 
+    /* SQLite CURRENT_TIMESTAMP 写入的是 UTC：读回必须是本地时间，且当天记录要能被当天筛选命中。 */
+    {
+        SubTask finished;
+        SubTaskHistoryRow history;
+        const QDateTime now = QDateTime::currentDateTime();
+        const auto nearNow = [now](const QDateTime &time) {
+            return time.isValid() && qAbs(time.secsTo(now)) < 120;
+        };
+        if (!expect(SubTaskRepo::findById(subTasks[0].id(), &finished)
+                        && SubTaskRepo::findHistoryById(subTasks[0].id(), &history)
+                        && nearNow(finished.startedAt()) && nearNow(finished.finishedAt())
+                        && nearNow(history.startedAt) && nearNow(history.finishedAt),
+                    QStringLiteral("子任务开始/结束时间读回不是本地时间：%1 → %2")
+                        .arg(history.startedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")),
+                             history.finishedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")))))
+            return 20;
+        /* 槽位 0 的 started_at 是 CURRENT_TIMESTAMP 文本，其余槽位回落到 C++ 写入的 created_at，两种格式都要命中。 */
+        const QDate day = history.startedAt.date();
+        const QDateTime dayStart(day, QTime(0, 0));
+        const QDateTime dayEnd(day, QTime(23, 59, 59, 999));
+        const auto count = [&dayStart, &dayEnd](const QDateTime &from, const QDateTime &to) {
+            return SubTaskRepo::countHistory(QString(), QString(), QString(), QString(), QString(),
+                                             from, to, QString());
+        };
+        if (!expect(count(dayStart, dayEnd) == 8, QStringLiteral("按记录当天筛选应命中 8 条记录")))
+            return 21;
+        if (!expect(count(dayStart, QDateTime()) == 8 && count(QDateTime(), dayEnd) == 8
+                        && count(dayStart.addDays(-1), dayStart.addMSecs(-1)) == 0
+                        && count(dayEnd.addMSecs(1), QDateTime()) == 0,
+                    QStringLiteral("时间筛选边界不正确（仅起始/仅结束/前一天/之后）")))
+            return 22;
+    }
+
     // 测试结束前主动关闭SQLite及WAL文件，保证临时目录能够被完整回收。
     database->close();
     qInfo() << "[通过] 持久层迁移、事务、外键和任务父子关系验证完成";

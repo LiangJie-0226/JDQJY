@@ -8,6 +8,7 @@
 #include <QList>
 
 class QObject;
+class Database;
 class TemplateItem;
 class TemplateItemConfig;
 
@@ -16,11 +17,11 @@ class TemplateMetricRepo final
 {
 public:
     /** @brief 查询全部指标字典定义。 */
-    static QList<TemplateItem *> findAllDefinitions(QObject *parent = nullptr);
+    static QList<TemplateItem *> findAllDefinitions(QObject *parent = nullptr, Database *source = nullptr);
 
     /** @brief 查询指定继电器型号的指标阈值及启用配置。 */
     static QList<TemplateItemConfig *> findByTemplate(
-        int templateId, QObject *parent = nullptr);
+        int templateId, QObject *parent = nullptr, Database *source = nullptr);
 
     /** @brief 在一个事务内全量替换指定型号的指标配置。 */
     static bool replaceByTemplate(

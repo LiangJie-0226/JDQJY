@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QList>
 #include <QString>
+class Database;
 #include <QStringList>
 
 class SubTask;
@@ -20,6 +21,7 @@ struct SubTaskHistoryRow
 {
     QString subTaskId;          ///< sub_task UUID。
     QString calibTaskId;        ///< 所属批次 calib_task UUID。
+    bool archived = false;     ///< 分页查询附带的归档登记状态。
     QString reportNo;           ///< 固定报告编号。
     QString taskNo;             ///< calib_task 人读任务号。
     QString relayModel;         ///< calib_task 型号快照。
@@ -95,7 +97,7 @@ public:
         const QDateTime &to,
         const QString &result,
         int offset,
-        int limit);
+        int limit, bool byBatch = false);
 
     /** @brief 与 findHistoryPage 相同筛选条件下的总记录数。 */
     static int countHistory(
@@ -106,11 +108,11 @@ public:
         const QString &testCaseKeyword,
         const QDateTime &from,
         const QDateTime &to,
-        const QString &result);
+        const QString &result, bool byBatch = false);
 
     /** @brief 按子任务 UUID 查询历史行；未找到返回 false。 */
     static bool findHistoryById(const QString &subTaskId,
-                                SubTaskHistoryRow *out);
+                                SubTaskHistoryRow *out, Database *source = nullptr);
 
     /**
      * @brief 删除一条 sub_task 记录。

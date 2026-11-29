@@ -11,6 +11,8 @@
 #include "persist/Database.h"
 #include "persist/Repository/CalibTaskRepo.h"
 #include "persist/Repository/MeasureRecordRepo.h"
+#include "MeasurementWriter.h"
+#include "TaskRecoveryStore.h"
 #include "persist/Repository/SubTaskRepo.h"
 #include "persist/Repository/SubTaskMetricRuleRepo.h"
 #include "persist/TransactionGuard.h"
@@ -145,6 +147,11 @@ RelayTestWorkflowService::RelayTestWorkflowService(
     if (m_nextTaskId == 0U)
         m_nextTaskId = 1U;
 
+    if (Database::instance()->isOpen()) {
+        auto q = Database::instance()->exec("SELECT DISTINCT slot FROM sub_task WHERE result='PENDING' AND protocol_task_id<>0");
+        while (q.next()) m_recoverySlots.insert(q.value(0).toInt());
+    }
+
     /* 连接服务仅向本编排器提供在线状态，UI无需处理启动阶段掉线保护。 */
     if (m_connection != nullptr) {
         connect(m_connection, &DeviceConnectionService::connectionStateChanged,
@@ -195,6 +202,7 @@ RelayTestWorkflowService::RelayTestWorkflowService(
                 return;
             }
 
+            if (m_finishingTasks.contains(result.taskId) || m_storageFailed) return;
             const QString ruleChannel = resultRuleChannel(result);
             const QString recordChannel = resultRecordChannel(result);
             const RelayMetricRule *matchedRule = nullptr;
@@ -233,7 +241,10 @@ RelayTestWorkflowService::RelayTestWorkflowService(
             MeasureRecord record;
             record.setSubTaskId(active->subTaskId);
             record.setTemplateLinkId(matchedRule->linkId);
-            record.setCycleNo(qMax(1, int(result.cycleIndex)));
+            const int cycle = active->roundOffset + qMax(1, int(result.cycleIndex));
+            if (cycle > active->profile.caseRule.cycleCount)
+                return;
+            record.setCycleNo(cycle);
             record.setItemBit(result.itemBit);
             record.setChannel(recordChannel);
             record.setItemName(matchedRule->name);
@@ -250,11 +261,16 @@ RelayTestWorkflowService::RelayTestWorkflowService(
             record.setTimestampUs(result.timestampUs);
             record.setFaultFlags(result.faultFlags);
             record.setCreatedAt(QDateTime::currentDateTime());
-            if (!MeasureRecordRepo::insert(&record)) {
-                emit errorOccurred(QStringLiteral("任务%1指标bit%2写入数据库失败")
-                                       .arg(result.taskId).arg(result.itemBit));
+            ensureMeasurementWriter();
+            if (!m_measurementWriter->enqueue(record)) {
+                m_storageFailed = true;
+                emit errorOccurred(QStringLiteral("测量写入队列已满或失败，结果未被接受；停止本批次，禁止标记为通过"));
+                failSharedPower(QStringLiteral("测量持久化无法继续"));
                 return;
             }
+
+            if(m_connection && m_measurementWriter->pendingCount()>=2048)
+                m_connection->setReceptionPaused(true);
 
             emit logGenerated(
                 QStringLiteral("试验结果"),
@@ -291,8 +307,18 @@ bool RelayTestWorkflowService::startTest(int slot,
 
 bool RelayTestWorkflowService::startBatch(
     const QList<int> &slotIndices,
-    const QList<RelayTestProfile> &profiles)
+    const QList<RelayTestProfile> &profiles,
+    const QHash<int, QString> &originalReports)
 {
+    if (!m_recoverySlots.isEmpty()) {
+        for (int slot : slotIndices) emit testStartFailed(slot, QStringLiteral("存在未完成任务，正在等待板卡状态核实，请勿启动新批次"));
+        return false;
+    }
+    if (m_storageFailed || (m_measurementWriter && m_measurementWriter->pendingCount() > 0)) {
+        for (int slot : slotIndices)
+            emit testStartFailed(slot, QStringLiteral("测量数据正在提交或写入已失败，请先检查持久化状态"));
+        return false;
+    }
     /* [批次步骤01] 校验批次参数和依赖服务，禁止建立空批次。 */
     if (m_connection == nullptr || m_command == nullptr || (m_powerSupplies.size() != 1 || m_powerSupplies.first() == nullptr)) {
         for (int slot : slotIndices)
@@ -315,6 +341,11 @@ bool RelayTestWorkflowService::startBatch(
 
     // 电压与时序冲突必须在建库和上电之前拒绝，不能让后到请求覆盖先到目标。
     for (const auto &profile : profiles) {
+        if (profile.caseRule.mode != profiles.first().caseRule.mode) {
+            for (int slot : slotIndices)
+                emit testStartFailed(slot, QStringLiteral("同一批次的所有工位须选择相同试验类型"));
+            return false;
+        }
         if (!compatibleProfiles(profiles.first(), profile)) {
             for (int slot : slotIndices)
                 emit testStartFailed(slot, QStringLiteral("共享电源批次须使用相同模式、电压、时序和执行计划"));
@@ -353,6 +384,15 @@ bool RelayTestWorkflowService::startBatch(
     /* [批次步骤04] 在一项事务中先创建唯一主任务及全部卡槽子任务。 */
     TransactionGuard transaction(Database::instance());
     CalibTask task;
+    const bool reusingReports = !originalReports.isEmpty();
+    const auto rejectOriginal = [&] {
+        transaction.rollback();
+        for (int slot : slotIndices)
+            emit testStartFailed(slot, QStringLiteral("原工位报告无法继续执行，请重新核对任务状态和配置"));
+        return false;
+    };
+    if (reusingReports && (!transaction || originalReports.size() != slotIndices.size()))
+        return rejectOriginal();
     const RelayTestProfile &firstProfile = profiles.first();
     bool sameTemplate = true;
     bool sameCase = true;
@@ -371,7 +411,7 @@ bool RelayTestWorkflowService::startBatch(
     /* 建库即待执行；MCU接受START_TEST后才推进为RUNNING（见markRunning）。 */
     task.setStatus(QStringLiteral("PENDING"));
     task.setStartTime(QDateTime::currentDateTime());
-    if (!transaction || !CalibTaskRepo::insert(&task)) {
+    if (!transaction || (!reusingReports && !CalibTaskRepo::insert(&task))) {
         for (int slot : slotIndices)
             emit testStartFailed(slot, QStringLiteral("创建实验批次数据库记录失败"));
         return false;
@@ -392,6 +432,77 @@ bool RelayTestWorkflowService::startBatch(
             : item.profile.caseRule.ratedVoltageMv;
         item.targetVoltageV = double(targetMv) / 1000.0;
 
+        if (reusingReports) {
+            item.subTaskId = originalReports.value(item.slot);
+            SubTaskHistoryRow original;
+            RelayTestProfile frozen;
+            if (!SubTaskRepo::findHistoryById(item.subTaskId, &original) || original.archived
+                || original.result == QStringLiteral("PENDING") || original.slot != item.slot
+                || original.relaySn != item.profile.dutSerial
+                || !TaskRecoveryStore::loadProfile(item.subTaskId, &frozen)
+                || !compatibleProfiles(frozen, item.profile)
+                || frozen.templateId != item.profile.templateId || frozen.testCaseId != item.profile.testCaseId)
+                return rejectOriginal();
+            if (task.id().isEmpty())
+                task.setId(original.calibTaskId);
+            if (original.calibTaskId != task.id())
+                return rejectOriginal();
+            item.calibTaskId = task.id();
+            item.profile = frozen;
+
+            if (frozen.caseRule.mode == RelayCaseRule::Mode::Aging) {
+                bool loaded = false;
+                const auto summaries = MeasureRecordRepo::summarizeBySubTask(item.subTaskId, nullptr, &loaded);
+                if (!loaded)
+                    return rejectOriginal();
+                for (int cycle = 1; cycle <= frozen.caseRule.cycleCount; ++cycle) {
+                    if (!summaries.contains(cycle))
+                        break;
+                    const auto &rules = summaries[cycle];
+                    bool complete = true;
+                    for (const auto &rule : frozen.metrics) {
+                        if (!rule.required)
+                            continue;
+                        const auto summary = rules.value(rule.linkId);
+                        const bool perContact = rule.itemBit >= 5 && rule.itemBit <= 11 && frozen.contactGroups > 1;
+                        if ((perContact ? summary.channelCount : summary.count)
+                            < (perContact ? frozen.contactGroups : 1)) {
+                            complete = false;
+                            break;
+                        }
+                    }
+                    if (!complete)
+                        break;
+                    item.roundOffset = cycle;
+                }
+                if (item.roundOffset >= frozen.caseRule.cycleCount)
+                    return rejectOriginal();
+            }
+
+            auto *db = Database::instance();
+            const auto apply = [db](const QString &sql, const QVariantList &values) {
+                auto query = db->prepare(sql);
+                for (const auto &value : values)
+                    query.addBindValue(value);
+                return query.exec();
+            };
+            if (!apply("DELETE FROM measure_record WHERE sub_task_id=? AND cycle_no>?",
+                       {item.subTaskId, item.roundOffset})
+                || !apply("INSERT OR REPLACE INTO task_resume_offset(sub_task_id,rounds) VALUES(?,?)",
+                          {item.subTaskId, item.roundOffset})
+                || !apply("UPDATE task_execution_snapshot SET completed_rounds=? WHERE sub_task_id=?",
+                          {item.roundOffset, item.subTaskId})
+                || !apply("UPDATE sub_task SET protocol_task_id=?, result='PENDING', cycle_count=?,"
+                          " pass_count=0, fail_count=0, fail_items=0, finished_at=NULL WHERE sub_task_id=?",
+                          {item.taskId, item.roundOffset, item.subTaskId})
+                || !apply("UPDATE calib_task SET status='PENDING', end_time=NULL WHERE calib_task_id=?",
+                          {item.calibTaskId})
+                || !CalibTaskRepo::refreshSummary(item.calibTaskId))
+                return rejectOriginal();
+            pendingItems.append(item);
+            continue;
+        }
+
         SubTask subTask;
         subTask.setCalibTaskId(task.id());
         subTask.setRelayTemplateId(item.profile.templateId);
@@ -407,7 +518,8 @@ bool RelayTestWorkflowService::startBatch(
         item.subTaskId = SubTaskRepo::insert(&subTask);
         if (item.subTaskId.isEmpty()
             || !SubTaskMetricRuleRepo::insertRules(item.subTaskId,
-                                                   item.profile.metrics)) {
+                                                   item.profile.metrics)
+            || !TaskRecoveryStore::save(item.subTaskId, item.profile)) {
             transaction.rollback();
             for (int slot : slotIndices)
                 emit testStartFailed(slot, QStringLiteral("创建卡槽子任务及判定规则快照失败"));
@@ -469,8 +581,10 @@ void RelayTestWorkflowService::sendPendingStartCommand(int slot)
         return;
 
     QString errorText;
+    auto wireProfile = item.profile;
+    wireProfile.caseRule.cycleCount -= item.roundOffset;
     if (!m_command->startTest(item.slot, item.taskId, item.testMode,
-                              item.profile, &errorText)) {
+                              wireProfile, &errorText)) {
         SubTaskRepo::markAborted(item.subTaskId);
         CalibTaskRepo::refreshSummary(item.calibTaskId);
         const bool outputDisabled = releasePowerForSlot(item.slot);
@@ -547,7 +661,7 @@ void RelayTestWorkflowService::handleConnectionStateChanged(int slot,
             }
         }
         QString errorText;
-        if (!m_command->requestTestStatus(slot, taskId, &errorText))
+        if (!m_command || !m_command->requestTestStatus(slot, taskId, &errorText))
             emit errorOccurred(errorText);
         return;
     }
@@ -578,6 +692,8 @@ void RelayTestWorkflowService::handleTestStartAccepted(int slot,
     active.calibTaskId = accepted.calibTaskId;
     active.subTaskId = accepted.subTaskId;
     active.profile = accepted.profile;
+    active.roundOffset = accepted.roundOffset;
+    active.completedRounds = accepted.roundOffset;
     m_activeTasks.insert(taskId, active);
     /* [启动步骤10] 只有MCU明确接受任务后，工作台才能进入运行状态。 */
     emit testStarted(slot, taskId, testMode,
@@ -633,24 +749,69 @@ void RelayTestWorkflowService::handleTestStartRejected(
             .arg(result));
 }
 
+bool RelayTestWorkflowService::restoreActiveTask(int slot, const BacpRelayTestCodec::StateChanged &state)
+{
+    if (!state.taskId || state.state < 1 || state.state > 8) return false;
+    RecoverableTask recovered; QString error;
+    if (!TaskRecoveryStore::load(slot, state.taskId, &recovered, &error)) {
+        emit errorOccurred(QStringLiteral("工位%1无法接管：%2").arg(slot+1).arg(error)); return false;
+    }
+    for (const auto &context : std::as_const(m_activeTasks)) {
+        if (context.slot==slot || !compatibleProfiles(context.profile, recovered.profile)) {
+            emit errorOccurred(QStringLiteral("恢复任务与当前公共电源组不兼容，禁止自动调压")); return false;
+        }
+    }
+    // Qt主控扫描在进程退出时丢失到压/驻留的现场，不能重新播放升压动作。
+    if (recovered.profile.caseRule.mode==RelayCaseRule::Mode::StepUp) {
+        emit errorOccurred(QStringLiteral("步进扫描无法无损接管，请终止板卡任务后从报告重新试验")); return false;
+    }
+    ActiveTaskContext context;
+    context.slot=slot; context.calibTaskId=recovered.calibTaskId; context.subTaskId=recovered.subTaskId;
+    context.profile=recovered.profile; context.completedRounds=recovered.completedRounds;
+    context.roundOffset = recovered.roundOffset;
+    if (!SubTaskRepo::markStarted(context.subTaskId) || !CalibTaskRepo::markRunning(context.calibTaskId)) {
+        emit errorOccurred(QStringLiteral("恢复任务状态提交失败，未接管")); return false;
+    }
+    m_activeTasks.insert(state.taskId,context); m_powerSlots.insert(slot); m_recoverySlots.remove(slot);
+    emit testRestored(slot,state.taskId,context.calibTaskId,context.subTaskId,context.profile);
+    tryPrepareSharedRequest();
+    emit statusChanged(QStringLiteral("工位%1已恢复原任务%2，继续接收；断线期间数据须检查完整性").arg(slot+1).arg(state.taskId));
+    return true;
+}
+
 void RelayTestWorkflowService::handleStateChanged(
     int slot,
     const BacpRelayTestCodec::StateChanged &state)
 {
     if (state.taskId == 0U && state.state == 0U) {
+        if (m_recoverySlots.contains(slot)) {
+            auto q = Database::instance()->prepare("SELECT sub_task_id,calib_task_id FROM sub_task WHERE slot=? AND result='PENDING' AND protocol_task_id<>0");
+            q.addBindValue(slot);
+            if (q.exec()) {
+                QList<QPair<QString,QString>> stale;
+                while(q.next()) stale.append({q.value(0).toString(),q.value(1).toString()});
+                q.finish();
+                for (const auto &ids:stale) {
+                    if (!SubTaskRepo::markAborted(ids.first) || !CalibTaskRepo::refreshSummary(ids.second)) {
+                        m_storageFailed=true; emit errorOccurred(QStringLiteral("未完成任务收尾保存失败")); return;
+                    }
+                }
+                m_recoverySlots.remove(slot);
+                tryPrepareSharedRequest();
+            } else { m_storageFailed=true; emit errorOccurred(QStringLiteral("读取未完成任务失败")); return; }
+            emit statusChanged(QStringLiteral("工位%1板卡为空闲，原未完成任务保留为中止报告，未重新启动").arg(slot+1));
+        }
         /* MCU明确返回空闲：清理由断线遗留的原sub_task，禁止重新创建任务。 */
         for (auto it = m_activeTasks.begin(); it != m_activeTasks.end(); ++it) {
             if (it->slot != slot)
                 continue;
             const ActiveTaskContext context = it.value();
             const quint32 staleTaskId = it.key();
-            SubTaskRepo::markAborted(context.subTaskId);
-            CalibTaskRepo::refreshSummary(context.calibTaskId);
             m_activeTasks.erase(it);
+            finishAbortedTask(context);
             clearSweepForSlot(slot);
             /* 断线遗留任务在重连确认终止后收尾，同样必须先收任务再断电源。 */
             (void)releasePowerForSlot(slot);
-            emit testFinished(slot, false, 0, context.profile.requiredMetricMask);
             emit statusChanged(
                 QStringLiteral("工位 #%1 重连后下位机为空闲，原任务%2已安全终止")
                     .arg(slot + 1).arg(staleTaskId));
@@ -659,12 +820,21 @@ void RelayTestWorkflowService::handleStateChanged(
         emit statusChanged(QStringLiteral("工位 #%1 下位机空闲").arg(slot + 1));
         return;
     }
-    const auto active = m_activeTasks.constFind(state.taskId);
+    if (!m_activeTasks.contains(state.taskId) && m_recoverySlots.contains(slot))
+        restoreActiveTask(slot, state);
+    auto active = m_activeTasks.find(state.taskId);
     if (active == m_activeTasks.cend() || active->slot != slot) {
         emit logGenerated(QStringLiteral("试验状态"),
                           QStringLiteral("忽略未关联任务%1的状态事件")
                               .arg(state.taskId));
         return;
+    }
+    const int rounds = qBound(active->completedRounds, active->roundOffset + int(state.cycleIndex), int(active->profile.caseRule.cycleCount));
+    if (rounds != active->completedRounds) {
+        if (!TaskRecoveryStore::updateProgress(active->subTaskId, rounds)) {
+            m_storageFailed = true; failSharedPower(QStringLiteral("运行进度保存失败")); return;
+        }
+        active->completedRounds = rounds;
     }
     if (active->profile.caseRule.mode == RelayCaseRule::Mode::StepUp) {
         for (const auto &step : active->profile.workflow.steps) {
@@ -677,7 +847,7 @@ void RelayTestWorkflowService::handleStateChanged(
         }
     }
     emit stateChanged(slot, state.state, state.stepOrder,
-                      state.cycleIndex, state.progressPermille);
+                      quint16(rounds), quint16(rounds * 1000 / active->profile.caseRule.cycleCount));
     emit logGenerated(QStringLiteral("试验状态"),
                       QStringLiteral("工位#%1 任务=%2 状态=%3 步骤=%4 轮次=%5 进度=%6‰")
                           .arg(slot + 1)
@@ -699,42 +869,38 @@ void RelayTestWorkflowService::handleTestFinished(
                               .arg(finished.taskId));
         return;
     }
+    if (m_finishingTasks.contains(finished.taskId)) return;
     const ActiveTaskContext context = active.value();
-    const QList<MeasureRecord> records =
-        MeasureRecordRepo::findBySubTask(context.subTaskId);
+    if (m_measurementWriter && m_measurementWriter->pendingCount(context.subTaskId) > 0) {
+        m_finishingTasks.insert(finished.taskId);
+        m_measurementWriter->afterDrained(context.subTaskId, [this, slot, finished](bool ok) {
+            m_finishingTasks.remove(finished.taskId);
+            if (ok && !m_storageFailed) handleTestFinished(slot, finished);
+        });
+        return;
+    }
+    /* 在数据库内按轮次和规则汇总，不把记录行物化到界面线程。 */
+    const int totalCompleted = qMin(int(context.profile.caseRule.cycleCount),
+                                    context.roundOffset + int(finished.completedCycles));
+    const QHash<int, QHash<int, MeasureCycleSummary>> byCycle =
+        MeasureRecordRepo::summarizeBySubTask(context.subTaskId);
     quint16 failMetricMask = 0U;
     int passCycles = 0;
     int failCycles = 0;
 
     /* MCU的result=1只表示执行完成；每一轮仍须按任务冻结规则检查必测项与阈值。 */
     if (finished.result == 1U && finished.completedCycles > 0U) {
-        for (int cycle = 1; cycle <= int(finished.completedCycles); ++cycle) {
+        for (int cycle = 1; cycle <= totalCompleted; ++cycle) {
             bool cyclePassed = true;
             for (const RelayMetricRule &rule : context.profile.metrics) {
                 if (!rule.required)
                     continue;
-                int matchingCount = 0;
-                QSet<QString> channels;
-                bool rulePassed = true;
-                for (const MeasureRecord &record : records) {
-                    if (record.cycleNo() != cycle
-                        || record.templateLinkId() != rule.linkId) {
-                        continue;
-                    }
-                    ++matchingCount;
-                    if (!record.channel().isEmpty()
-                        && record.channel() != QStringLiteral("ALL")) {
-                        channels.insert(record.channel());
-                    }
-                    if (!record.valid() || record.outcome() != TestOutcome::Pass)
-                        rulePassed = false;
-                }
-
+                const MeasureCycleSummary summary = byCycle.value(cycle).value(rule.linkId);
                 int requiredCount = 1;
                 if (rule.itemBit == 5 || (rule.itemBit >= 6 && rule.itemBit <= 11))
                     requiredCount = context.profile.contactGroups;
-                const int actualCount = requiredCount > 1 ? channels.size() : matchingCount;
-                if (actualCount < requiredCount || !rulePassed) {
+                const int actualCount = requiredCount > 1 ? summary.channelCount : summary.count;
+                if (actualCount < requiredCount || !summary.passed) {
                     cyclePassed = false;
                     failMetricMask |= quint16(1U << rule.itemBit);
                 }
@@ -746,23 +912,26 @@ void RelayTestWorkflowService::handleTestFinished(
         }
     } else {
         /* 停止、故障或零轮完成均属于执行失败，不使用MCU的指标位图作合格判定。 */
-        failCycles = qMax(1, int(finished.completedCycles));
+        failCycles = qMax(1, totalCompleted);
         failMetricMask = context.profile.requiredMetricMask;
     }
 
-    const bool passed = finished.result == 1U
+    bool passed = finished.result == 1U
+        && (context.roundOffset == 0 || totalCompleted == context.profile.caseRule.cycleCount)
         && failCycles == 0
-        && passCycles == int(finished.completedCycles);
+        && passCycles == totalCompleted;
     if (!SubTaskRepo::markFinished(context.subTaskId,
                                    passed ? QStringLiteral("PASS")
                                           : QStringLiteral("FAIL"),
                                    passCycles, failCycles,
                                    int(failMetricMask))) {
+        passed = false;
+        m_storageFailed = true;
         emit errorOccurred(QStringLiteral("任务%1最终判定写入数据库失败")
                                .arg(finished.taskId));
     }
     (void)CalibTaskRepo::refreshSummary(context.calibTaskId);
-    emit testFinished(slot, passed, int(finished.completedCycles),
+    emit testFinished(slot, passed, totalCompleted,
                       failMetricMask);
     m_activeTasks.erase(active);
     m_powerRequests.remove(slot);
@@ -1042,7 +1211,7 @@ void RelayTestWorkflowService::handleSharedVoltageReady(double target, double me
 
 void RelayTestWorkflowService::tryPrepareSharedRequest()
 {
-    if (m_groupFailed || m_sharedRequestPreparing || m_powerRequests.isEmpty()
+    if (!m_recoverySlots.isEmpty() || m_groupFailed || m_sharedRequestPreparing || m_powerRequests.isEmpty()
         || m_sweepStarted || !m_activeSweeps.isEmpty()
         || !m_waitingStarts.isEmpty() || !m_pendingPowerItems.isEmpty()) return;
     const qint32 target = m_powerRequests.cbegin()->targetVoltageMv;
@@ -1063,7 +1232,7 @@ bool RelayTestWorkflowService::releasePowerForSlot(int slot)
 {
     m_powerSlots.remove(slot);
     m_powerRequests.remove(slot);
-    if (!m_powerSlots.isEmpty()) {
+    if (!m_powerSlots.isEmpty() || !m_recoverySlots.isEmpty()) {
         const quint64 generation = m_groupGeneration;
         QTimer::singleShot(0, this, [this, generation]() {
             if (generation != m_groupGeneration) return;
@@ -1113,10 +1282,7 @@ void RelayTestWorkflowService::failSharedPower(const QString &reason)
         SubTaskRepo::markAborted(item.subTaskId); CalibTaskRepo::refreshSummary(item.calibTaskId);
         emit testStartFailed(item.slot, reason);
     }
-    for (const auto &item : active) {
-        SubTaskRepo::markAborted(item.subTaskId); CalibTaskRepo::refreshSummary(item.calibTaskId);
-        emit testFinished(item.slot, false, 0, item.profile.requiredMetricMask);
-    }
+    for (const auto &item : active) finishAbortedTask(item);
     m_abortingGroup = false;
     emit errorOccurred(QStringLiteral("共享电源组停止：%1；公共输出关断命令%2")
                            .arg(reason, disabled ? QStringLiteral("已发送") : QStringLiteral("发送失败")));
@@ -1141,4 +1307,32 @@ bool RelayTestWorkflowService::stopTest(int slot)
         return true;
     }
     return false;
+}
+
+void RelayTestWorkflowService::ensureMeasurementWriter()
+{
+    if (m_measurementWriter) return;
+    m_measurementWriter = new MeasurementWriter(Database::instance()->filePath(), this);
+    connect(m_measurementWriter,&MeasurementWriter::batchCommitted,this,[this](int) {
+        if(m_connection && m_measurementWriter->pendingCount()<=1024)
+            m_connection->setReceptionPaused(false);
+    });
+    connect(m_measurementWriter, &MeasurementWriter::writeFailed, this, [this](const QString &error) {
+        if(m_connection)m_connection->setReceptionPaused(false);
+        m_storageFailed = true;
+        emit errorOccurred(error);
+        failSharedPower(QStringLiteral("测量写入失败，停止试验并保留未提交结果"));
+    });
+}
+
+void RelayTestWorkflowService::finishAbortedTask(const ActiveTaskContext &context)
+{
+    const auto complete = [this, context](bool) {
+        if (!SubTaskRepo::markAborted(context.subTaskId))
+            emit errorOccurred(QStringLiteral("中止任务状态保存失败：%1").arg(context.subTaskId));
+        CalibTaskRepo::refreshSummary(context.calibTaskId);
+        emit testFinished(context.slot, false, 0, context.profile.requiredMetricMask);
+    };
+    if (m_measurementWriter) m_measurementWriter->afterDrained(context.subTaskId, complete);
+    else complete(true);
 }

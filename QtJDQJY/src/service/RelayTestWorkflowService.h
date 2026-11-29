@@ -22,6 +22,7 @@
 class DeviceConnectionService;
 class PowerSupplyService;
 class RelayTestCommandService;
+class MeasurementWriter;
 
 /**
  * @brief 三种继电器试验共用的启动流程编排器。
@@ -61,7 +62,10 @@ public:
      * @return 成功创建批次并进入电源准备阶段返回true。
      */
     bool startBatch(const QList<int> &slotIndices,
-                    const QList<RelayTestProfile> &profiles);
+                    const QList<RelayTestProfile> &profiles,
+                    const QHash<int, QString> &originalReports = {});
+
+    static bool retryProfilesCompatible(const RelayTestProfile &a, const RelayTestProfile &b) { return compatibleProfiles(a,b); }
 
     /** @brief 重新加载程控电源串口和稳定判定设置。 */
     void reloadPowerSupplySettings();
@@ -73,6 +77,8 @@ public:
     bool isPreparing() const;
 
 signals:
+    void testRestored(int slot, quint32 taskId, const QString &calibTaskId,
+                      const QString &subTaskId, const RelayTestProfile &profile);
     /**
      * @brief MCU已经接受任务且数据库任务已创建，工作台可以进入“任务执行中”。
      * @param slot 零基工位编号。
@@ -139,6 +145,7 @@ private:
         QString calibTaskId;       ///< 本批次共享的calib_task UUID。
         QString subTaskId;         ///< 本卡槽唯一的sub_task UUID。
         double targetVoltageV = 0.0; ///< 公共程控电源的目标电压，单位V。
+        int roundOffset = 0;       ///< 本次下位机轮次换算为原任务轮次的偏移。
         RelayTestProfile profile;  ///< 下发配置快照所需的完整业务配置。
     };
 
@@ -146,8 +153,10 @@ private:
     struct ActiveTaskContext
     {
         int slot = -1;             ///< 零基工位编号。
+        int completedRounds = 0;
         QString calibTaskId;       ///< calib_task UUID。
         QString subTaskId;         ///< sub_task UUID。
+        int roundOffset = 0;       ///< 本次下位机轮次换算为原任务轮次的偏移。
         RelayTestProfile profile;  ///< 启动时冻结的判定规则。
         quint32 lastPowerRequestId = 0U; ///< 已接收的最大运行期电源请求号。
     };
@@ -199,6 +208,8 @@ private:
     void clearSweepForSlot(int slot);
 
     /** @brief 指定卡槽电源到压后，仅向该卡槽下发BACP START_TEST命令。 */
+    void ensureMeasurementWriter();
+    void finishAbortedTask(const ActiveTaskContext &context);
     void sendPendingStartCommand(int slot);
 
     /** @brief 中止指定卡槽的电源准备并刷新共享主任务汇总。 */
@@ -262,6 +273,8 @@ private:
     /** @brief 判断同组任务的电压、时序及执行计划是否兼容。 */
     static bool compatibleProfiles(const RelayTestProfile &a, const RelayTestProfile &b);
 
+    bool restoreActiveTask(int slot, const BacpRelayTestCodec::StateChanged &state);
+    QSet<int> m_recoverySlots; ///< 待核实身份的历史任务，核实前阻止新批次占用公共电源。
     QSet<int> m_powerSlots;                   ///< 尚未确认关断的参与槽。
     QSet<int> m_sweepReadySlots;              ///< 已进入步进采集阶段的槽。
     SweepContext m_sharedSweep;              ///< 全组只存在一个升压序列。
@@ -273,6 +286,9 @@ private:
     bool m_groupFailed = false;
     bool m_initialDispatch = false;
 
+    MeasurementWriter *m_measurementWriter = nullptr;
+    QSet<quint32> m_finishingTasks;
+    bool m_storageFailed = false;
     DeviceConnectionService *m_connection = nullptr; ///< TCP设备连接服务。
     RelayTestCommandService *m_command = nullptr;     ///< BACP开始命令服务。
     QList<PowerSupplyService *> m_powerSupplies;       ///< 只保存一个公共电源服务。

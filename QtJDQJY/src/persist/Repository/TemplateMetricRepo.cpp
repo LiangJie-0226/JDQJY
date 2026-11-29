@@ -13,10 +13,10 @@
 #include <QSqlQuery>
 #include <QVariant>
 
-QList<TemplateItem *> TemplateMetricRepo::findAllDefinitions(QObject *parent)
+QList<TemplateItem *> TemplateMetricRepo::findAllDefinitions(QObject *parent, Database *source)
 {
     return DaoHelper::queryRows(
-        Database::instance(),
+        (source ? source : Database::instance()),
         "SELECT template_item_id, item_bit, item_name, unit, std_min, std_max,"
         " description, status FROM template_item ORDER BY item_bit ASC",
         {},
@@ -41,10 +41,10 @@ QList<TemplateItem *> TemplateMetricRepo::findAllDefinitions(QObject *parent)
 }
 
 QList<TemplateItemConfig *> TemplateMetricRepo::findByTemplate(
-    int templateId, QObject *parent)
+    int templateId, QObject *parent, Database *source)
 {
     return DaoHelper::queryRows(
-        Database::instance(),
+        (source ? source : Database::instance()),
         "SELECT l.link_id, l.relay_template_id, l.template_item_id,"
         " l.channel, l.std_min, l.std_max, l.enabled, l.required,"
         " i.item_bit, i.item_name, i.unit, i.description"

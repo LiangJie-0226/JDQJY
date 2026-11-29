@@ -57,7 +57,7 @@ public:
      */
     static bool refreshSummary(const QString &taskId);
 
-    /** @brief 启动时把残留 PENDING/RUNNING 任务统一标记为 ABORTED。 */
+    /** @brief 启动时仅中止未下发任务；保留已下发任务，待板卡身份核对后接管。 */
     static bool recoverInterruptedTasks();
 
 private:

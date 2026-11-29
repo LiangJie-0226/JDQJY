@@ -9,18 +9,25 @@ IndustrialSurface {
     id: bar
     property string clockText: ""
     property string message: ""
+    property bool simulatedPower: false
     property int connectedStations: -1
-    // 现有工作流仍向状态对象写入这些字段，供后续页面对齐时迁移。
-    property string sessionText: ""
-    property string modelText: ""
-    property string lotText: ""
-    property string voltageText: ""
-    property string roundText: ""
+    property real bottomCornerRadius: 0
     readonly property bool narrow: width < (touchMode ? 740 : 600)
     implicitHeight: metrics.captionSize + (touchMode ? 18 : 14)
     UiMetrics { id: metrics; touch: bar.touchMode }
     color: metrics.card
     radius: 0
+    bottomLeftRadius: bottomCornerRadius
+    bottomRightRadius: bottomCornerRadius
+    border.width: 0
+
+    Rectangle {
+        objectName: "statusTopSeparator"
+        anchors.top: parent.top
+        width: parent.width
+        height: 1
+        color: metrics.border
+    }
 
     component StatusLabel: Label {
         color: metrics.secondaryText
@@ -36,6 +43,14 @@ IndustrialSurface {
         anchors.leftMargin: metrics.gap
         anchors.rightMargin: metrics.gap
         spacing: metrics.gap
+        StatusLabel {
+            objectName: "simulatedPowerBadge"
+            Layout.fillWidth: false
+            visible: bar.simulatedPower
+            text: qsTr("模拟电源 · 非实物")
+            color: metrics.dark ? "#f0b84b" : "#875000"
+            font.bold: true
+        }
         StatusLabel {
             text: bar.message
             horizontalAlignment: Text.AlignLeft

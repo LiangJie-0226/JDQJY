@@ -8,6 +8,15 @@
 #include "service/PowerSupplyService.h"
 #include "comm/DeviceConnectionService.h"
 #include "persist/Schema.h"
+#include "persist/Database.h"
+#include "persist/Repository/CalibTaskRepo.h"
+#include "persist/Repository/SubTaskRepo.h"
+#include "persist/Repository/MeasureRecordRepo.h"
+#include "model/CalibTask.h"
+#include "model/SubTask.h"
+#include "service/MeasurementWriter.h"
+#include <QSqlQuery>
+#include <QElapsedTimer>
 
 // 用可控电源替身核对调度次数；不连接真实串口，也不证明硬件到压性能。
 PowerSupplyService::PowerSupplyService(int slot, QObject *parent) : QObject(parent), m_slot(slot) {}
@@ -47,6 +56,27 @@ class SharedPowerWorkflowTest : public QObject
             w.m_activeTasks.insert(quint32(slot+1), active);
             w.beginSweep(slot, quint32(slot+1), active.profile.caseRule);
         }
+    }
+    static QPair<QString, QString> makeTask(int cycles = 1, int slot = 0) {
+        CalibTask batch;
+        batch.setRelayModel(QStringLiteral("writer-test"));
+        batch.setOperatorName(QStringLiteral("tester"));
+        batch.setCycleCount(cycles);
+        batch.setStatus(QStringLiteral("RUNNING"));
+        if (!CalibTaskRepo::insert(&batch)) return {};
+        SubTask task;
+        task.setCalibTaskId(batch.id());
+        task.setSlot(slot);
+        task.setPlannedCycleCount(cycles);
+        return {batch.id(), SubTaskRepo::insert(&task)};
+    }
+    static MeasureRecord measurement(const QString &task, int cycle = 1) {
+        MeasureRecord record;
+        record.setSubTaskId(task); record.setCycleNo(cycle);
+        record.setItemBit(0); record.setItemName(QStringLiteral("线圈功率"));
+        record.setUnit(QStringLiteral("W")); record.setValue(1.0);
+        record.setValid(true); record.setOutcome(TestOutcome::Pass);
+        return record;
     }
 private slots:
     void initTestCase() {
@@ -135,6 +165,163 @@ private slots:
         QVERIFY(w.m_groupFailed);
         QCOMPARE(power.property("offs").toInt(),1);
         QCOMPARE(power.property("prepares").toInt(),0);
+    }
+    void writerCapacityRollbackAndExitDrain() {
+        const auto task = makeTask(); QVERIFY(!task.second.isEmpty());
+        const auto path = Database::instance()->filePath();
+        {
+            MeasurementWriter writer(path, nullptr, 2, 2, 1000);
+            QVERIFY(writer.enqueue(measurement(task.second)));
+            QVERIFY(writer.enqueue(measurement(task.second)));
+            QVERIFY(!writer.enqueue(measurement(task.second)));
+            QCOMPARE(writer.pendingCount(), 2);
+            bool done = false;
+            writer.afterDrained(task.second, [&](bool ok) { done = ok; });
+            QVERIFY(!done);
+            QTRY_VERIFY(done);
+            QCOMPARE(writer.pendingCount(), 0);
+        }
+        QCOMPARE(MeasureRecordRepo::findBySubTask(task.second).size(), 2);
+        {
+            MeasurementWriter writer(path, nullptr, 32, 32, 1000);
+            QVERIFY(writer.enqueue(measurement(task.second)));
+            // No event processing before destruction: the buffered tail must still commit.
+        }
+        QCOMPARE(MeasureRecordRepo::findBySubTask(task.second).size(), 3);
+        const auto failedTask = makeTask(); QVERIFY(!failedTask.second.isEmpty());
+        {
+            MeasurementWriter writer(path, nullptr, 8, 8, 1000);
+            QSignalSpy errors(&writer, &MeasurementWriter::writeFailed);
+            QVERIFY(writer.enqueue(measurement(failedTask.second)));
+            auto invalid = measurement(failedTask.second); invalid.setItemBit(99);
+            QVERIFY(writer.enqueue(invalid));
+            bool completed = false, success = true;
+            writer.afterDrained(failedTask.second, [&](bool ok) { completed = true; success = ok; });
+            QTRY_VERIFY(completed);
+            QVERIFY(!success); QVERIFY(writer.failed()); QCOMPARE(errors.count(), 1);
+            QVERIFY(!writer.enqueue(measurement(failedTask.second)));
+            QVERIFY(MeasureRecordRepo::findBySubTask(failedTask.second).isEmpty());
+        }
+    }
+    void finishedWaitsForCommittedMeasurements() {
+        const auto task = makeTask(1000); QVERIFY(!task.second.isEmpty());
+        DeviceConnectionService conn; RelayTestCommandService cmd(&conn);
+        PowerSupplyService power(0);
+        RelayTestWorkflowService w(&conn, &cmd, {&power});
+        RelayTestWorkflowService::ActiveTaskContext context;
+        context.slot = 0; context.calibTaskId = task.first; context.subTaskId = task.second;
+        context.profile.contactGroups = 1;
+        RelayMetricRule rule; rule.itemBit = 0; rule.linkId = -1; rule.required = true;
+        rule.name = QStringLiteral("线圈功率"); rule.unit = QStringLiteral("W");
+        context.profile.metrics.append(rule); context.profile.requiredMetricMask = 1;
+        w.m_activeTasks.insert(100, context); w.m_powerSlots.insert(0);
+        w.ensureMeasurementWriter();
+        for (int cycle = 1; cycle <= 1000; ++cycle)
+            QVERIFY(w.m_measurementWriter->enqueue(measurement(task.second, cycle)));
+        const auto otherTask = makeTask(1000, 1); QVERIFY(!otherTask.second.isEmpty());
+        for (int cycle = 1; cycle <= 1000; ++cycle)
+            QVERIFY(w.m_measurementWriter->enqueue(measurement(otherTask.second, cycle)));
+        QSignalSpy finished(&w, &RelayTestWorkflowService::testFinished);
+        BacpRelayTestCodec::TestFinished result;
+        result.taskId = 100; result.result = 1; result.completedCycles = 1000;
+        w.handleTestFinished(0, result);
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(w.m_finishingTasks.contains(100));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+        QVERIFY(finished.first().at(1).toBool());
+        QCOMPARE(MeasureRecordRepo::findBySubTask(task.second).size(), 1000);
+        SubTask stored; QVERIFY(SubTaskRepo::findById(task.second, &stored));
+        QCOMPARE(stored.result(), QStringLiteral("PASS"));
+        QCOMPARE(stored.passCount(), 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(w.m_measurementWriter->pendingCount(), 0, 10000);
+        QCOMPARE(MeasureRecordRepo::findBySubTask(otherTask.second).size(), 1000);
+    }
+    void eightSlotsThousandRoundsBatchQueue() {
+        QStringList tasks;
+        for (int slot = 0; slot < 8; ++slot) {
+            const auto task = makeTask(1000, slot); QVERIFY(!task.second.isEmpty());
+            tasks.append(task.second);
+        }
+        MeasurementWriter writer(Database::instance()->filePath());
+        QSignalSpy errors(&writer, &MeasurementWriter::writeFailed);
+        QElapsedTimer elapsed; elapsed.start();
+        for (int cycle = 1; cycle <= 1000; ++cycle) {
+            for (const auto &task : tasks) {
+                for (int item = 0; item < 24; ++item) {
+                    while (writer.pendingCount() >= 3000 && elapsed.elapsed() < 60000)
+                        QTest::qWait(1);
+                    QVERIFY(elapsed.elapsed() < 60000);
+                    auto record = measurement(task, cycle); record.setValue(item);
+                    QVERIFY(writer.enqueue(record));
+                }
+            }
+        }
+        writer.flush();
+        QTRY_COMPARE_WITH_TIMEOUT(writer.pendingCount(), 0, 15000);
+        QCOMPARE(errors.count(), 0);
+        for (const auto &task : tasks) {
+            const auto rows = MeasureRecordRepo::findBySubTask(task);
+            QCOMPARE(rows.size(), 24000);
+            QSet<qint64> ids;
+            for (const auto &row : rows) ids.insert(row.id());
+            QCOMPARE(ids.size(), 24000);
+        }
+        qInfo() << "8x1000x24 queued records elapsed_ms=" << elapsed.elapsed();
+    }
+    void pendingAbortProtectsPowerBeforeCommit() {
+        const auto task = makeTask(); QVERIFY(!task.second.isEmpty());
+        DeviceConnectionService conn; RelayTestCommandService cmd(&conn);
+        PowerSupplyService power(0); RelayTestWorkflowService w(&conn, &cmd, {&power});
+        RelayTestWorkflowService::ActiveTaskContext context;
+        context.slot = 0; context.calibTaskId = task.first; context.subTaskId = task.second;
+        w.m_activeTasks.insert(103, context); w.m_powerSlots.insert(0); w.ensureMeasurementWriter();
+        QVERIFY(w.m_measurementWriter->enqueue(measurement(task.second)));
+        QSignalSpy finished(&w, &RelayTestWorkflowService::testFinished);
+        w.failSharedPower(QStringLiteral("injected power fault"));
+        QCOMPARE(power.property("offs").toInt(), 1);
+        QCOMPARE(finished.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+        QVERIFY(!finished.first().at(1).toBool());
+        QCOMPARE(MeasureRecordRepo::findBySubTask(task.second).size(), 1);
+        SubTask stored; QVERIFY(SubTaskRepo::findById(task.second, &stored));
+        QCOMPARE(stored.result(), QStringLiteral("ABORTED"));
+    }
+    void finalStateWriteFailureCannotPass() {
+        const auto task = makeTask(); QVERIFY(!task.second.isEmpty());
+        PowerSupplyService power(0); RelayTestWorkflowService w(nullptr, nullptr, {&power});
+        RelayTestWorkflowService::ActiveTaskContext context;
+        context.slot = 0; context.calibTaskId = task.first; context.subTaskId = task.second;
+        w.m_activeTasks.insert(102, context); w.m_powerSlots.insert(0);
+        Database::instance()->exec(QStringLiteral(
+            "CREATE TRIGGER reject_final_state BEFORE UPDATE ON sub_task "
+            "WHEN NEW.result='PASS' BEGIN SELECT RAISE(ABORT,'injected failure'); END"));
+        QSignalSpy finished(&w, &RelayTestWorkflowService::testFinished);
+        BacpRelayTestCodec::TestFinished result;
+        result.taskId = 102; result.result = 1; result.completedCycles = 1;
+        w.handleTestFinished(0, result);
+        Database::instance()->exec(QStringLiteral("DROP TRIGGER reject_final_state"));
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(!finished.first().at(1).toBool()); QVERIFY(w.m_storageFailed);
+        SubTask stored; QVERIFY(SubTaskRepo::findById(task.second, &stored));
+        QVERIFY(stored.result() != QStringLiteral("PASS"));
+    }
+    void writeFailureStopsPowerAndCannotPass() {
+        const auto task = makeTask(); QVERIFY(!task.second.isEmpty());
+        DeviceConnectionService conn; RelayTestCommandService cmd(&conn);
+        PowerSupplyService power(0); RelayTestWorkflowService w(&conn, &cmd, {&power});
+        RelayTestWorkflowService::ActiveTaskContext context;
+        context.slot = 0; context.calibTaskId = task.first; context.subTaskId = task.second;
+        w.m_activeTasks.insert(101, context); w.m_powerSlots.insert(0); w.ensureMeasurementWriter();
+        auto invalid = measurement(task.second); invalid.setItemBit(99);
+        QVERIFY(w.m_measurementWriter->enqueue(invalid));
+        QSignalSpy finished(&w, &RelayTestWorkflowService::testFinished);
+        w.m_measurementWriter->flush();
+        QTRY_VERIFY(w.m_storageFailed);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(!finished.first().at(1).toBool());
+        QCOMPARE(power.property("offs").toInt(), 1);
+        SubTask stored; QVERIFY(SubTaskRepo::findById(task.second, &stored));
+        QCOMPARE(stored.result(), QStringLiteral("ABORTED"));
     }
     void sequenceEndReachesBothBoards() {
         DeviceConnectionService conn;

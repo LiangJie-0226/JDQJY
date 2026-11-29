@@ -9,6 +9,7 @@
 #define POWERSUPPLYSERVICE_H
 
 #include <QObject>
+#include <QElapsedTimer>
 #include <QStringList>
 
 class QSerialPort;
@@ -29,6 +30,7 @@ public:
 
     /** @brief 返回本服务保留的配置索引。 */
     int slot() const;
+    bool simulationEnabled() const { return m_simulationEnabled; }
 
     /** @brief 返回当前Windows系统枚举到的串口名称。 */
     QStringList availablePorts() const;
@@ -62,6 +64,8 @@ public:
     double measuredVoltage() const;
 
 signals:
+    void simulationModeChanged(bool enabled);
+    void preparationStarted(double targetVoltageV);
     /** @brief 串口开关状态发生变化。 */
     void openedChanged(bool opened);
 
@@ -102,6 +106,14 @@ private:
     /** @brief 从SCPI响应中提取第一个合法浮点电压。 */
     static bool tryParseVoltage(const QString &line, double *voltageV);
 
+    bool m_simulationEnabled = false;
+    bool m_simulationOpen = false;
+    bool m_outputEnabled = false;
+    int m_simulationRiseMs = 300;
+    QString m_simulationScenario;
+    double m_simulationStartVoltage = 0.0;
+    QElapsedTimer m_simulationClock;
+    quint64 m_preparationGeneration = 0;
     QSerialPort *m_serial = nullptr;       ///< Qt串口对象，由本服务持有。
     QTimer *m_pollTimer = nullptr;         ///< 实测电压查询定时器。
     QTimer *m_timeoutTimer = nullptr;      ///< 电压准备总超时定时器。

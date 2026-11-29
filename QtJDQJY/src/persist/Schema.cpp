@@ -241,7 +241,21 @@ bool Schema::ensureInitialized(const QString &dbPath, QString *error)
         }
     }
 
-    for (const QString &sql : seedStatements()) {
+    // Recovery metadata is additive and versioned independently of the archive format.
+    // Do not change the SQL-resource signature: doing so would rebuild existing development databases.
+    const QStringList recoveryDdl {
+        QStringLiteral("CREATE TABLE IF NOT EXISTS task_execution_snapshot (sub_task_id TEXT PRIMARY KEY NOT NULL REFERENCES sub_task(sub_task_id) ON DELETE CASCADE, profile BLOB NOT NULL, completed_rounds INTEGER NOT NULL DEFAULT 0 CHECK(completed_rounds>=0))"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS task_resume_offset (sub_task_id TEXT PRIMARY KEY REFERENCES sub_task(sub_task_id) ON DELETE CASCADE, rounds INTEGER NOT NULL CHECK(rounds>=0))"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS measurement_recovery_meta (id INTEGER PRIMARY KEY CHECK(id=1),format_version INTEGER NOT NULL,database_uuid TEXT NOT NULL)"),
+        QStringLiteral("INSERT OR IGNORE INTO measurement_recovery_meta VALUES(1,1,lower(hex(randomblob(16))))"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS measurement_ingest_checkpoint (journal_id TEXT PRIMARY KEY NOT NULL,last_sequence INTEGER NOT NULL CHECK(last_sequence>=0))")
+    };
+    for (const auto &sql : recoveryDdl) {
+        if (!executeChecked(db, sql, error)) return false;
+    }
+    // 已有同版本数据库不得重放种子清理脚本；它会重建规则主键并破坏运行快照。
+    const QStringList seeds = currentStructure ? QStringList{} : seedStatements();
+    for (const QString &sql : seeds) {
         if (!executeChecked(db, sql, error)) {
             transaction.rollback();
             return false;

@@ -7,6 +7,7 @@
 
 #include <QList>
 #include <QString>
+class Database;
 #include <optional>
 
 struct RelayMetricRule;
@@ -32,7 +33,7 @@ public:
     static bool insertRules(const QString &subTaskId,
                             const QList<RelayMetricRule> &rules);
     /** @brief 查询一个子任务的执行时规则。 */
-    static QList<SubTaskMetricRuleRow> findBySubTask(const QString &subTaskId);
+    static QList<SubTaskMetricRuleRow> findBySubTask(const QString &subTaskId, Database *source = nullptr);
 };
 
 #endif // SUBTASKMETRICRULEREPO_H

@@ -19,6 +19,13 @@ class Database : public QObject
 {
     Q_OBJECT
 public:
+    /** @brief 创建独立命名连接，供归档读取使用。 */
+    explicit Database(const QString &connectionName, QObject *parent = nullptr);
+    ~Database();
+    /** @brief 只读打开已存在文件；返回true表示打开成功。 */
+    bool openReadOnly(const QString &path);
+    /** @brief 返回当前数据库文件路径。 */
+    QString filePath() const;
     /** @brief 获取 Database 单例实例。 */
     static Database *instance();
 
@@ -61,7 +68,6 @@ public:
 
 private:
     explicit Database(QObject *parent = nullptr);
-    ~Database();
 
     /** @brief 检查调用线程是否与数据库连接所属线程一致。 */
     bool checkThread(const char *operation);
@@ -73,6 +79,7 @@ private:
     QString m_connectionName;      ///< 命名连接名称，用于安全移除连接。
     QString m_lastError;           ///< 最近一次包含操作上下文的错误信息。
     QThread *m_ownerThread = nullptr; ///< SQLite 连接所属线程。
+    bool m_readOnly = false;
 };
 
 #endif // DATABASE_H

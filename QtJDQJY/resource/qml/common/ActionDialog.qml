@@ -28,16 +28,21 @@ Dialog {
         border.color: metrics.border
     }
     footer: DialogButtonBox {
+        implicitHeight: Math.max(cancelButton.visible ? cancelButton.implicitHeight : 0,
+                                 confirmButton.visible ? confirmButton.implicitHeight : 0)
+                        + topPadding + bottomPadding
         background: Item {}
         spacing: metrics.gap
         alignment: Qt.AlignRight
         IndustrialButton {
+            id: cancelButton
             touchMode: dialog.touchMode
             text: dialog.cancelText
             visible: text.length > 0
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
         IndustrialButton {
+            id: confirmButton
             touchMode: dialog.touchMode
             destructive: dialog.destructive
             primary: !destructive

@@ -13,6 +13,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QMap>
+#include <QSet>
 
 class TcpLink final : public LinkBase
 {
@@ -38,8 +39,13 @@ public:
     bool isListening() const;
     /** @brief 返回当前实际监听端口，未监听时返回配置端口。 */
     quint16 listenPort() const;
+    void setReceptionCreditEnabled(bool enabled);
+    void setReceptionPaused(bool paused);
+    void acknowledgeReceived(QTcpSocket *socket);
 
 signals:
+    /** @brief 从通信线程上报监听状态，端口为0表示未监听。 */
+    void listeningChanged(bool listening, quint16 port);
     /** @brief 新的嵌入式客户端已连接，携带其socket指针。 */
     void clientConnected(QTcpSocket *socket);
     /** @brief 指定的嵌入式客户端已断开，携带其socket指针。 */
@@ -62,6 +68,10 @@ private slots:
 private:
     /** @brief 关闭并延迟释放指定客户端套接字。 */
     void releaseClient(QTcpSocket *socket);
+    void deliverReceived(QTcpSocket *socket);
+    bool m_receptionCredit = false;
+    bool m_receptionPaused = false;
+    QSet<QTcpSocket*> m_pendingDelivery;
 
     QTcpServer *m_server = nullptr;        ///< Qt TCP监听器，生命周期跟随本对象。
     QMap<QTcpSocket *, int> m_clients;      ///< 当前所有嵌入式客户端及其连接序号。

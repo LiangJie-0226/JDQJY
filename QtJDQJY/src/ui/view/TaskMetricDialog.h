@@ -4,6 +4,8 @@
 
 #include <QQuickView>
 #include <QHash>
+#include <QMap>
+#include "MetricRoundModel.h"
 
 #include "service/TaskMetricService.h"
 
@@ -27,7 +29,8 @@ public:
     explicit TaskMetricDialog(TaskMetricService *service,
                               const QString &subTaskId,
                               bool running,
-                              QWindow *parent = nullptr);
+                              QWindow *parent = nullptr,
+                              const QString &archivePath = QString());
 
     /**
      * @brief 任务执行中转发STATE_CHANGED事件，刷新顶部实时进度文本。
@@ -50,11 +53,19 @@ private slots:
 
 private:
     void reloadRecords();
+    void loadHistory();
+    void renderSnapshot();
 
     TaskMetricService *m_service = nullptr;
     QString m_subTaskId;
     bool m_running = false;
+    int m_liveCompletedRounds = 0; ///< 状态帧的已完成轮次，与工作台使用相同口径。
     int m_lastRecordCount = -1;
+    int m_lastContactGroups = -1;
+    QMap<int, QList<MeasureRecord>> m_cycleRecords;
+    MetricRoundModel m_roundModel{this};
+    TaskMetricSnapshot m_snapshot; ///< 窗口独占快照，运行中只读取新增记录。
+    QString m_archivePath;
     bool m_deleteOnClose = false;
     QTimer *m_refreshTimer = nullptr;
 

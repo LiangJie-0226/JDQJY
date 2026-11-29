@@ -10,6 +10,7 @@
 
 #include <QObject>
 #include <QString>
+class Database;
 
 /** @brief 一个子任务的只读指标展示快照。 */
 struct TaskMetricSnapshot
@@ -28,6 +29,7 @@ struct TaskMetricSnapshot
     QList<RelayMetricRule> modelStandards;   ///< 当前型号指标库阈值，仅用于补充显示。
     QList<RelayMetricRule> defaultStandards; ///< 指标库默认阈值，仅用于补充显示。
     QList<MeasureRecord> records;
+    qint64 lastRecordId = 0; ///< 已读取的最大记录主键，用于增量游标。
 };
 
 inline const RelayMetricRule *matchingStandard(const QList<RelayMetricRule> &rules, int itemBit,
@@ -72,7 +74,14 @@ public:
      */
     bool load(const QString &subTaskId,
               TaskMetricSnapshot *snapshot,
-              QString *error = nullptr) const;
+              QString *error = nullptr, Database *source = nullptr) const;
+    /**
+     * @brief 刷新已加载快照的进度与新增记录，终态重新读取完整快照。
+     * @param snapshot 已初始化的展示快照，失败时保留原内容。
+     * @param error 输出错误说明。
+     * @return 成功返回true，否则返回false。
+     */
+    bool refresh(TaskMetricSnapshot *snapshot, QString *error = nullptr) const;
 };
 
 #endif // TASKMETRICSERVICE_H

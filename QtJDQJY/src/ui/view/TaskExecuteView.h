@@ -18,6 +18,7 @@
 #define TASKEXECUTEVIEW_H
 
 #include <QObject>
+#include <QSet>
 #include <QHash>
 #include <QList>
 #include <QPointer>
@@ -32,6 +33,7 @@ class QQuickItem;
 class QVariant;
 class QPushButton;
 class RelayTestProfileService;
+class RelayTestWorkflowService;
 class TaskMetricService;
 class TaskMetricDialog;
 
@@ -42,11 +44,17 @@ public:
     /**
      * @brief 构造实验工作台视图。
      * @param profileService 型号/案例/指标配置服务（不接管所有权）
-     * @param parent 父窗口指针
+     * @param metricService 指标详情服务（不接管所有权）
+     * @param page 工作台页面的根项
+     * @param workflow 试验流程服务（不接管所有权）；停止试验和步进电压显示需要它，
+     *                   由主窗口显式传入，不从对象树上按类型查找
+     * @param parent 父对象
      */
     explicit TaskExecuteView(RelayTestProfileService *profileService,
                              TaskMetricService *metricService,
-                             QQuickItem *page, QObject *parent = nullptr);
+                             QQuickItem *page,
+                             RelayTestWorkflowService *workflow = nullptr,
+                             QObject *parent = nullptr);
 
     /**
      * @brief 返回指定工位的完整任务配置快照。
@@ -54,6 +62,12 @@ public:
      * @return 工位有效时返回对应快照；无效时返回只读空快照。
      */
     const RelayTestProfile &profileForSlot(int slot) const;
+
+    /**
+     * @brief 是否有工位正在执行试验或等待下位机确认启动。
+     * @return 存在运行中或待启动的工位时返回 true；退出登录、关闭窗口前据此确认。
+     */
+    bool isBusy() const;
 
 public slots:
     /**
@@ -68,6 +82,13 @@ public slots:
      * @param slot 零基工位编号。
      * @param protocolTaskId BACP任务流水号，用于后续结果关联。
      */
+    QString reportRetryBlockReason(int slot) const;
+    bool prepareBatchReportRetry(const QList<int> &slotIndices, const QList<RelayTestProfile> &profiles, QString *error,
+                                 const QHash<int, QString> &originalReports = {});
+    QHash<int, QString> originalReportsForRetry() const { return m_originalReports; }
+    bool prepareReportRetry(int preferredSlot, const RelayTestProfile &profile, QString *error);
+    void onTestRestored(int slot, quint32 taskId, const QString &calibTaskId,
+                        const QString &subTaskId, const RelayTestProfile &profile);
     void onTestStarted(int slot,
                        quint32 protocolTaskId,
                        const QString &calibTaskId,
@@ -110,6 +131,11 @@ private slots:
 
     /** @brief 响应统一的“校验/开始任务”按钮。 */
     void handleActionButtonClicked();
+    void selectBatchCase(int caseId);
+    /** @brief 响应工具栏“停止试验”：列出运行中的工位，等用户确认。 */
+    void handleStopRequested();
+    /** @brief 用户确认停止后，向勾选的工位下发停止命令。 */
+    void confirmStopRequested(const QVariant &slots);
     void refreshConfigurationPreview();
     void saveConfigurationPage();
     void closeConfigurationPage();
@@ -193,12 +219,17 @@ private:
     /** @brief 按工位状态刷新顶部操作按钮文字和可用状态。 */
     void refreshActionButton();
 
+    QSet<int> m_reportRetrySlots; ///< 非空时多工位启动仅包含用户确认的复测工位。
+    QSet<int> m_stopRequestedSlots; ///< 已下发人工停止、等待下位机收尾的工位。
     RelayTestProfileService *m_profileService = nullptr; ///< 数据库任务配置服务
+    RelayTestWorkflowService *m_workflow = nullptr; ///< 试验流程服务，由主窗口注入
     TaskMetricService *m_metricService = nullptr; ///< 工作台/报告共用指标详情服务
     QList<RelayModelOption> m_catalog;  ///< 当前启用型号及关联案例目录
     QVector<SlotExecutionContext> m_slotContexts = QVector<SlotExecutionContext>(8); ///< 8工位独立状态。
     QList<int> m_validationSlots;      ///< 本次综合校验并启动的不可变卡槽集合。
     int m_currentSlot = 0;              ///< 当前选中工位
+    QHash<int, QString> m_originalReports;
+    int m_sharedCaseId = -1;            ///< 工作台统一选择的测试案例
     bool m_singleMode = false;          ///< 是否为单台铺满模式
 
     QQuickItem *m_workbench = nullptr;

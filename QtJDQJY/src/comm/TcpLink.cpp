@@ -41,6 +41,7 @@ bool TcpLink::open()
         emit errorOccurred(QStringLiteral("监听失败：%1").arg(m_server->errorString()));
         return false;
     }
+    emit listeningChanged(true, m_server->serverPort());
     return true;
 }
 
@@ -56,9 +57,12 @@ void TcpLink::close()
         }
     }
     m_clients.clear();
+    m_pendingDelivery.clear();
+    m_receptionPaused=false;
     if (m_server->isListening()) {
         m_server->close();
     }
+    emit listeningChanged(false, 0U);
 }
 
 bool TcpLink::isOpen() const
@@ -96,6 +100,7 @@ void TcpLink::onNewConnection()
         }
         const int connIndex = m_clients.size();  /* 连接序号0..N-1，供上层预分配槽位。 */
         m_clients.insert(socket, connIndex);
+        if(m_receptionCredit) socket->setReadBufferSize(65536);
 
         /* 把每个socket的多种信号集中连接到按socket区分的内部槽。 */
         connect(socket, &QTcpSocket::readyRead, this, &TcpLink::onReadyRead);
@@ -113,8 +118,7 @@ void TcpLink::onReadyRead()
     if (socket == nullptr || m_clients.contains(socket) == false) {
         return;
     }
-    /* 转发原始字节，协议解析交给上层BacpHeartbeatCodec。 */
-    emit clientDataReceived(socket, socket->readAll());
+    deliverReceived(socket);
 }
 
 void TcpLink::onSocketDisconnected()
@@ -145,5 +149,26 @@ void TcpLink::onSocketError(QAbstractSocket::SocketError error)
 void TcpLink::releaseClient(QTcpSocket *socket)
 {
     m_clients.remove(socket);
+    m_pendingDelivery.remove(socket);
     socket->deleteLater();
+}
+
+void TcpLink::setReceptionCreditEnabled(bool enabled) { m_receptionCredit=enabled; }
+void TcpLink::deliverReceived(QTcpSocket *socket)
+{
+    if(!m_clients.contains(socket) || m_receptionPaused || m_pendingDelivery.contains(socket) || !socket->bytesAvailable()) return;
+    const auto data=m_receptionCredit ? socket->read(4096) : socket->readAll();
+    if(data.isEmpty()) return;
+    if(m_receptionCredit)m_pendingDelivery.insert(socket);
+    emit clientDataReceived(socket,data);
+}
+void TcpLink::acknowledgeReceived(QTcpSocket *socket)
+{
+    if(!m_receptionCredit || !m_pendingDelivery.remove(socket)) return;
+    deliverReceived(socket);
+}
+void TcpLink::setReceptionPaused(bool paused)
+{
+    m_receptionPaused=paused;
+    if(!paused) for(auto *socket:m_clients.keys()) deliverReceived(socket);
 }

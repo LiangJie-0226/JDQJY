@@ -17,26 +17,346 @@ Rectangle {
     property string resultFilter: ""
     property var models: []
     property var reports: []
+    property bool batchMode: false
+    property var batches: []
+    property var expandedBatches: ({})
+    property string archiveStatus: "自动归档：正在检查策略"
     property int currentPage: 1
     property int pageCount: 1
     property int totalCount: 0
     property string feedback: ""
-    readonly property bool split: width >= (touchMode ? 1000 : 880)
+    property bool archiveBusy: false
+    property string archivePreviewId: ""
+    property string archivePreviewFile: ""
+    property string archivePreviewBackup: ""
+    property bool archivePreviewTemporary: false
+    property string archivePath: ""
+    property string archiveSummary: ""
+    property var archiveReports: []
     property Item focusedFilter
     signal searchRequested()
     signal resetRequested()
     signal pageRequested(int page)
+    property var retryBatchRows: []
+    property string retryBatchLabel: ""
+    property string retryBatchFeedback: ""
+    property var retrySelectedIds: []
+    signal batchRetryRequested(string id)
+    signal batchRetryConfirmed(var ids)
+    signal retryRequested(string id)
     signal detailsRequested(string id)
     signal exportRequested(string id, url path)
     signal deleteConfirmed(string id)
+    signal batchArchiveRequested(string id)
+    signal batchArchiveOpenRequested(string id)
+    signal batchArchiveConfirmed(string id)
+    signal archiveCreateRequested(string id, url path)
+    signal archiveRelocateRequested(string id, url path)
+    signal archiveRelinkRequested(string id, url path)
+    signal archiveBackupRequested(string path, url destination)
+    signal archiveOpenRequested(url path)
+    signal archiveDetailsRequested(string path, string id)
+    signal archiveExportRequested(string path, string id, url destination)
+                        component SubReportCard: Frame {
+                            id: row
+                            objectName: "subReportCard"
+                            property var reportData: ({})
+                            Layout.fillWidth: true
+                            padding: metrics.gap
+                            background: IndustrialSurface { touchMode: page.touchMode }
+                            contentItem: ColumnLayout {
+                                spacing: metrics.gap
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: "工位 " + (row.reportData.slot || "—") + " · 报告编号 " + (row.reportData.reportNo || row.reportData.taskNo || "—")
+                                        color: metrics.text
+                                        font.pixelSize: metrics.titleSize
+                                        font.bold: true
+                                        wrapMode: Text.WrapAnywhere
+                                    }
+                                    ResultBadge {
+                                        touchMode: page.touchMode
+                                        text: page.reportState(row.reportData)
+                                        tone: text === "已完成" ? "pass" : text === "试验中" ? "active" : "neutral"
+                                    }
+                                }
+                                // 字段两列排布，一张子报告卡的高度约为原先的一半。
+                                GridLayout {
+                                    id: detailGrid
+                                    Layout.fillWidth: true
+                                    columns: row.width >= 560 ? 2 : 1
+                                    uniformCellWidths: true
+                                    columnSpacing: 2 * metrics.gap
+                                    CardRow { label: "继电器型号"; value: row.reportData.model || "—" }
+                                    CardRow { label: "序列号"; value: row.reportData.serial || "—" }
+                                    CardRow { label: "轮次"; value: row.reportData.cycles ? row.reportData.cycles + " 轮" : "—" }
+                                    // 展开的工位已在主任务卡片里显示批次号，这里不再重复。
+                                    CardRow {
+                                        visible: !page.batchMode
+                                        Layout.columnSpan: detailGrid.columns
+                                        label: "批次"
+                                        value: row.reportData.taskNo || "—"
+                                    }
+                                    CardRow {
+                                        Layout.columnSpan: detailGrid.columns
+                                        label: "校验时间"
+                                        value: (row.reportData.started || "—") + "  →  " + (row.reportData.finished || "—")
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: metrics.gap
+                                    ReportAction {
+                                        visible: !page.batchMode
+                                        text: "整批重新试验"
+                                        icon.source: "../icons/tab-task.svg"
+                                        enabled: !page.archiveBusy && !row.reportData.archived
+                                        onClicked: page.batchRetryRequested(row.reportData.id)
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    ReportAction {
+                                        text: "详情"
+                                        icon.source: "../icons/action-view.svg"
+                                        onClicked: page.detailsRequested(row.reportData.id)
+                                    }
+
+                                    ReportAction {
+                                        text: "PDF"
+                                        Accessible.name: "导出 PDF"
+                                        icon.source: "../icons/action-export.svg"
+                                        onClicked: {
+                                            const recordId = row.reportData.id
+                                            const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.SaveFile,
+                                                                                         "导出报告", row.reportData.suggestedFile,
+                                                                                         "PDF (*.pdf)", "pdf")
+                                            if (String(selected).length > 0)
+                                                page.exportRequested(recordId, selected)
+                                        }
+                                    }
+
+                                }
+                            }
+                        }
     UiMetrics { id: metrics; touch: page.touchMode }
     KeyboardAvoidance {
         id: keyboard
         target: page
-        enabled: page.visible && (page.split || filterToggle.checked) && Boolean(page.focusedFilter?.activeFocus)
+        enabled: page.visible && filterToggle.checked && Boolean(page.focusedFilter?.activeFocus)
         onInsetChanged: Qt.callLater(page.revealFilter)
     }
     color: metrics.surface
+    function batchState(batch) {
+        if (batch.archived)
+            return "已归档"
+        if (batch.calibStatus === "RUNNING" || batch.calibStatus === "PENDING")
+            return "试验中"
+        const children = batch.children || []
+        return batch.calibStatus === "COMPLETED" && children.length > 0
+               && children.every(report => reportState(report) === "已完成") ? "已完成" : "未完成"
+    }
+
+    function reportState(report) {
+        if (report.result === "PENDING" && (report.calibStatus === "RUNNING" || report.calibStatus === "PENDING"))
+            return "试验中"
+        const finished = report.result === "PASS" || report.result === "FAIL"
+        return finished && report.plannedRounds > 0 && report.completedRounds >= report.plannedRounds
+               ? "已完成" : "未完成"
+    }
+
+    function showArchiveConfirmation() { confirmArchive.open() }
+    function showArchive() { archivePopup.open() }
+    function showBatchRetry() {
+        retrySelectedIds = retryBatchRows.filter(row => row.available).map(row => row.id)
+        batchRetryPopup.open()
+    }
+    function closeBatchRetry() { batchRetryPopup.close() }
+    function selectRetry(id, selected) {
+        const ids = retrySelectedIds.filter(value => value !== id)
+        if (selected) ids.push(id)
+        retrySelectedIds = ids
+    }
+    Popup {
+        id: batchRetryPopup
+        objectName: "batchRetryPopup"
+        readonly property bool compact: page.touchMode && page.height <= 650
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        focus: true
+        width: Math.min(800, parent.width - 24)
+        height: Math.min(650, parent.height - 24)
+        padding: metrics.gap
+        background: IndustrialSurface { touchMode: page.touchMode }
+        contentItem: ColumnLayout {
+            spacing: batchRetryPopup.compact ? 6 : metrics.gap
+            Label {
+                text: "继续或重新试验 · " + page.retryBatchLabel
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                font.bold: true
+                font.pixelSize: metrics.titleSize
+                color: metrics.text
+            }
+            ListView {
+                objectName: "batchRetryList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: batchRetryPopup.compact ? 2 : 6
+                model: page.retryBatchRows
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Frame {
+                    id: retryRow
+                    required property var modelData
+                    width: ListView.view.width
+                    padding: batchRetryPopup.compact ? 2 : 8
+                    background: IndustrialSurface { touchMode: page.touchMode; color: metrics.card }
+                    contentItem: RowLayout {
+                        IndustrialCheckBox {
+                            objectName: "batchRetryCheck"
+                            implicitHeight: batchRetryPopup.compact ? 44 : metrics.controlHeight
+                            Layout.preferredHeight: implicitHeight
+                            Layout.maximumHeight: implicitHeight
+                            touchMode: page.touchMode
+                            text: "工位 " + retryRow.modelData.slot
+                            enabled: retryRow.modelData.available
+                            checked: page.retrySelectedIds.indexOf(retryRow.modelData.id) >= 0
+                            onToggled: page.selectRetry(retryRow.modelData.id, checked)
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: (retryRow.modelData.model || "—") + " · SN " + (retryRow.modelData.serial || "—")
+                                elide: Text.ElideRight
+                                color: metrics.text
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: retryRow.modelData.rounds + " 轮 · " + retryRow.modelData.reason
+                                wrapMode: Text.Wrap
+                                color: retryRow.modelData.available ? metrics.secondaryText : metrics.error
+                            }
+                        }
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: page.retryBatchFeedback
+                visible: text.length > 0
+                color: metrics.error
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { Layout.fillWidth: true; text: "已选 " + page.retrySelectedIds.length + " 个工位"; color: metrics.text }
+                IndustrialButton {
+                    touchMode: page.touchMode
+                    text: "取消"
+                    icon.source: "../icons/action-delete.svg"
+                    onClicked: batchRetryPopup.close()
+                }
+                IndustrialButton {
+                    objectName: "confirmBatchRetryButton"
+                    touchMode: page.touchMode
+                    primary: true
+                    text: "载入工作台"
+                    icon.source: "../icons/tab-task.svg"
+                    enabled: page.retrySelectedIds.length > 0
+                    onClicked: page.batchRetryConfirmed(page.retrySelectedIds)
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: archivePopup
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        focus: true
+        width: Math.min(760, parent.width - 24)
+        height: Math.min(540, parent.height - 24)
+        background: IndustrialSurface { touchMode: page.touchMode }
+        contentItem: ColumnLayout {
+            Label {
+                text: "归档报告（只读）"
+                font.bold: true
+                color: metrics.text
+            }
+            Label {
+                Layout.fillWidth: true
+                text: page.archivePath
+                elide: Text.ElideMiddle
+                color: metrics.secondaryText
+            }
+            ReportAction {
+                text: page.archiveBusy ? "后台处理中…" : "备份此归档"
+                enabled: !page.archiveBusy
+                icon.source: "../icons/action-export.svg"
+                onClicked: {
+                    const target = IndustrialFilePicker.choose(page, IndustrialFilePicker.SaveFile,
+                        "备份归档并校验", "", "SQLite 归档 (*.db)", "db")
+                    if (String(target).length)
+                        page.archiveBackupRequested(page.archivePath, target)
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: page.archiveSummary
+                color: metrics.secondaryText
+                wrapMode: Text.Wrap
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: metrics.gap
+                model: page.archiveReports
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Frame {
+                    id: archived
+                    required property var modelData
+                    width: ListView.view.width
+                    background: IndustrialSurface { touchMode: page.touchMode }
+                    contentItem: ColumnLayout {
+                        Label {
+                            Layout.fillWidth: true
+                            text: archived.modelData.reportNo + " · 工位 " + archived.modelData.slot
+                            color: metrics.text
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            text: archived.modelData.serial + " · " + archived.modelData.result
+                            color: metrics.secondaryText
+                        }
+                        RowLayout {
+                            ReportAction {
+                                text: "详情"
+                                icon.source: "../icons/action-view.svg"
+                                onClicked: page.archiveDetailsRequested(page.archivePath, archived.modelData.id)
+                            }
+                            ReportAction {
+                                text: "导出 PDF"
+                                icon.source: "../icons/action-export.svg"
+                                onClicked: {
+                                    const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.SaveFile,
+                                        "导出归档报告", "", "PDF (*.pdf)", "pdf")
+                                    if (String(selected).length)
+                                        page.archiveExportRequested(page.archivePath, archived.modelData.id, selected)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ReportAction { text: "关闭"; onClicked: archivePopup.close() }
+        }
+    }
 
     function revealFilter() {
         if (focusedFilter?.activeFocus)
@@ -76,6 +396,7 @@ Rectangle {
     }
 
     component ReportAction: IndustrialButton {
+        enabled: !page.archiveBusy
         touchMode: page.touchMode
         Layout.minimumHeight: metrics.controlHeight
     }
@@ -116,13 +437,34 @@ Rectangle {
     }
 
     ActionDialog {
+        id: confirmArchive
+        implicitHeight: topPadding + bottomPadding + header.implicitHeight
+                        + footer.implicitHeight + 2 * spacing + contentItem.contentHeight
+        touchMode: page.touchMode
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(680, page.width - 24)
+        title: "归档主任务"
+        modal: true
+        confirmText: "归档"
+        onAccepted: page.batchArchiveConfirmed(page.archivePreviewId)
+        contentItem: Label {
+            width: confirmArchive.availableWidth
+            text: "归档文件： " + page.archivePreviewFile + "\n备份文件： " + page.archivePreviewBackup
+                  + "\n\n归档后仍可查看报告，不能续跑或复测。"
+                  + (page.archivePreviewTemporary ? "\n当前使用临时目录，建议先到系统设置更换目录。" : "")
+            wrapMode: Text.WrapAnywhere
+        }
+    }
+
+    ActionDialog {
         id: confirmDelete
         touchMode: page.touchMode
         property var report: null
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(420, page.width - 24)
-        title: "删除报告"
+        title: "删除主任务"
         modal: true
         confirmText: "删除"
         destructive: true
@@ -130,8 +472,8 @@ Rectangle {
         contentItem: Label {
             wrapMode: Text.Wrap
             text: confirmDelete.report
-                  ? "确定删除 " + (confirmDelete.report.reportNo || confirmDelete.report.taskNo)
-                    + "？测量记录和判定规则快照也会删除，操作不可恢复。"
+                  ? "确定删除 " + confirmDelete.report.taskNo
+                    + "？"
                   : ""
         }
     }
@@ -142,31 +484,28 @@ Rectangle {
         anchors.bottomMargin: metrics.gap + keyboard.inset
         spacing: metrics.gap
 
-        IndustrialButton {
-            id: filterToggle
-            Layout.alignment: Qt.AlignRight
-            touchMode: page.touchMode
-            visible: !page.split
-            text: checked ? "收起筛选" : "展开筛选"
-            checkable: true
-        }
-
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: page.split ? 2 : 1
+            columns: 1
             columnSpacing: metrics.gap
             rowSpacing: metrics.gap
+
+            IndustrialButton {
+                id: filterToggle
+                objectName: "reportFilterToggle"
+                touchMode: page.touchMode
+                text: checked ? "收起查询" : "展开查询"
+                checkable: true
+            }
 
             ScrollView {
                 id: filterScroll
                 objectName: "reportFilters"
-                visible: page.split || filterToggle.checked
+                visible: filterToggle.checked
                 Layout.fillWidth: true
-                Layout.fillHeight: page.split
                 Layout.minimumWidth: 0
-                Layout.preferredWidth: page.split ? page.width * 0.37 : -1
-                Layout.preferredHeight: page.split ? -1 : Math.min(contentHeight, Math.max(100, page.height * 0.40))
+                Layout.preferredHeight: Math.min(contentHeight, Math.max(100, page.height * 0.40))
                 contentWidth: availableWidth
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -181,82 +520,96 @@ Rectangle {
                         font.bold: true
                     }
 
-                    FilterLabel { text: "报告编号 / DUT" }
-                    FilterField {
-                        text: page.reportFilter
-                        onTextEdited: page.reportFilter = text
-                        Accessible.name: "报告编号 / DUT"
-                    }
-                    FilterLabel { text: "批次号" }
-                    FilterField {
-                        text: page.batchFilter
-                        onTextEdited: page.batchFilter = text
-                        Accessible.name: "批次号"
-                    }
-                    FilterLabel { text: "型号" }
-                    Picker {
-                        Accessible.name: "型号"
-                        model: page.models
-                        valueRole: "code"
-                        currentIndex: Math.max(0, indexOfValue(page.modelFilter))
-                        onActivated: page.modelFilter = currentValue
-                    }
-                    FilterLabel { text: "结果" }
-                    Picker {
-                        Accessible.name: "结果"
-                        model: [
-                            { label: "全部结果", code: "" },
-                            { label: "通过", code: "PASS" },
-                            { label: "未通过", code: "FAIL" },
-                            { label: "中止", code: "ABORTED" },
-                            { label: "未判定", code: "PENDING" }
-                        ]
-                        valueRole: "code"
-                        currentIndex: Math.max(0, indexOfValue(page.resultFilter))
-                        onActivated: page.resultFilter = currentValue
-                    }
-
+                    // 按可用宽度排成 1～3 列：窄面板（如 1024×600 触摸屏）下“查询”不必滚动就能看到。
                     GridLayout {
+                        id: filterGrid
                         Layout.fillWidth: true
-                        columns: width >= (page.touchMode ? 300 : 240) ? 2 : 1
+                        columns: width >= 520 ? 3 : width >= (page.touchMode ? 290 : 250) ? 2 : 1
                         uniformCellWidths: true
                         columnSpacing: metrics.gap
                         rowSpacing: metrics.gap
-                        Repeater {
-                            model: ["起始日期", "结束日期"]
-                            delegate: ColumnLayout {
-                                id: date
-                                required property int index
-                                required property string modelData
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                spacing: 3
-                                FilterLabel { text: date.modelData }
-                                FilterField {
-                                    text: date.index === 0 ? page.fromFilter : page.toFilter
-                                    placeholderText: "YYYY-MM-DD"
-                                    Accessible.name: date.modelData
-                                    onTextEdited: {
-                                        if (date.index === 0)
-                                            page.fromFilter = text
-                                        else
-                                            page.toFilter = text
-                                    }
-                                }
+
+                        component FilterCell: ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 3
+                        }
+                        FilterCell {
+                            FilterLabel { text: "报告编号 / DUT" }
+                            FilterField {
+                                text: page.reportFilter
+                                onTextEdited: page.reportFilter = text
+                                Accessible.name: "报告编号 / DUT"
                             }
                         }
-                    }
-                    RowLayout {
-                        ReportAction {
-                            primary: true
-                            text: "查询"
-                            icon.source: page.outlineIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
-                            onClicked: { Qt.inputMethod.hide(); page.searchRequested() }
+                        FilterCell {
+                            FilterLabel { text: "批次号" }
+                            FilterField {
+                                text: page.batchFilter
+                                onTextEdited: page.batchFilter = text
+                                Accessible.name: "批次号"
+                            }
                         }
-                        ReportAction {
-                            text: "重置"
-                            icon.source: page.outlineIcon("M4 5v6h6M4 11a8 8 0 1 1 2 7")
-                            onClicked: { Qt.inputMethod.hide(); page.resetRequested() }
+                        FilterCell {
+                            FilterLabel { text: "型号" }
+                            Picker {
+                                Accessible.name: "型号"
+                                model: page.models
+                                valueRole: "code"
+                                currentIndex: Math.max(0, indexOfValue(page.modelFilter))
+                                onActivated: page.modelFilter = currentValue
+                            }
+                        }
+                        FilterCell {
+                            FilterLabel { text: "结果" }
+                            Picker {
+                                Accessible.name: "结果"
+                                model: [
+                                    { label: "全部结果", code: "" },
+                                    { label: "通过", code: "PASS" },
+                                    { label: "未通过", code: "FAIL" },
+                                    { label: "中止", code: "ABORTED" },
+                                    { label: "未判定", code: "PENDING" }
+                                ]
+                                valueRole: "code"
+                                currentIndex: Math.max(0, indexOfValue(page.resultFilter))
+                                onActivated: page.resultFilter = currentValue
+                            }
+                        }
+                        FilterCell {
+                            FilterLabel { text: "起始日期" }
+                            FilterField {
+                                text: page.fromFilter
+                                placeholderText: "YYYY-MM-DD"
+                                Accessible.name: "起始日期"
+                                onTextEdited: page.fromFilter = text
+                            }
+                        }
+                        FilterCell {
+                            FilterLabel { text: "结束日期" }
+                            FilterField {
+                                text: page.toFilter
+                                placeholderText: "YYYY-MM-DD"
+                                Accessible.name: "结束日期"
+                                onTextEdited: page.toFilter = text
+                            }
+                        }
+                        RowLayout {
+                            Layout.columnSpan: filterGrid.columns
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignRight
+                            spacing: metrics.gap
+                            ReportAction {
+                                primary: true
+                                text: "查询"
+                                icon.source: page.outlineIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
+                                onClicked: { Qt.inputMethod.hide(); page.searchRequested() }
+                            }
+                            ReportAction {
+                                text: "重置"
+                                icon.source: page.outlineIcon("M4 5v6h6M4 11a8 8 0 1 1 2 7")
+                                onClicked: { Qt.inputMethod.hide(); page.resetRequested() }
+                            }
                         }
                     }
                 }
@@ -266,18 +619,53 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 0
-                Layout.preferredWidth: page.split ? page.width * 0.63 : -1
                 touchMode: page.touchMode
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: metrics.gap
                     spacing: metrics.gap
 
-                    Label {
-                        text: "报告列表（" + page.totalCount + " 条）"
-                        color: metrics.accent
-                        font.pixelSize: metrics.titleSize
-                        font.bold: true
+                    // 列表标题与归档入口。
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: metrics.gap
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: (page.batchMode ? "试验记录（" : "报告列表（") + page.totalCount + " 条）"
+                            color: metrics.accent
+                            font.pixelSize: metrics.titleSize
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                        ReportAction {
+                            objectName: "refreshReportsButton"
+                            text: refreshFeedback.running ? "已刷新" : "刷新"
+                            Accessible.name: "刷新报告列表"
+                            icon.source: "../icons/action-reset.svg"
+                            enabled: !page.archiveBusy
+                            onClicked: {
+                                refreshFeedback.stop()
+                                page.searchRequested()
+                                if (!page.feedback.length)
+                                    refreshFeedback.restart()
+                            }
+                            Timer {
+                                id: refreshFeedback
+                                interval: 2000
+                            }
+                        }
+                        ReportAction {
+                            objectName: "openArchiveButton"
+                            text: page.archiveBusy ? "后台处理中…" : "打开归档"
+                            enabled: !page.archiveBusy
+                            icon.source: "../icons/tab-report.svg"
+                            onClicked: {
+                                const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.OpenFile,
+                                    "打开并校验归档", "", "SQLite 归档 (*.db)", "db")
+                                if (String(selected).length) page.archiveOpenRequested(selected)
+                            }
+                        }
                     }
                     ListView {
                         id: listing
@@ -288,7 +676,7 @@ Rectangle {
                         spacing: metrics.gap
                         onModelChanged: positionViewAtBeginning()
                         ScrollBar.vertical: ScrollBar {}
-                        model: page.reports
+                        model: page.batchMode ? page.batches : page.reports
                         header: Label {
                             width: listing.width
                             visible: listing.count === 0
@@ -298,71 +686,123 @@ Rectangle {
                             color: metrics.secondaryText
                             padding: metrics.gap
                         }
-                        delegate: Frame {
-                            id: row
+                        delegate: ColumnLayout {
+                            id: batchCell
                             required property var modelData
                             width: listing.width
-                            padding: metrics.gap
-                            background: IndustrialSurface { touchMode: page.touchMode }
-                            contentItem: ColumnLayout {
-                                spacing: metrics.gap
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Label {
+                            spacing: metrics.gap
+                            SubReportCard { visible: !page.batchMode; reportData: batchCell.modelData }
+                            Frame {
+                                visible: page.batchMode
+                                Layout.fillWidth: true
+                                padding: metrics.gap
+                                background: IndustrialSurface { touchMode: page.touchMode }
+                                contentItem: ColumnLayout {
+                                    spacing: metrics.gap
+                                    GridLayout {
                                         Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        text: "报告编号 " + (row.modelData.reportNo || row.modelData.taskNo || "—")
-                                        color: metrics.text
-                                        font.pixelSize: metrics.titleSize
-                                        font.bold: true
-                                        wrapMode: Text.WrapAnywhere
-                                    }
-                                    ResultBadge {
-                                        touchMode: page.touchMode
-                                        tone: row.modelData.result === "PASS" ? "pass"
-                                            : row.modelData.result === "FAIL" ? "fail" : "neutral"
-                                        text: ({"PASS":"通过", "FAIL":"未通过", "ABORTED":"中止", "PENDING":"未判定"})[row.modelData.result] || "未判定"
-                                    }
-                                }
-                                CardRow { label: "批次"; value: row.modelData.taskNo || "—" }
-                                CardRow { label: "型号 / 案例"; value: (row.modelData.model || "—") + " / " + (row.modelData.caseName || "—") }
-                                CardRow { label: "DUT SN"; value: row.modelData.serial || "—" }
-                                CardRow {
-                                    label: "校验时间"
-                                    value: (row.modelData.started || "—") + "  →  " + (row.modelData.finished || "—")
-                                }
-                                CardRow {
-                                    label: "执行记录"
-                                    value: row.modelData.result === "ABORTED" ? "已中止"
-                                        : row.modelData.finished ? "已完成" : "未结束"
-                                }
-                                RowLayout {
-                                    Layout.alignment: Qt.AlignRight
-                                    ReportAction {
-                                        text: "详情"
-                                        icon.source: "../icons/action-view.svg"
-                                        onClicked: page.detailsRequested(row.modelData.id)
-                                    }
-                                    ReportAction {
-                                        text: "PDF"
-                                        Accessible.name: "导出 PDF"
-                                        icon.source: "../icons/action-export.svg"
-                                        onClicked: {
-                                            const recordId = row.modelData.id
-                                            const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.SaveFile,
-                                                                                         "导出报告", row.modelData.suggestedFile,
-                                                                                         "PDF (*.pdf)", "pdf")
-                                            if (String(selected).length > 0)
-                                                page.exportRequested(recordId, selected)
+                                        columns: batchCell.width >= 1050 ? 4 : 2
+                                        columnSpacing: metrics.gap
+                                        rowSpacing: metrics.gap
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            spacing: 2
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: (batchCell.modelData.caseName || "继电器试验")
+                                                      + " · " + batchCell.modelData.stationCount + " 工位"
+                                                color: metrics.text
+                                                font.bold: true
+                                                font.pixelSize: metrics.titleSize
+                                                wrapMode: Text.Wrap
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: "任务编号 " + (batchCell.modelData.taskNo || "—")
+                                                color: metrics.secondaryText
+                                                font.pixelSize: metrics.captionSize
+                                                wrapMode: Text.WrapAnywhere
+                                            }
+                                        }
+                                        ResultBadge {
+                                            touchMode: page.touchMode
+                                            text: page.batchState(batchCell.modelData)
+                                            tone: text === "已完成" ? "pass" : text === "试验中" ? "active" : "neutral"
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: (batchCell.modelData.started || "—")
+                                                  + (batchCell.modelData.finished ? "  →  " + batchCell.modelData.finished : "")
+                                            wrapMode: Text.Wrap
+                                            color: metrics.secondaryText
+                                            font.pixelSize: metrics.captionSize
+                                        }
+                                        RowLayout {
+                                            Layout.alignment: Qt.AlignRight
+                                            ReportAction {
+                                                objectName: "expandBatchButton"
+                                                text: page.expandedBatches[batchCell.modelData.id] ? "收起工位" : "展开工位"
+                                                icon.source: "../icons/action-view.svg"
+                                                onClicked: {
+                                                    const expanded = Object.assign({}, page.expandedBatches)
+                                                    expanded[batchCell.modelData.id] = !expanded[batchCell.modelData.id]
+                                                    page.expandedBatches = expanded
+                                                }
+                                            }
+                                            ReportAction {
+                                                text: batchCell.modelData.caseName && batchCell.modelData.caseName.includes("老化")
+                                                      ? "继续试验" : "整批重新试验"
+                                                icon.source: "../icons/tab-task.svg"
+                                                enabled: !page.archiveBusy && !batchCell.modelData.archived && batchCell.modelData.pending === 0
+                                                onClicked: page.batchRetryRequested(batchCell.modelData.representativeId)
+                                            }
+                                            ReportAction {
+                                                objectName: "archiveBatchButton"
+                                                text: batchCell.modelData.archived ? "查看归档" : "归档"
+                                                icon.source: "../icons/tab-report.svg"
+                                                enabled: !page.archiveBusy && (batchCell.modelData.archived
+                                                         || (batchCell.modelData.pending === 0
+                                                             && (batchCell.modelData.calibStatus === "COMPLETED"
+                                                                 || batchCell.modelData.calibStatus === "ABORTED")))
+                                                onClicked: {
+                                                    if (batchCell.modelData.archived)
+                                                        page.batchArchiveOpenRequested(batchCell.modelData.id)
+                                                    else
+                                                        page.batchArchiveRequested(batchCell.modelData.id)
+                                                }
+                                            }
+                                            ReportAction {
+                                                text: "删除"
+                                                Accessible.name: "删除主任务"
+                                                palette.buttonText: metrics.error
+                                                icon.source: "../icons/action-delete.svg"
+                                                enabled: !page.archiveBusy && batchCell.modelData.pending === 0
+                                                         && (batchCell.modelData.calibStatus === "COMPLETED"
+                                                             || batchCell.modelData.calibStatus === "ABORTED")
+                                                onClicked: {
+                                                    confirmDelete.report = batchCell.modelData
+                                                    confirmDelete.open()
+                                                }
+                                            }
                                         }
                                     }
                                     ReportAction {
-                                        text: "删除"
-                                        palette.buttonText: metrics.error
-                                        icon.source: "../icons/action-delete.svg"
+                                        visible: Boolean(batchCell.modelData.archived)
+                                        text: "重新定位归档"
+                                        icon.source: "../icons/tab-report.svg"
                                         onClicked: {
-                                            confirmDelete.report = row.modelData
-                                            confirmDelete.open()
+                                            const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.OpenFile,
+                                                "选择原归档文件", "", "SQLite 归档 (*.db)", "db")
+                                            if (String(selected).length) page.archiveRelinkRequested(batchCell.modelData.representativeId, selected)
+                                        }
+                                    }
+                                    Repeater {
+                                        model: page.expandedBatches[batchCell.modelData.id] ? batchCell.modelData.children : []
+                                        delegate: SubReportCard {
+                                            required property var modelData
+                                            reportData: modelData
                                         }
                                     }
                                 }
@@ -380,9 +820,12 @@ Rectangle {
             text: page.feedback
             color: metrics.secondaryText
         }
+        // 翻页按钮与页码靠拢居中，不再分居两端。
         RowLayout {
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignHCenter
             visible: page.pageCount > 1
+            spacing: metrics.gap
             IndustrialButton {
                 touchMode: page.touchMode
                 text: "上一页"
@@ -391,7 +834,6 @@ Rectangle {
                 onClicked: page.pageRequested(page.currentPage - 1)
             }
             Label {
-                Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 text: page.currentPage + " / " + page.pageCount + " · 共 " + page.totalCount + " 条"
                 color: metrics.text

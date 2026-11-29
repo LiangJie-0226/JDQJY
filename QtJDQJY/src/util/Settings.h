@@ -45,6 +45,15 @@ public:
      */
     void setValue(const QString &key, const QVariant &value);
 
+    /** @brief 删除配置键；键不存在时不做任何事。还原“原本没有的键”时应使用它而不是写入无效值。 */
+    void remove(const QString &key);
+
+    /** @brief 当前配置文件的完整路径。 */
+    QString filePath() const { return m_settings.fileName(); }
+
+    /** @brief 设置页专用：全量校验提交内容，事务写DB/审计并同步INI；失败恢复旧INI。 */
+    bool saveChanges(const QVariantMap &edits, QString *error = nullptr);
+
     /** @brief 获取数据库文件路径，默认当前目录下的 relay.db */
     QString dbPath() const;
     /** @brief 设置数据库文件路径 */

@@ -3,6 +3,10 @@
  * @brief ReportService 实现：基于 sub_task / measure_record 生成报告。
  */
 #include "ReportService.h"
+#include "service/ArchiveService.h"
+#include "persist/Database.h"
+#include <QUuid>
+#include <memory>
 #include "TaskMetricService.h"
 
 #include "model/MeasureRecord.h"
@@ -20,6 +24,13 @@
 #include <QPageSize>
 #include <QPrinter>
 #include <QTextDocument>
+#include <QTemporaryFile>
+#include <QSaveFile>
+#include <QFile>
+#include <QRegularExpression>
+#include <QPainter>
+#include <QAbstractTextDocumentLayout>
+#include <QtMath>
 #include <QVariantMap>
 
 namespace {
@@ -152,22 +163,31 @@ QString ReportService::renderTemplate(const QString &tmpl,
     return html;
 }
 
-QString ReportService::generateHtml(const QString &subTaskId)
+QString ReportService::generateHtml(const QString &subTaskId, const QString &archivePath,
+                                     Database *mainSource, const QString &companyName)
 {
     if (subTaskId.isEmpty())
         return {};
 
+    std::unique_ptr<Database> archive;
+    QString resolved = archivePath;
+    if (resolved.isEmpty() && !ArchiveService::resolve(subTaskId, &resolved, nullptr, mainSource))
+        return {};
+    if (!resolved.isEmpty()) {
+        QString error;
+        if (!ArchiveService::verifyForRead(resolved, nullptr, &error)) return {};
+        archive = std::make_unique<Database>(QUuid::createUuid().toString());
+        if (!archive->openReadOnly(resolved)) return {};
+    }
+    Database *source = archive ? archive.get() : mainSource;
     SubTaskHistoryRow row;
-    if (!SubTaskRepo::findHistoryById(subTaskId, &row))
+    if (!SubTaskRepo::findHistoryById(subTaskId, &row, source))
         return {};
 
-    const QList<MeasureRecord> records =
-        MeasureRecordRepo::findBySubTask(subTaskId);
-    const QList<SubTaskMetricRuleRow> rules =
-        SubTaskMetricRuleRepo::findBySubTask(subTaskId);
-
     TaskMetricSnapshot snapshot;
-    TaskMetricService().load(subTaskId, &snapshot);
+    if (!TaskMetricService().load(subTaskId, &snapshot, nullptr, source)) return {};
+    const auto &records = snapshot.records;
+    const auto &rules = snapshot.profile.metrics;
     const auto displayRange = [&snapshot](int bit, const QString &channel, const QString &unit, int linkId,
                                          const std::optional<double> &minimum, const std::optional<double> &maximum) {
         if (minimum || maximum)
@@ -179,9 +199,9 @@ QString ReportService::generateHtml(const QString &subTaskId)
         if (const auto *rule = matchingStandard(snapshot.profile.metrics, bit, channel, unit, linkId))
             return bounds(*rule);
         if (const auto *rule = matchingStandard(snapshot.modelStandards, bit, channel, unit, -1))
-            return bounds(*rule) + QStringLiteral("（当前型号指标库参考）");
+            return bounds(*rule);
         if (const auto *rule = matchingStandard(snapshot.defaultStandards, bit, channel, unit, -1))
-            return bounds(*rule) + QStringLiteral("（指标库默认参考）");
+            return bounds(*rule);
         return dash();
     };
 
@@ -190,14 +210,15 @@ QString ReportService::generateHtml(const QString &subTaskId)
         ruleRows = QStringLiteral(
             "<tr><td colspan=\"5\">旧任务未保存判定规则快照</td></tr>");
     } else {
-        for (const SubTaskMetricRuleRow &rule : rules) {
+        for (const RelayMetricRule &rule : rules) {
             ruleRows += QStringLiteral(
                 "<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td><td>%5</td></tr>")
-                            .arg(rule.itemName.toHtmlEscaped(),
+                            .arg(rule.name.toHtmlEscaped(),
                                  rule.channel.isEmpty() ? dash() : rule.channel.toHtmlEscaped(),
                                  rule.unit.isEmpty() ? dash() : rule.unit.toHtmlEscaped(),
-                                 displayRange(rule.itemBit, rule.channel, rule.unit, rule.templateLinkId,
-                                              rule.minimum, rule.maximum).toHtmlEscaped(),
+                                 displayRange(rule.itemBit, rule.channel, rule.unit, rule.linkId,
+                                              rule.hasMin ? std::optional<double>{rule.minValue} : std::nullopt,
+                                              rule.hasMax ? std::optional<double>{rule.maxValue} : std::nullopt).toHtmlEscaped(),
                                  rule.required ? QStringLiteral("必测")
                                                : QStringLiteral("选测"));
         }
@@ -208,7 +229,13 @@ QString ReportService::generateHtml(const QString &subTaskId)
         measureRows = QStringLiteral(
             "<tr><td colspan=\"6\">无测量数据</td></tr>");
     } else {
+        int recordIndex=0;
+        // 大表格会触发QTextDocument跨页反复布局；分段保留全部明细和重复表头。
+        constexpr int rowsPerTable=100;
+        const QString tableHeader=QStringLiteral("</table><table><thead><tr><th>指标</th><th>通道</th><th>轮次</th><th>实测值</th><th>标准范围</th><th>判定</th></tr></thead>");
         for (const MeasureRecord &record : records) {
+            if(recordIndex>0 && recordIndex%rowsPerTable==0) measureRows+=tableHeader;
+            ++recordIndex;
             const QString value = record.valid()
                 ? QStringLiteral("%1 %2").arg(
                       QString::number(record.value(), 'g', 8),
@@ -220,7 +247,7 @@ QString ReportService::generateHtml(const QString &subTaskId)
             const QString resultClass = result == QStringLiteral("PASS")
                 ? QStringLiteral("pass") : QStringLiteral("fail");
             measureRows += QStringLiteral(
-                "<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td><td>%5</td>"
+                "<tr data-measurement=%8><td>%1</td><td>%2</td><td>%3</td><td>%4</td><td>%5</td>"
                 "<td class=\"%6\">%7</td></tr>")
                                .arg(record.itemName().toHtmlEscaped(),
                                     channel,
@@ -229,15 +256,16 @@ QString ReportService::generateHtml(const QString &subTaskId)
                                     displayRange(record.itemBit(), record.channel(), record.unit(), record.templateLinkId(),
                                                  record.minimum(), record.maximum()).toHtmlEscaped(),
                                     resultClass,
-                                    result);
+                                    result)
+                               .arg(recordIndex);
         }
     }
 
     QVariantMap data;
     data[QStringLiteral("companyName")] =
-        Settings::instance()->value(QStringLiteral("company/name"),
+        companyName.isNull() ? Settings::instance()->value(QStringLiteral("company/name"),
                                     QStringLiteral("某某科技有限公司"))
-            .toString();
+            .toString() : companyName;
     data[QStringLiteral("reportId")] = row.reportNo.isEmpty()
         ? dash() : row.reportNo.toHtmlEscaped();
     data[QStringLiteral("taskNo")] = row.taskNo.isEmpty()
@@ -293,24 +321,112 @@ QString ReportService::generateHtml(const QString &subTaskId)
 }
 
 bool ReportService::exportPdf(const QString &subTaskId,
-                              const QString &outputPath)
+                              const QString &outputPath, const QString &archivePath,
+                              Database *mainSource, const QString &companyName)
 {
-    const QString html = generateHtml(subTaskId);
+    const QString html = generateHtml(subTaskId, archivePath, mainSource, companyName);
     if (html.isEmpty())
         return false;
 
     const QFileInfo info(outputPath);
-    QDir().mkpath(info.absolutePath());
-
-    QTextDocument document;
-    document.setHtml(html);
-
+    if(!QDir().mkpath(info.absolutePath())) return false;
+    QTemporaryFile temporary(QDir(info.absolutePath()).filePath(QStringLiteral(".relay-report-XXXXXX.pdf")));
+    if(!temporary.open()) return false;
+    const QString temporaryPath=temporary.fileName(); temporary.close();
     QPrinter printer(QPrinter::PrinterResolution);
+    printer.setResolution(96);
     printer.setOutputFormat(QPrinter::PdfFormat);
-    printer.setOutputFileName(outputPath);
+    printer.setOutputFileName(temporaryPath);
     printer.setPageSize(QPageSize(QPageSize::A4));
-    printer.setPageMargins(QMarginsF(15, 15, 15, 15),
-                           QPageLayout::Millimeter);
-    document.print(&printer);
-    return QFileInfo::exists(outputPath);
+    printer.setPageMargins(QMarginsF(15,15,15,15),QPageLayout::Millimeter);
+    QPainter painter;
+    if(!painter.begin(&printer)) return false;
+    const QRect printable=printer.pageLayout().paintRectPixels(printer.resolution());
+    const qreal width=printable.width(),height=printable.height()-24;
+    int pageNumber=0;
+    const auto paint=[&](const QString &section) {
+        // 一次只布局有限行；不让整份4万行文档反复计算跨页表格。
+        QTextDocument document;
+        document.setUndoRedoEnabled(false);
+        document.documentLayout()->setPaintDevice(&printer);
+        document.setHtml(section);
+        document.setPageSize(QSizeF(width,height));
+        const int pages=qMax(1,qCeil(document.documentLayout()->documentSize().height()/height));
+        for(int index=0;index<pages;++index) {
+            if(pageNumber>0 && !printer.newPage()) return false;
+            ++pageNumber;
+            painter.save();painter.translate(0,-index*height);
+            QAbstractTextDocumentLayout::PaintContext context;
+            context.clip=QRectF(0,index*height,width,height);
+            painter.setClipRect(context.clip);
+            document.documentLayout()->draw(&painter,context);
+            painter.restore();
+            painter.save();painter.setPen(Qt::darkGray);painter.setFont(QFont(QStringLiteral("Microsoft YaHei"),9));
+            painter.drawText(QRectF(0,height+3,width,18),Qt::AlignRight,QStringLiteral("%1").arg(pageNumber));painter.restore();
+        }
+        return true;
+    };
+    const int measureHeading=html.indexOf(QStringLiteral("<h2>三、测量明细</h2>"));
+    const int signatureHeading=html.indexOf(QStringLiteral("<h2>四、签章区</h2>"));
+    const QRegularExpression measurement(QStringLiteral("<tr data-measurement=[^>]+>.*?</tr>"),QRegularExpression::DotMatchesEverythingOption);
+    auto matches=measurement.globalMatch(html);QStringList rows;
+    while(matches.hasNext()) rows.append(matches.next().captured());
+    bool ok=true;
+    if(rows.isEmpty() || measureHeading<0 || signatureHeading<0) ok=paint(html);
+    else {
+        const int measureStart=html.lastIndexOf(QStringLiteral("<div class=\"section\">"),measureHeading);
+        const int signatureStart=html.lastIndexOf(QStringLiteral("<div class=\"section\">"),signatureHeading);
+        const QString prefix=html.left(html.indexOf(QStringLiteral("<body>"))+6);
+        ok=paint(html.left(measureStart)+QStringLiteral("</body></html>"));
+        // 明细逐行绘制，保留换行和全部字符，避免重复富文本表格布局。
+        const QStringList headings{QStringLiteral("指标"),QStringLiteral("通道"),QStringLiteral("轮次"),QStringLiteral("实测值"),QStringLiteral("标准范围"),QStringLiteral("判定")};
+        const QList<qreal> weights{.20,.10,.08,.22,.25,.15};
+        const QFont bodyFont(QStringLiteral("Microsoft YaHei"),10);
+        const QFontMetricsF fontMetrics(bodyFont,&printer);
+        qreal y=height;
+        const auto footer=[&] { painter.save();painter.setFont(QFont(QStringLiteral("Microsoft YaHei"),9));painter.setPen(Qt::darkGray);painter.drawText(QRectF(0,height+3,width,18),Qt::AlignRight,QString::number(pageNumber));painter.restore(); };
+        const auto drawCells=[&](const QStringList &cells,qreal top,qreal rowHeight,bool header,bool failed) {
+            qreal x=0; painter.setFont(bodyFont);
+            for(int column=0;column<6;++column) {
+                const qreal cellWidth=width*weights[column];const QRectF rect(x,top,cellWidth,rowHeight);
+                painter.setPen(QPen(QColor(QStringLiteral("#b8c7d8")),.5));painter.setBrush(header ? QColor(QStringLiteral("#eef3f9")) : Qt::white);painter.drawRect(rect);
+                painter.setPen(column==5 && !header ? (failed ? QColor(QStringLiteral("#b42342")) : QColor(QStringLiteral("#172b45"))) : QColor(QStringLiteral("#172b45")));
+                painter.drawText(rect.adjusted(4,3,-4,-3),Qt::AlignCenter|Qt::TextWordWrap,cells[column]);x+=cellWidth;
+            }
+        };
+        const QRegularExpression cellPattern(QStringLiteral("<td[^>]*>(.*?)</td>"),QRegularExpression::DotMatchesEverythingOption);
+        for(int rowIndex=0;ok && rowIndex<rows.size();++rowIndex) {
+            QStringList cells;auto entries=cellPattern.globalMatch(rows[rowIndex]);
+            while(entries.hasNext()) {
+                QString text=entries.next().captured(1);text.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&amp;","&");cells.append(text);
+            }
+            if(cells.size()!=6) {ok=false;break;}
+            qreal rowHeight=fontMetrics.height()+8;
+            for(int column=0;column<6;++column) rowHeight=qMax(rowHeight,fontMetrics.boundingRect(QRectF(0,0,width*weights[column]-8,1000),Qt::AlignCenter|Qt::TextWordWrap,cells[column]).height()+8);
+            if(rowHeight>height-52) {ok=false;break;}
+            if(y+rowHeight>height) {
+                if(!printer.newPage()) {ok=false;break;}++pageNumber;footer();
+                painter.setPen(QColor(QStringLiteral("#172b45")));painter.setFont(QFont(QStringLiteral("Microsoft YaHei"),12,QFont::Bold));
+                painter.drawText(QRectF(0,0,width,24),Qt::AlignLeft,QStringLiteral("三、测量明细"));
+                drawCells(headings,26,24,true,false);y=50;
+            }
+            drawCells(cells,y,rowHeight,false,cells[5]==QStringLiteral("FAIL"));y+=rowHeight;
+        }
+        if(ok)ok=paint(prefix+html.mid(signatureStart));
+    }
+    painter.end();
+    if(!ok) return false;
+    if(printer.printerState()==QPrinter::Error || printer.printerState()==QPrinter::Aborted) return false;
+    QFile generated(temporaryPath);
+    if(!generated.open(QIODevice::ReadOnly) || generated.size()<10 || !generated.peek(5).startsWith("%PDF-")) return false;
+    if(!generated.seek(qMax<qint64>(0,generated.size()-128)) || !generated.readAll().contains("%%EOF")) return false;
+    generated.seek(0);
+    QSaveFile destination(outputPath);
+    if(!destination.open(QIODevice::WriteOnly)) return false;
+    while(!generated.atEnd()) {
+        const auto chunk=generated.read(1024*1024);
+        if(chunk.isEmpty() && generated.error()!=QFile::NoError) return false;
+        if(destination.write(chunk)!=chunk.size()) return false;
+    }
+    return destination.commit();
 }

@@ -7,6 +7,9 @@ build/
 *.a
 *.so
 *.qm
+# C# 工具的构建缓存（MSBuild 每次编译都会重写）。写具体路径：bin/ 这类通配会误伤 RelayTool 里刻意入库的 JY5320/bin。
+EsJDQJY/tools/RmiiTcpServer/bin/
+EsJDQJY/tools/RmiiTcpServer/obj/
 
 # 运行时数据（便携目录，exe 同级）。测试流程XML属于受控产品配置，需要纳入版本管理。
 QtJDQJY/data/*

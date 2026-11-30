@@ -14,7 +14,9 @@ QtJDQJY/data/*
 QtJDQJY/data/testcases/*
 !QtJDQJY/data/testcases/*.xml
 QtJDQJY/logs/
-QtJDQJY/config/
+# config 下是本机运行配置；settings.ini 是 .pro 与发布脚本要复制的仓库模板，需要纳入版本管理。
+QtJDQJY/config/*
+!QtJDQJY/config/settings.ini
 
 # IDE
 *.user

@@ -1,0 +1,18 @@
+# 作者 Liangjie，日期 2026-11-30
+ARG BASE_IMAGE=public.ecr.aws/docker/library/ubuntu:22.04
+FROM ${BASE_IMAGE}
+ARG JOBS=2
+ENV DEBIAN_FRONTEND=noninteractive
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 perl pkg-config curl ca-certificates xz-utils file binutils bison flex libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev libxext-dev libxi-dev libxrender-dev libxfixes-dev libx11-xcb-dev libxcb1-dev libxcb-util-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-icccm4-dev libxcb-render-util0-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-sync-dev libxcb-glx0-dev libxcb-cursor-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype-dev libdbus-1-dev libssl-dev libudev-dev libsqlite3-dev libcups2-dev && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/build-qt
+# 固定 Jammy ARM64 与 Qt 版本；编译一次后复用镜像。
+RUN set -eux; \
+ curl -fL --retry 5 https://download.qt.io/archive/qt/6.8/6.8.2/single/qt-everywhere-src-6.8.2.tar.xz -o /opt/qt.tar.xz; \
+ mkdir /opt/qt-source; tar -xJf /opt/qt.tar.xz -C /opt/qt-source --strip-components=1; \
+ /opt/qt-source/configure -prefix /opt/qt-arm64 -release -shared -opensource -confirm-license -nomake examples -nomake tests -submodules qtbase,qtshadertools,qtdeclarative,qtserialport -feature-xcb -feature-sql-sqlite; \
+ cmake --build . --parallel "${JOBS}"; cmake --install .; \
+ mkdir -p /opt/qt-arm64/source-licenses; cp -a /opt/qt-source/LICENSES/. /opt/qt-arm64/source-licenses/; \
+ rm -rf /opt/qt-source /opt/qt.tar.xz /opt/build-qt
+ENV PATH=/opt/qt-arm64/bin:$PATH
+WORKDIR /work

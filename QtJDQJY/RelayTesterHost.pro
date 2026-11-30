@@ -208,3 +208,12 @@ SOURCES += src/service/TaskRecoveryStore.cpp
 HEADERS += src/service/TaskRecoveryStore.h
 
 HEADERS += src/util/SettingsValidation.h
+
+# 配置随构建部署；已有运行配置必须保留，避免重新构建覆盖现场参数。
+SETTINGS_TEMPLATE = $$PWD/config/settings.ini
+SETTINGS_OUTPUT = $$BUILD_ROOT/config/settings.ini
+!mkpath($$BUILD_ROOT/config): error(Cannot create settings deployment directory)
+!exists($$SETTINGS_OUTPUT) {
+    !system($$QMAKE_COPY $$shell_quote($$shell_path($$SETTINGS_TEMPLATE)) $$shell_quote($$shell_path($$SETTINGS_OUTPUT))): error(Cannot deploy settings.ini)
+}
+DISTFILES += $$SETTINGS_TEMPLATE

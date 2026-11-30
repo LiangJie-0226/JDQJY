@@ -135,12 +135,21 @@ void Settings::syncSystemConfigFromDb()
     const auto configs = repo->findAll();
 
     for (const auto &meta : defaultSettingMetas()) {
-        if (meta.storage != SettingStorage::Db) continue;
-        // SettingMeta.key 形如 "system_config/foo"，DB 表存的是去掉前缀后的 "foo"
         const QString dbKey = meta.key.section('/', 1);
-        if (configs.contains(dbKey))
-            m_settings.setValue(meta.key, configs.value(dbKey));
+        if (meta.storage == SettingStorage::Db) {
+            if (configs.contains(dbKey))
+                m_settings.setValue(meta.key, configs.value(dbKey));
+            continue;
+        }
+        // INI 已有值优先；旧版主题和报告路径仅在缺失时迁移，避免启动覆盖手工配置。
+        if (m_settings.contains(meta.key) && m_settings.value(meta.key).isValid())
+            continue;
+        const bool legacyDbSetting = meta.key == QStringLiteral("system_config/theme")
+            || meta.key == QStringLiteral("system_config/report_output_dir");
+        m_settings.setValue(meta.key, legacyDbSetting && configs.contains(dbKey)
+            ? QVariant(configs.value(dbKey)) : meta.defaultValue);
     }
+    m_settings.sync();
 }
 
 /**

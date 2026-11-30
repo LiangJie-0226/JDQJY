@@ -79,7 +79,7 @@ const QList<SettingMeta> &defaultSettingMetas()
         {"system_config/report_output_dir",
          "报告输出目录",
          QCoreApplication::applicationDirPath() + "/reports",
-         S::Db, "文件路径", "path", {}, {}, 1.0, {},
+         S::Ini, "文件路径", "path", {}, {}, 1.0, {},
          "校验报告和导出文件的默认保存目录。"},
 
         // ============ 应用行为 ============
@@ -96,7 +96,7 @@ const QList<SettingMeta> &defaultSettingMetas()
          {"zh_CN", "en_US"}},
         {"system_config/theme",
          "主题名称",
-         "dark_industrial", S::Db, "应用行为", "combo", {}, {}, 1.0,
+         "dark_industrial", S::Ini, "应用行为", "combo", {}, {}, 1.0,
          {"dark_industrial", "light"}},
         {"system_config/startupMaximized",
          "启动时最大化",

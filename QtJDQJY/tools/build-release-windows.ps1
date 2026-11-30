@@ -194,6 +194,14 @@ if (-not $SkipZip) {
     Get-ChildItem -LiteralPath "$PROJECT_ROOT\data\testcases" -Filter "*.xml" -File |
         Copy-Item -Destination $caseDir -ErrorAction Stop
 }
+# 发布目录始终使用仓库模板，避免把开发机配置打包；SkipZip 保留已有配置。
+$settingsDirectory = Join-Path $deployDir 'config'
+$settingsOutput = Join-Path $settingsDirectory 'settings.ini'
+New-Item -ItemType Directory -Path $settingsDirectory -Force | Out-Null
+if (-not (Test-Path -LiteralPath $settingsOutput)) {
+    Copy-Item -LiteralPath (Join-Path $PROJECT_ROOT 'config\settings.ini') -Destination $settingsOutput -ErrorAction Stop
+}
+
 & "$ResolvedQtDir\bin\windeployqt.exe" `
     --release --no-translations --compiler-runtime `
     --qmldir "$PROJECT_ROOT\resource\qml" `

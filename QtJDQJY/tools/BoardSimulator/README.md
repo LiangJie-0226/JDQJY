@@ -16,43 +16,38 @@
 
 ## 构建与运行
 
-```powershell
-.\tools\build-board-simulator.ps1          # 产物 build\6.10.2\BoardSimulator.exe
-.\tools\build-board-simulator.ps1 -Test    # 同时构建并运行闭环集成测试
-```
+### 构建
 
-脚本会自动探测 Qt 套件，也可用 `-QtDir` / `-MingwDir` 指定。除与测试程序同目录的
-`build\6.10.2\BoardSimulator.exe` 外，脚本还会生成一个**便携版**：
-`build\6.10.2\tools\BoardSimulator\bin\BoardSimulator.exe`，自带 Qt 与 MinGW 运行库。
+用 Qt Creator 打开 `BoardSimulator.pro` 构建即可。工程文件采用 qmake 的默认输出，exe 生成在
+Qt Creator 的构建目录里（`tools\BoardSimulator\build\Desktop_Qt_6_12_1_MinGW_64_bit_Debug\`，
+Release 构建在 `release\` 子目录，Debug 构建在 `debug\` 子目录），不写入上位机的构建目录。
 
-### 在控制台运行（推荐）
+### 运行（推荐）
 
-直接运行便携版即可，不要求 PATH 里有 Qt：
+`script\run.ps1` 只负责运行，不构建、不打包。它会找到最新的 `BoardSimulator.exe`，在需要时为本次
+启动补上 Qt 运行库的搜索路径，然后打开一个新的控制台窗口运行模拟器：
 
 ```powershell
 # 1. 先启动 RelayTesterHost 并登录
-# 2. 再启动模拟器（端口默认 6000）；--boards 8 让全部 8 个工位上线
-D:\gitwork\JDQJY\QtJDQJY\build\6.10.2\tools\BoardSimulator\bin\BoardSimulator.exe --boards 8
-# 3. 在上位机工作台配置工位并开始试验；本窗口输入 help 查看控制命令
+# 2. 启动模拟器；默认 --boards 8，让全部 8 个工位上线，端口默认 6000
+.\script\run.ps1
+.\script\run.ps1 -Boards 3                      # 只模拟 1~3 号板卡
+.\script\run.ps1 -Port 6100                     # 上位机用了其它端口
+.\script\run.ps1 -SimulatorArguments --metrics  # 其余参数原样传给模拟器
+# 3. 在上位机工作台配置工位并开始试验；模拟器窗口里输入 help 查看控制命令
 ```
 
-`--boards` 决定模拟哪些板卡：`--boards 3` 只模拟 1~3 号，上位机上就只有 3 个工位在线，
-其余显示“未连接”；`--boards 8` 才是全部 8 个。
+也可以直接双击 `script\run.cmd`（默认 `--boards 8`）。其它构建位置可用 `-ExePath` 指定。
 
-`build\6.10.2\BoardSimulator.exe` 旁边没有运行库，只有在 PATH 含 Qt 的 `bin` 时才能启动
-（Qt Creator 内，或 `run-tests.ps1` 这类已设置 PATH 的脚本）；在普通控制台直接运行会因缺少
-`Qt6Core.dll` 而无法启动。
+`--boards` 决定模拟哪些板卡：`--boards 3` 只模拟 1~3 号，上位机上就只有 3 个工位在线，
+其余显示“未连接”；`--boards 8` 才是全部 8 个（模拟器自身不带参数时默认只模拟 1 号）。
 
 ### 在 Qt Creator 中运行
 
-用 Qt Creator 打开 `BoardSimulator.pro` 即可构建。模拟器是控制台程序，没有窗口：
-Qt Creator 默认把输出放进“应用程序输出”面板，而那里**没有标准输入**，程序会提示
-“标准输入已关闭”并继续模拟板卡（心跳、应答、上报都正常），只是无法输入控制命令。
+模拟器是控制台程序，没有窗口：Qt Creator 默认把输出放进“应用程序输出”面板，而那里**没有标准输入**，
+程序会提示“标准输入已关闭”并继续模拟板卡（心跳、应答、上报都正常），只是无法输入控制命令。
 需要交互时：左侧「项目」→ 选中套件的「Run / 运行设置」→ 勾选 **Run in terminal（在终端中运行）**
 → 重新运行，Qt Creator 会打开一个可输入命令的终端窗口。
-
-注意：Qt Creator 的构建与上面的脚本共用 `build\6.10.2\BoardSimulator.exe`
-（Qt Creator 默认 Debug，脚本为 Release），谁后构建谁覆盖。
 
 ## 配合上位机内置模拟电源
 

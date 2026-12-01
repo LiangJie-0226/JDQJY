@@ -4,7 +4,8 @@
 # 模拟 1~8 块嵌入式板卡接入 Qt 上位机：心跳认槽、应答启动链、
 # 按冻结计划生成继电器试验的状态与指标数据。
 #
-# 构建：tools\build-board-simulator.ps1（或用 Qt Creator 直接打开本文件）
+# 构建：用 Qt Creator 打开本文件
+# 运行：script\run.ps1（只运行，不构建）
 # IDE: Qt Creator (Qt 6.x, MinGW)
 # -------------------------------------------------
 QT += core network
@@ -19,14 +20,6 @@ TARGET = BoardSimulator
 HEADERS += bacp_frame.h board_simulator.h metric_source.h
 SOURCES += main.cpp bacp_frame.cpp board_simulator.cpp metric_source.cpp
 
-# 统一输出到项目 build/6.10.2（与上位机及测试程序一致），可通过 BUILD_ROOT 覆盖。
-isEmpty(BUILD_ROOT) {
-    BUILD_ROOT = $$clean_path($$PWD/../../build/6.10.2)
-} else {
-    BUILD_ROOT = $$clean_path($$BUILD_ROOT)
-}
-DESTDIR     = $$BUILD_ROOT
-OBJECTS_DIR = $$BUILD_ROOT/tools/BoardSimulator/.obj
-MOC_DIR     = $$BUILD_ROOT/tools/BoardSimulator/.moc
-RCC_DIR     = $$BUILD_ROOT/tools/BoardSimulator/.rcc
-UI_DIR      = $$BUILD_ROOT/tools/BoardSimulator/.ui
+# 输出位置采用 qmake 的默认行为：生成在运行 qmake 的构建目录里（Qt Creator 下即它的构建目录），
+# Windows 上 release 构建在构建目录的 release\ 子目录、debug 构建在 debug\ 子目录。
+# 模拟器是独立工具，不写入上位机的 build 目录；需要把它放到别处的脚本（构建脚本、测试运行器）自行复制。

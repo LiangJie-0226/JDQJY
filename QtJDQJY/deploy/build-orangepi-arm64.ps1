@@ -250,6 +250,15 @@ rm -rf /workspace/appdir
 mkdir -p "${APP_DIR}"/{lib,plugins,qml,data,logs,config}
 cp "${BUILD_DIR}/RelayTesterHost" "${APP_DIR}/"
 
+# 默认运行配置随包交付：模板取仓库 config/settings.ini。qmake 也会复制一份到
+# BUILD_ROOT/config，但那可能是上次构建留下的现场参数，不能打进发布包。
+if [ -f "${SRC_DIR}/config/settings.ini" ]; then
+    cp "${SRC_DIR}/config/settings.ini" "${APP_DIR}/config/"
+else
+    echo "!! 缺少 ${SRC_DIR}/config/settings.ini，发布包将没有默认配置"
+    exit 1
+fi
+
 # Qt 平台 / 功能插件
 for plugin in platforms xcbglintegrations sqldrivers imageformats iconengines networkinformation styles tls generic; do
     if [ -d "${QT_DIR}/plugins/${plugin}" ]; then
@@ -635,15 +644,31 @@ if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = $execEap; Write-Fail "启动
 Write-OK "容器已启动：$CONTAINER"
 
 Write-Step 3 "复制源码（约 2MB，不含 build/）..."
-foreach ($item in @("RelayTesterHost.pro", "src", "resource", "data", "db")) {
-    & $dockerExe cp (Join-Path $PROJECT_ROOT $item) "${CONTAINER}:/src/" *> $null
+# RelayTesterHost.pro 的 SETTINGS_TEMPLATE = $$PWD/config/settings.ini 在 qmake
+# 阶段强制复制，缺了 config/ 会直接报 "Project ERROR: Cannot deploy settings.ini"；
+# 发布包里的默认运行配置同样取自这个目录，必须一并复制进容器。
+foreach ($item in @("RelayTesterHost.pro", "src", "resource", "data", "db", "config")) {
+    $srcPath = Join-Path $PROJECT_ROOT $item
+    if (-not (Test-Path -LiteralPath $srcPath)) {
+        $ErrorActionPreference = $execEap; Write-Fail "源码缺少必需项：$item"
+    }
+    & $dockerExe cp $srcPath "${CONTAINER}:/src/" *> $null
     if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = $execEap; Write-Fail "源码复制失败：$item" }
 }
 Write-OK "源码已就位"
 
 Write-Step 4 "容器内编译 + 打包（QEMU 模拟 arm64，约 15-40 分钟）..."
 Write-Host "  日志：$BUILD_LOG" -ForegroundColor Gray
-& $dockerExe exec -e LC_ALL=C.UTF-8 -e LANG=C.UTF-8 -e SRC_DIR=/src -e OUT_DIR=/output -e QT_DIR=/opt/Qt/$QtVersion/gcc_arm64 -e JOBS=$Jobs $CONTAINER /bin/bash -lc "exec /usr/local/bin/build_opi5p.sh" > $BUILD_LOG 2>&1
+# 容器内脚本输出 UTF-8；Windows PowerShell 5.1 的 [Console]::OutputEncoding
+# 默认是 gb2312，native stdout 会被按 GBK 解码，日志与回显中的中文全成乱码。
+# 仅在这一条命令期间切到 UTF-8，结束后恢复，避免影响 Write-Host 的中文输出。
+$prevConsoleEnc = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    & $dockerExe exec -e LC_ALL=C.UTF-8 -e LANG=C.UTF-8 -e SRC_DIR=/src -e OUT_DIR=/output -e QT_DIR=/opt/Qt/$QtVersion/gcc_arm64 -e JOBS=$Jobs $CONTAINER /bin/bash -lc "exec /usr/local/bin/build_opi5p.sh" > $BUILD_LOG 2>&1
+} finally {
+    [Console]::OutputEncoding = $prevConsoleEnc
+}
 $runExit = $LASTEXITCODE
 $ErrorActionPreference = $execEap
 Get-Content -LiteralPath $BUILD_LOG -Tail 40

@@ -1,15 +1,21 @@
-# 作者 Liangjie，日期 2026-11-30
+# 作者 Liangjie，日期 2026-12-02
 ARG BASE_IMAGE=public.ecr.aws/docker/library/ubuntu:22.04
 FROM ${BASE_IMAGE}
 ARG JOBS=2
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN test "$(uname -m)" = aarch64 && . /etc/os-release && test "$ID:$VERSION_ID" = ubuntu:22.04
+# ARM64 使用 ubuntu-ports 镜像，避开当前官方源返回的 502；保留软件源签名校验。
+RUN sed -i 's|http://ports.ubuntu.com/ubuntu-ports|http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports|g; s|https://ports.ubuntu.com/ubuntu-ports|http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports|g' /etc/apt/sources.list && \
+    printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' > /etc/apt/apt.conf.d/80-download-retries
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 perl pkg-config curl ca-certificates xz-utils file binutils bison flex libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev libxext-dev libxi-dev libxrender-dev libxfixes-dev libx11-xcb-dev libxcb1-dev libxcb-util-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-icccm4-dev libxcb-render-util0-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-sync-dev libxcb-glx0-dev libxcb-cursor-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype-dev libdbus-1-dev libssl-dev libudev-dev libsqlite3-dev libcups2-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/build-qt
 # 固定 Jammy ARM64 与 Qt 版本；编译一次后复用镜像。
+# QEMU 下 GNU tar 解压可能因 openat2 兼容问题失败，使用已有的 Python 解压源码。
 RUN set -eux; \
- curl -fL --retry 5 https://download.qt.io/archive/qt/6.8/6.8.2/single/qt-everywhere-src-6.8.2.tar.xz -o /opt/qt.tar.xz; \
- mkdir /opt/qt-source; tar -xJf /opt/qt.tar.xz -C /opt/qt-source --strip-components=1; \
+ curl -fL --retry 5 https://download.qt.io/archive/qt/6.10/6.10.2/single/qt-everywhere-src-6.10.2.tar.xz -o /opt/qt.tar.xz; \
+ python3 -m tarfile -e /opt/qt.tar.xz /opt; \
+ mv /opt/qt-everywhere-src-6.10.2 /opt/qt-source; \
  /opt/qt-source/configure -prefix /opt/qt-arm64 -release -shared -opensource -confirm-license -nomake examples -nomake tests -submodules qtbase,qtshadertools,qtdeclarative,qtserialport -feature-xcb -feature-sql-sqlite; \
  cmake --build . --parallel "${JOBS}"; cmake --install .; \
  mkdir -p /opt/qt-arm64/source-licenses; cp -a /opt/qt-source/LICENSES/. /opt/qt-arm64/source-licenses/; \

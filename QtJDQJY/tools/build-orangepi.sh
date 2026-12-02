@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 作者 Liangjie，日期 2026-11-30
 # 在香橙派 Ubuntu 22.04 ARM64 上使用已安装的 Qt 编译并生成发布包。
-# 用法：bash tools/build-orangepi.sh /opt/Qt/6.8.2/gcc_arm64
+# 由 deploy/build-orangepi-arm64.ps1 在容器中调用，不作为另一套打包入口。
 set -euo pipefail
 [[ $(uname -m) == aarch64 ]] || { echo '必须在 aarch64 系统中执行。' >&2; exit 1; }
 source /etc/os-release
@@ -12,7 +12,7 @@ qmake="$qt_root/bin/qmake"
 [[ -x "$qmake" ]] || { echo "找不到 $qmake" >&2; exit 1; }
 for tool in make g++ file ldd tar sha256sum; do command -v "$tool" >/dev/null || { echo "缺少工具：$tool" >&2; exit 1; }; done
 qt_version=$("$qmake" -query QT_VERSION)
-[[ "$qt_version" == 6.* ]] && [[ $(printf '%s\n' 6.8.0 "$qt_version" | sort -V | head -1) == 6.8.0 ]] || { echo '请使用 Qt 6.8 或更新的 Qt 6。' >&2; exit 1; }
+[[ "$qt_version" == 6.10.2 ]] || { echo '打包版本固定为 Qt 6.10.2，请使用统一入口准备编译镜像。' >&2; exit 1; }
 project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d "$project/build-orangepi-XXXXXXXX")
 build="$work/compile"
@@ -71,7 +71,7 @@ while IFS= read -r -d '' binary; do
 done < <(find "$payload" -type f \( -name '*.so*' -o -name RelayTesterHost \) -print0)
 $dependencies_ok || { echo "请处理缺失依赖，记录：$work/dependencies.log" >&2; exit 1; }
 version=$(sed -n 's/^VERSION[[:space:]]*=[[:space:]]*//p' "$project/RelayTesterHost.pro" | head -1 | tr -d '\r')
-archive="$work/RelayTesterHost-v${version}-ubuntu22.04-arm64.tar.gz"
+archive="$work/RelayTesterHost-v${version}-ubuntu22.04-arm64-qt${qt_version}.tar.gz"
 tar -czf "$archive" -C "$work" RelayTesterHost
 sha256sum "$archive" > "$archive.sha256"
 printf '打包完成：%s\n在 XFCE 桌面终端解压后运行：bash RelayTesterHost/run.sh\n' "$archive"

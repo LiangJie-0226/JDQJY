@@ -19,7 +19,8 @@ Rectangle {
     property url pendingXml
     property bool clearXml: false
     readonly property var selectedCase: cases.find(entry => entry.caseId === selectedId)
-    readonly property bool split: width >= (touchMode ? 1000 : 880)
+    // 小屏使用现有的列表/编辑切换，并在软键盘打开时释放横向空间。
+    readonly property bool split: metrics.canSplit(workspace.width, workspace.height) && !Qt.inputMethod.visible
     property int currentPage: 1
     property int pageCount: 1
     property int totalCount: 0
@@ -264,7 +265,7 @@ Rectangle {
             Layout.fillHeight: true
             Layout.minimumWidth: 0
             Layout.preferredWidth: page.split ? workspace.width * 2 / 3 : -1
-            Layout.preferredHeight: page.split ? -1 : workspace.height * 0.46
+            Layout.preferredHeight: page.split || page.editing ? -1 : workspace.height * 0.46
             touchMode: page.touchMode
             ColumnLayout {
                 anchors.fill: parent

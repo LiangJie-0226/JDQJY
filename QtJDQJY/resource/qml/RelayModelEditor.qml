@@ -11,6 +11,8 @@ IndustrialSurface {
     property bool readOnly: false
     property alias currentSection: tabs.currentIndex
     readonly property bool compactEditor: keyboard.inset > 0 && height - keyboard.inset < 210
+    onHeightChanged: Qt.callLater(revealFocusedField)
+    onWidthChanged: Qt.callLater(revealFocusedField)
     signal sectionChanged(int index)
     signal saveRequested()
     signal cancelRequested()
@@ -32,7 +34,7 @@ IndustrialSurface {
 
     function revealFocusedField() {
         const field = editor.Window.window?.activeFocusItem
-        if (!field || keyboard.inset <= 0)
+        if (!field || !editor.visible)
             return
         let ancestor = field.parent
         while (ancestor && ancestor !== editor) {

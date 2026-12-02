@@ -10,7 +10,7 @@ ScrollView {
     property bool touchMode: false
     property bool settingsAllowed: false
     property var stationSummary: []
-    readonly property bool compact: height < 450
+    readonly property bool compact: metrics.compactViewport(availableWidth, availableHeight)
     signal pageRequested(int index)
     UiMetrics { id: metrics; touch: home.touchMode }
     contentWidth: availableWidth
@@ -90,8 +90,10 @@ ScrollView {
             id: launcher
             Layout.fillWidth: true
             Layout.fillHeight: wide
-            columns: dashboard.width >= (home.touchMode ? 960 : 800) ? 4
-                   : dashboard.width >= (home.touchMode ? 480 : 380) ? 2 : 1
+            readonly property int fittingColumns: Math.max(1, Math.floor((dashboard.width + columnSpacing)
+                                                         / (metrics.bodySize * 15 + columnSpacing)))
+            // 主入口占两列，使用 1/2/4 列以保持其余入口在网格范围内。
+            columns: fittingColumns >= 4 ? 4 : fittingColumns >= 2 ? 2 : 1
             uniformCellWidths: true
             rowSpacing: dashboard.spacing
             columnSpacing: dashboard.spacing

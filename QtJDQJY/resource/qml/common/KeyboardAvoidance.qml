@@ -1,11 +1,36 @@
 // 作者 Liangjie，2026-11-26。仅在系统报告键盘占用区域时收缩表单。
 import QtQuick
+import QtQml.Models
 
 QtObject {
+    id: avoidance
     property Item target
     property bool enabled: true
     property real minimumVisibleHeight: 160
+    // mapFromItem 本身不提供几何变化通知；监听祖先位置，窗口缩放或换栏后重新映射键盘。
+    property int geometryRevision: 0
+    property var trackedItems: {
+        const items = []
+        let item = target
+        while (item) {
+            items.push(item)
+            item = item.parent
+        }
+        return items
+    }
+    property Instantiator geometryWatchers: Instantiator {
+        model: avoidance.trackedItems
+        delegate: Connections {
+            required property var modelData
+            target: modelData
+            function onXChanged() { avoidance.geometryRevision++ }
+            function onYChanged() { avoidance.geometryRevision++ }
+            function onWidthChanged() { avoidance.geometryRevision++ }
+            function onHeightChanged() { avoidance.geometryRevision++ }
+        }
+    }
     property rect bounds: {
+        const revision = geometryRevision
         if (!target || !Qt.inputMethod.visible)
             return Qt.rect(0, 0, 0, 0)
         const windowBounds = Qt.inputMethod.keyboardRectangle

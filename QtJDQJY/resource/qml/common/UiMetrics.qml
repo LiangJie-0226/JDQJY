@@ -14,6 +14,15 @@ QtObject {
     readonly property int titleSize: touch ? 18 : 15
     readonly property int captionSize: touch ? 14 : 12
     readonly property int gap: touch ? 12 : 8
+    // 使用 Qt 逻辑尺寸，Windows DPI 缩放和 Linux 工作区共用同一判断。
+    function compactViewport(viewWidth, viewHeight) {
+        return viewWidth < bodySize * 80 || viewHeight < controlHeight * 10 + gap * 12
+    }
+    function canSplit(viewWidth, viewHeight) {
+        // 列表与表单都保留可读宽度，不能只依据屏幕物理分辨率分栏。
+        return viewWidth >= bodySize * 80 + gap * 3
+            && viewHeight >= controlHeight * 6 + gap * 5
+    }
     property SystemPalette colors: SystemPalette { colorGroup: SystemPalette.Active }
     readonly property bool dark: colors.window.r < 0.5
     readonly property color canvas: dark ? "#08111f" : colors.window

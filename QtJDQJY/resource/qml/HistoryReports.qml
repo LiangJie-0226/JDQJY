@@ -183,7 +183,7 @@ Rectangle {
     Popup {
         id: batchRetryPopup
         objectName: "batchRetryPopup"
-        readonly property bool compact: page.touchMode && page.height <= 650
+        readonly property bool compact: metrics.compactViewport(page.width, page.height)
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true

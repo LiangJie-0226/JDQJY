@@ -10,8 +10,10 @@ Rectangle {
     property bool homeOpen: true
     readonly property bool workbenchOverviewOpen: !homeOpen && currentPage === 0
     readonly property bool framed: homeOpen || workbenchOverviewOpen
-    readonly property bool compactWorkbench: workbenchOverviewOpen && touchMode && width >= 900 && height <= 650
-    readonly property int outerMargin: compactWorkbench ? 8 : !framed ? 0 : width < 760 || height < 540 ? 8 : width < 1200 ? 14 : 22
+    // 小屏是否紧凑取决于可用尺寸，鼠标和触摸操作使用同一布局规则。
+    readonly property bool compactScreen: metrics.compactViewport(width, height)
+    readonly property bool compactWorkbench: workbenchOverviewOpen && compactScreen
+    readonly property int outerMargin: !framed ? 0 : compactScreen ? 8 : width < 1200 ? 14 : 22
     UiMetrics { id: metrics; touch: shell.touchMode }
     color: metrics.canvas
 
@@ -38,7 +40,7 @@ Rectangle {
             id: header
             objectName: "mainHeader"
             Layout.fillWidth: true
-            Layout.preferredHeight: shell.compactWorkbench ? 56 : shell.touchMode ? 68 : 50
+            Layout.preferredHeight: shell.compactScreen ? (shell.touchMode ? 56 : 46) : shell.touchMode ? 68 : 50
             touchMode: shell.touchMode
             currentPage: shell.currentPage
             homeOpen: shell.homeOpen

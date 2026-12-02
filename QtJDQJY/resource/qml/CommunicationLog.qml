@@ -130,7 +130,7 @@ Rectangle {
             currentIndex: tabs.currentIndex
             GridLayout {
                 id: packetPane
-                readonly property bool split: width >= (page.touchMode ? 980 : 790) && keyboard.inset === 0
+                readonly property bool split: metrics.canSplit(width, height) && keyboard.inset === 0
                 columns: split ? 2 : 1
                 columnSpacing: metrics.gap
                 rowSpacing: 4

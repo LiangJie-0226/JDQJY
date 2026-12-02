@@ -19,8 +19,9 @@ Rectangle {
         }
         return null
     }
-    readonly property bool compact: touchMode && height <= 650
-    readonly property bool splitView: width >= (touchMode ? 900 : 920) && !Qt.inputMethod.visible
+    readonly property bool compact: metrics.compactViewport(width, height)
+    // 缩放窗口或打开软键盘时重新判断，不让编辑表单挤入过窄的侧栏。
+    readonly property bool splitView: metrics.canSplit(workspace.width, workspace.height) && !Qt.inputMethod.visible
     readonly property Item editorItem: inlineEditor.item
     readonly property Item previewItem: previewLoader.item
     property int currentSection: 0
@@ -78,7 +79,7 @@ Rectangle {
 
     component Action: IndustrialButton {
         touchMode: page.touchMode
-        implicitHeight: page.compact ? 44 : metrics.controlHeight
+        implicitHeight: page.compact && page.touchMode ? 44 : metrics.controlHeight
         Layout.minimumHeight: implicitHeight
         font.pixelSize: metrics.bodySize
     }
@@ -86,7 +87,7 @@ Rectangle {
         touchMode: page.touchMode
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        Layout.preferredHeight: page.compact ? 44 : metrics.controlHeight
+        Layout.preferredHeight: page.compact && page.touchMode ? 44 : metrics.controlHeight
         onActivated: page.searchRequested()
     }
     component TextLine: Label {

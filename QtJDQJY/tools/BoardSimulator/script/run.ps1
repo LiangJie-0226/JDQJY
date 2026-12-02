@@ -1,7 +1,8 @@
 ﻿# ============================================================
 # run.ps1 — 启动 BoardSimulator（下位机板卡模拟器）
 #
-# 只负责运行：不构建、不打包。请先用 Qt Creator 打开 BoardSimulator.pro 构建一次。
+# 作者 Liangjie，日期 2026-12-02
+# 默认先增量编译再运行，无需预先在 Qt Creator 中构建。
 #
 # 用法：
 #   .\run.ps1                         模拟 1~8 号全部板卡，连接 127.0.0.1:6000
@@ -14,15 +15,14 @@
 # 先启动上位机（RelayTesterHost）并登录，再运行本脚本；模拟器会打开自己的控制台窗口，
 # 在那个窗口里输入 help 查看控制命令。
 #
-# 程序位置：不指定 -ExePath 时，在下列目录里找最新的 BoardSimulator.exe
-#   tools\BoardSimulator\build\…     Qt Creator 的构建目录（release 构建在 release\，debug 在 debug\）
-#   build\…                          命令行构建的输出位置
+# 程序位置：默认在 tools\BoardSimulator\build\script-release 内构建。
+# 指定 -ExePath 时仅运行该文件，不重新编译。
 #
 # 可选参数：
 #   -ExePath            直接指定 BoardSimulator.exe
 #   -QtRoot             Qt 版本目录（如 C:\Qt\6.12.1）。exe 旁边没有 Qt 运行库时，
 #                       为本次启动把 Qt 和 MinGW 的 bin 加进 PATH；不指定时自动探测
-#   -Boards  -Port  -Host  -SimulatorArguments   见上
+#   -Boards  -Port  -HostAddress  -SimulatorArguments   见上
 # ============================================================
 param(
     [string]$Boards = '8',
@@ -36,38 +36,20 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# 本脚本位于 <工程>\tools\BoardSimulator\script，工程根目录上溯三级。
-$projectRoot = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
-
 # ---- 找到模拟器程序 --------------------------------------------------------
 $executable = $ExePath
+$buildSimulator = -not $ExePath
+$simulatorRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$buildDirectory = Join-Path $simulatorRoot 'build\script-release'
 if (-not $executable) {
-    # 常见构建位置：Qt Creator 的构建目录（tools\BoardSimulator\build，由 .pro.user 中的 shadowDir 决定）
-    # 和命令行构建的输出位置（build）。qmake 默认布局下 release 构建在 release\ 子目录、debug 在 debug\。
-    $candidates = @()
-    $searchFolders = @(
-        (Join-Path $PSScriptRoot '..\build'),
-        (Join-Path $projectRoot 'build'),
-        (Join-Path $projectRoot 'tools\build')
-    )
-    foreach ($folder in $searchFolders) {
-        if (Test-Path $folder) {
-            $candidates += Get-ChildItem -Path $folder -Recurse -Filter 'BoardSimulator.exe' -File -ErrorAction SilentlyContinue
-        }
-    }
-    $newest = $candidates | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if (-not $newest) {
-        throw '未找到 BoardSimulator.exe。请先用 Qt Creator 打开 BoardSimulator.pro 构建一次，或用 -ExePath 指定程序位置。'
-    }
-    $executable = $newest.FullName
+    $executable = Join-Path $buildDirectory 'release\BoardSimulator.exe'
 }
-if (-not (Test-Path $executable)) { throw "指定的模拟器程序不存在：$executable" }
-$executable = (Resolve-Path $executable).Path
+if (-not $buildSimulator -and -not (Test-Path $executable)) { throw "指定的模拟器程序不存在：$executable" }
 $exeDirectory = Split-Path $executable -Parent
 
 # ---- 运行库搜索路径 --------------------------------------------------------
 # exe 旁边没有 Qt 运行库时（Qt Creator 或构建脚本直接构建的情况），只对本次启动补上 PATH。
-if (-not (Test-Path (Join-Path $exeDirectory 'Qt6Core.dll'))) {
+if ($buildSimulator -or -not (Test-Path (Join-Path $exeDirectory 'Qt6Core.dll'))) {
     if (-not $QtRoot) {
         $kits = @()
         foreach ($base in @('D:\Application\Qt', 'C:\Qt')) {
@@ -77,7 +59,7 @@ if (-not (Test-Path (Join-Path $exeDirectory 'Qt6Core.dll'))) {
             }
         }
         $kit = $kits |
-            Sort-Object { try { [version]$_.Name } catch { [version]'0.0' } } -Descending |
+            Sort-Object @{Expression={ $_.Name -eq '6.10.2' };Descending=$true}, @{Expression={ try { [version]$_.Name } catch { [version]'0.0' } };Descending=$true} |
             Select-Object -First 1
         if (-not $kit) { throw 'exe 旁边没有 Qt 运行库，且未找到 Qt MinGW 套件，请用 -QtRoot 指定' }
         $QtRoot = $kit.FullName
@@ -106,6 +88,27 @@ if (-not (Test-Path (Join-Path $exeDirectory 'Qt6Core.dll'))) {
     }
     $env:PATH = "$qtBin;$mingwBin;" + $env:PATH
 }
+
+if ($buildSimulator) {
+    $qmake = Join-Path $qtBin 'qmake.exe'
+    if (-not $mingwBin) { throw '未找到 MinGW 编译工具，请安装对应的 Qt MinGW 工具链。' }
+    $make = Join-Path $mingwBin 'mingw32-make.exe'
+    if (-not (Test-Path $qmake)) { throw "未找到 qmake：$qmake" }
+    if (-not $mingwBin -or -not (Test-Path $make)) { throw '未找到 MinGW 编译工具，请安装对应的 Qt MinGW 工具链。' }
+    New-Item -ItemType Directory -Force -Path $buildDirectory | Out-Null
+    Push-Location -LiteralPath $buildDirectory
+    try {
+        Write-Host '增量编译 BoardSimulator...'
+        & $qmake (Join-Path $simulatorRoot 'BoardSimulator.pro') 'CONFIG+=release' 'CONFIG-=debug'
+        if ($LASTEXITCODE -ne 0) { throw '模拟器 qmake 失败，未启动程序。' }
+        & $make -j2
+        if ($LASTEXITCODE -ne 0) { throw '模拟器编译失败，未启动程序。' }
+    } finally {
+        Pop-Location
+    }
+}
+if (-not (Test-Path $executable)) { throw "未生成模拟器：$executable" }
+$executable = (Resolve-Path $executable).Path
 
 # ---- 组装参数并启动 --------------------------------------------------------
 $simulatorArgs = @('--boards', $Boards)

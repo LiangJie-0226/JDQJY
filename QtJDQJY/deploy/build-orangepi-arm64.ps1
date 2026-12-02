@@ -43,6 +43,15 @@ $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
 $outputRoot = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $runOutput = Join-Path $outputRoot ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
 $null = New-Item -ItemType Directory -Path $runOutput
+# XFCE 桌面使用 PNG 图标；在 Windows 打包侧转换，板端无需安装图像转换工具。
+Add-Type -AssemblyName System.Drawing
+$appIcon = [Drawing.Icon]::new((Join-Path $projectRoot 'resource\icons\app.ico'), 256, 256)
+try {
+    $iconBitmap = $appIcon.ToBitmap()
+    try {
+        $iconBitmap.Save((Join-Path $runOutput 'app.png'), [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $iconBitmap.Dispose() }
+} finally { $appIcon.Dispose() }
 $containerName = 'relaytester-jammy-build-' + [guid]::NewGuid().ToString('N').Substring(0,8)
 $containerCreated = $false
 $containerScript = @'
@@ -68,6 +77,7 @@ try {
     foreach ($entry in @('src', 'resource', 'data', 'config', 'tools', 'RelayTesterHost.pro')) {
         Invoke-Docker cp (Join-Path $projectRoot $entry) "${containerName}:/work/project/"
     }
+    Invoke-Docker cp (Join-Path $runOutput 'app.png') "${containerName}:/work/project/resource/icons/app.png"
     Invoke-Docker cp $scriptPath "${containerName}:/work/build-in-container.sh"
     Write-Host "开始编译与打包；输出目录：$runOutput"
     $previousEncoding = [Console]::OutputEncoding
@@ -85,3 +95,4 @@ try {
 Write-Host "发布包：$runOutput"
 Get-ChildItem -LiteralPath $runOutput -Filter '*.tar.gz' | Select-Object FullName,Length
 Write-Host '在香橙派 XFCE 桌面终端解压后执行：bash RelayTesterHost/run.sh'
+Write-Host '创建桌面图标：以桌面用户执行 bash RelayTesterHost/install-desktop.sh（不要加 sudo）。'

@@ -25,6 +25,7 @@ cd "$build"
 make -j"${JOBS:-2}"
 file "$build/RelayTesterHost" | grep -q 'ARM aarch64' || { echo '产物并非 ARM64，停止打包。' >&2; exit 1; }
 cp "$build/RelayTesterHost" "$payload/"
+cp "$project/resource/icons/app.png" "$payload/app.png"
 # 使用仓库模板，避免把调试机的串口、绝对路径或数据库混入发布包。
 cp "$project/config/settings.ini" "$payload/config/"
 cp -a "$project/data/testcases/." "$payload/data/testcases/"
@@ -58,6 +59,45 @@ export QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-software}"
 exec "$app_dir/RelayTesterHost" "$@"
 EOF
 chmod +x "$payload/run.sh"
+cat > "$payload/install-desktop.sh" <<'EOF'
+#!/usr/bin/env bash
+# 作者 Liangjie，日期 2026-12-02
+# 在板端确定解压路径和桌面目录，避免把构建机路径写入快捷方式。
+set -euo pipefail
+if [[ $EUID == 0 ]]; then
+    echo '请使用桌面登录用户执行，不要使用 root 或 sudo。' >&2
+    exit 1
+fi
+app_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+desktop_dir=$(xdg-user-dir DESKTOP 2>/dev/null || printf '%s/Desktop' "$HOME")
+if [[ -z "$desktop_dir" || "$desktop_dir" == "$HOME" ]]; then
+    echo '未配置桌面目录，请先登录 XFCE 桌面。' >&2
+    exit 1
+fi
+mkdir -p "$desktop_dir"
+# Desktop Entry 的普通字段与 Exec 字段有不同的转义规则。
+desktop_escape() { sed 's/\\/\\\\/g; s/\t/\\t/g; s/\r/\\r/g'; }
+exec_path=$(printf '%s' "$app_dir/run.sh" | sed 's/\\/\\\\\\\\/g; s/"/\\\\"/g; s/`/\\\\`/g; s/\$/\\\\$/g; s/%/%%/g')
+icon_path=$(printf '%s' "$app_dir/app.png" | desktop_escape)
+launcher="$desktop_dir/RelayTesterHost.desktop"
+cat > "$launcher" <<DESKTOP
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=RelayTesterHost
+Name[zh_CN]=继电器校验仪
+Exec=/bin/bash "$exec_path"
+Icon=$icon_path
+Terminal=false
+Categories=Utility;
+DESKTOP
+chmod +x "$launcher"
+if command -v gio >/dev/null 2>&1; then
+    gio set "$launcher" metadata::trusted true 2>/dev/null || true
+fi
+printf '桌面图标已创建：%s\n如出现安全提示，请选择“允许启动”。应用目录移动后需重新执行本脚本。\n' "$launcher"
+EOF
+chmod +x "$payload/install-desktop.sh"
 # 保存依赖检查结果；系统图形驱动和 glibc 由目标系统提供，不从其他系统混拷。
 dependencies_ok=true
 while IFS= read -r -d '' binary; do

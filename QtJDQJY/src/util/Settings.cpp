@@ -22,6 +22,32 @@
 #include <memory>
 
 namespace {
+bool portablePathKey(const QString &key)
+{
+    return key == QStringLiteral("dbPath") || key == QStringLiteral("archive/directory")
+        || key == QStringLiteral("archive/backupDirectory")
+        || key == QStringLiteral("system_config/report_output_dir")
+        || key == QStringLiteral("system_config/testcase_template_dir");
+}
+
+QVariant portableStoredValue(const QString &key, const QVariant &value)
+{
+    // 数据库及归档固定随当前程序目录部署，不再接受旧安装位置重定向。
+    if (key == QStringLiteral("dbPath")) return QStringLiteral("data/relay.db");
+    if (key == QStringLiteral("archive/directory")) return QStringLiteral("data/archive");
+    if (key == QStringLiteral("archive/backupDirectory")) return QStringLiteral("data/archive-backup");
+    if (!portablePathKey(key) || value.toString().trimmed().isEmpty())
+        return value;
+    const QDir app(QCoreApplication::applicationDirPath());
+    const QString path = QDir::cleanPath(QDir::fromNativeSeparators(value.toString().trimmed()));
+    if (!QDir::isAbsolutePath(path))
+        return path;
+    const QString relative = app.relativeFilePath(path);
+    // 自定义外部数据盘路径仍保留，只有程序目录内的路径改为便携形式。
+    return relative != QStringLiteral("..") && !relative.startsWith(QStringLiteral("../"))
+        && !QDir::isAbsolutePath(relative) ? QVariant(relative) : QVariant(path);
+}
+
 /**
  * @brief 配置文件路径，默认 <exe>/config/settings.ini。
  *
@@ -54,6 +80,20 @@ Settings::Settings()
 {
     // 首次运行时配置目录可能不存在，提前创建避免 QSettings 写入失败
     QDir().mkpath(QFileInfo(m_settings.fileName()).absolutePath());
+    const QVariantMap pathDefaults{
+        {QStringLiteral("dbPath"), QStringLiteral("data/relay.db")},
+        {QStringLiteral("archive/directory"), QStringLiteral("data/archive")},
+        {QStringLiteral("archive/backupDirectory"), QStringLiteral("data/archive-backup")},
+        {QStringLiteral("system_config/report_output_dir"), QStringLiteral("reports")},
+        {QStringLiteral("system_config/testcase_template_dir"), QStringLiteral("data/templates")}
+    };
+    for (auto it = pathDefaults.cbegin(); it != pathDefaults.cend(); ++it) {
+        const QVariant existing = m_settings.value(it.key());
+        setValue(it.key(), existing.toString().trimmed().isEmpty() ? it.value() : existing);
+    }
+    // 模拟电源仅供本次联调显式启用，重启后恢复为不勾选。
+    m_settings.setValue("power_supply/simulationEnabled", false);
+    m_settings.sync();
     // 保留原卡槽1的实际串口，避免设置页以COM9缺省值覆盖已有接线配置。
     if (!m_settings.contains("power_supply/portName")
         && m_settings.contains("power_supply/slot1/portName"))
@@ -62,9 +102,9 @@ Settings::Settings()
     if (m_settings.value("archive/policyVersion",0).toInt()<1) {
         const QDir data(QFileInfo(dbPath()).absolutePath());
         if(m_settings.value("archive/directory").toString().trimmed().isEmpty())
-            m_settings.setValue("archive/directory",data.filePath("archive"));
+            setValue("archive/directory",data.filePath("archive"));
         if(m_settings.value("archive/backupDirectory").toString().trimmed().isEmpty())
-            m_settings.setValue("archive/backupDirectory",data.filePath("archive-backup"));
+            setValue("archive/backupDirectory",data.filePath("archive-backup"));
         m_settings.setValue("archive/enabled",true);
         m_settings.setValue("archive/policyVersion",1);
         m_settings.sync();
@@ -82,7 +122,11 @@ QVariant Settings::value(const QString &key, const QVariant &defaultValue) const
     const QVariant stored = m_settings.value(key, defaultValue);
     /* INI 里写成 @Invalid() 的键（无效写入）不会触发 QSettings 的默认值回退，会被读成 0 或 false；
        测试或异常退出可能留下这种值，这里一律按“未设置”处理，让默认值重新生效。 */
-    return stored.isValid() ? stored : defaultValue;
+    const QVariant result = portableStoredValue(key, stored.isValid() ? stored : defaultValue);
+    if (portablePathKey(key) && !result.toString().trimmed().isEmpty())
+        return QDir::cleanPath(QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(
+            QDir::fromNativeSeparators(result.toString().trimmed())));
+    return result;
 }
 
 /**
@@ -92,7 +136,7 @@ QVariant Settings::value(const QString &key, const QVariant &defaultValue) const
  */
 void Settings::setValue(const QString &key, const QVariant &value)
 {
-    m_settings.setValue(key, value);
+    m_settings.setValue(key, portableStoredValue(key, value));
 }
 
 void Settings::remove(const QString &key)
@@ -101,16 +145,12 @@ void Settings::remove(const QString &key)
 }
 
 /**
- * @brief 获取数据库文件完整路径（可经 settings.ini 中的 dbPath 重定向）。
+ * @brief 获取当前程序目录下固定的数据库路径。
  * @return 数据库文件绝对路径。
  */
 QString Settings::dbPath() const
 {
-    // 默认：<exe 目录>/data/relay.db
-    // 运维人员可通过 settings.ini 中的 dbPath 键重定向到其他位置（如网络驱动器）
-    const QString defaultPath =
-        QCoreApplication::applicationDirPath() + "/data/relay.db";
-    return value("dbPath", defaultPath).toString();
+    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("data/relay.db"));
 }
 
 /**
@@ -119,7 +159,8 @@ QString Settings::dbPath() const
  */
 void Settings::setDbPath(const QString &path)
 {
-    setValue("dbPath", path);
+    Q_UNUSED(path);
+    setValue("dbPath", QStringLiteral("data/relay.db"));
 }
 
 /**
@@ -138,7 +179,7 @@ void Settings::syncSystemConfigFromDb()
         const QString dbKey = meta.key.section('/', 1);
         if (meta.storage == SettingStorage::Db) {
             if (configs.contains(dbKey))
-                m_settings.setValue(meta.key, configs.value(dbKey));
+                setValue(meta.key, configs.value(dbKey));
             continue;
         }
         // INI 已有值优先；旧版主题和报告路径仅在缺失时迁移，避免启动覆盖手工配置。
@@ -146,7 +187,7 @@ void Settings::syncSystemConfigFromDb()
             continue;
         const bool legacyDbSetting = meta.key == QStringLiteral("system_config/theme")
             || meta.key == QStringLiteral("system_config/report_output_dir");
-        m_settings.setValue(meta.key, legacyDbSetting && configs.contains(dbKey)
+        setValue(meta.key, legacyDbSetting && configs.contains(dbKey)
             ? QVariant(configs.value(dbKey)) : meta.defaultValue);
     }
     m_settings.sync();
@@ -235,7 +276,7 @@ bool Settings::saveChanges(const QVariantMap &edits, QString *error)
             }
         }
     }
-    for(auto it=normalized.cbegin();it!=normalized.cend();++it) m_settings.setValue(it.key(),it.value());
+    for(auto it=normalized.cbegin();it!=normalized.cend();++it) setValue(it.key(),it.value());
     m_settings.sync();
     if(m_settings.status()!=QSettings::NoError) {
         restoreIni();

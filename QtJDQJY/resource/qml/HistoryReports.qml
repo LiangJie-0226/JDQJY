@@ -113,7 +113,7 @@ Rectangle {
                                     ReportAction {
                                         visible: !page.batchMode
                                         text: "整批重新试验"
-                                        icon.source: "../icons/tab-task.svg"
+                                        icon.source: "../icons/action-reset.svg"
                                         enabled: page.operationsAllowed && !page.archiveBusy && !row.reportData.archived
                                         onClicked: page.batchRetryRequested(row.reportData.id)
                                     }
@@ -259,7 +259,7 @@ Rectangle {
                 IndustrialButton {
                     touchMode: page.touchMode
                     text: "取消"
-                    icon.source: "../icons/action-delete.svg"
+                    icon.source: dismissIcon
                     onClicked: batchRetryPopup.close()
                 }
                 IndustrialButton {
@@ -357,7 +357,7 @@ Rectangle {
                     }
                 }
             }
-            ReportAction { text: "关闭"; onClicked: archivePopup.close() }
+            ReportAction { text: "关闭"; icon.source: dismissIcon; onClicked: archivePopup.close() }
         }
     }
 
@@ -442,7 +442,7 @@ Rectangle {
     ActionDialog {
         id: confirmArchive
         implicitHeight: topPadding + bottomPadding + header.implicitHeight
-                        + footer.implicitHeight + 2 * spacing + contentItem.contentHeight
+                        + footer.implicitHeight + 2 * spacing + archiveMessage.contentHeight
         touchMode: page.touchMode
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -452,6 +452,7 @@ Rectangle {
         confirmText: "归档"
         onAccepted: page.batchArchiveConfirmed(page.archivePreviewId)
         contentItem: Label {
+            id: archiveMessage
             width: confirmArchive.availableWidth
             text: "归档文件： " + page.archivePreviewFile + "\n备份文件： " + page.archivePreviewBackup
                   + "\n\n归档后仍可查看报告，不能续跑或复测。"
@@ -499,16 +500,20 @@ Rectangle {
                 objectName: "reportFilterToggle"
                 touchMode: page.touchMode
                 text: checked ? "收起查询" : "展开查询"
+                icon.source: page.outlineIcon(checked ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6")
                 checkable: true
             }
 
             ScrollView {
                 id: filterScroll
+                onHeightChanged: Qt.callLater(page.revealFilter)
+                onContentHeightChanged: Qt.callLater(page.revealFilter)
                 objectName: "reportFilters"
                 visible: filterToggle.checked
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.preferredHeight: Math.min(contentHeight, Math.max(100, page.height * 0.40))
+                Layout.preferredHeight: Math.min(contentHeight,
+                    Math.max(metrics.controlHeight, (page.height - keyboard.inset) * 0.40))
                 contentWidth: availableWidth
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -523,7 +528,7 @@ Rectangle {
                         font.bold: true
                     }
 
-                    // 按可用宽度排成 1～3 列：窄面板（如 1024×600 触摸屏）下“查询”不必滚动就能看到。
+                    // 筛选字段随宽度重排，操作按钮固定在滚动区外。
                     GridLayout {
                         id: filterGrid
                         Layout.fillWidth: true
@@ -597,24 +602,25 @@ Rectangle {
                                 onTextEdited: page.toFilter = text
                             }
                         }
-                        RowLayout {
-                            Layout.columnSpan: filterGrid.columns
-                            Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignRight
-                            spacing: metrics.gap
-                            ReportAction {
-                                primary: true
-                                text: "查询"
-                                icon.source: page.outlineIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
-                                onClicked: { Qt.inputMethod.hide(); page.searchRequested() }
-                            }
-                            ReportAction {
-                                text: "重置"
-                                icon.source: page.outlineIcon("M4 5v6h6M4 11a8 8 0 1 1 2 7")
-                                onClicked: { Qt.inputMethod.hide(); page.resetRequested() }
-                            }
-                        }
                     }
+                }
+            }
+
+            RowLayout {
+                visible: filterToggle.checked
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignRight
+                spacing: metrics.gap
+                ReportAction {
+                    primary: true
+                    text: "查询"
+                    icon.source: page.outlineIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
+                    onClicked: { Qt.inputMethod.hide(); page.searchRequested() }
+                }
+                ReportAction {
+                    text: "重置"
+                    icon.source: page.outlineIcon("M4 5v6h6M4 11a8 8 0 1 1 2 7")
+                    onClicked: { Qt.inputMethod.hide(); page.resetRequested() }
                 }
             }
 
@@ -704,7 +710,9 @@ Rectangle {
                                     spacing: metrics.gap
                                     GridLayout {
                                         Layout.fillWidth: true
-                                        columns: batchCell.width >= 1050 ? 4 : 2
+                                        id: batchHeader
+                                        readonly property bool compact: batchCell.width < (page.touchMode ? 1120 : 1050)
+                                        columns: compact ? 2 : 4
                                         columnSpacing: metrics.gap
                                         rowSpacing: metrics.gap
 
@@ -736,17 +744,23 @@ Rectangle {
                                         }
                                         Label {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            Layout.columnSpan: batchHeader.compact ? 2 : 1
                                             text: (batchCell.modelData.started || "—")
                                                   + (batchCell.modelData.finished ? "  →  " + batchCell.modelData.finished : "")
                                             wrapMode: Text.Wrap
                                             color: metrics.secondaryText
                                             font.pixelSize: metrics.captionSize
                                         }
-                                        RowLayout {
+                                        GridLayout {
                                             Layout.alignment: Qt.AlignRight
+                                            Layout.columnSpan: batchHeader.compact ? 2 : 1
+                                            columns: batchCell.width < (page.touchMode ? 520 : 430) ? 2 : 4
+                                            columnSpacing: metrics.controlSpacing
+                                            rowSpacing: metrics.controlSpacing
                                             ReportAction {
                                                 objectName: "expandBatchButton"
-                                                text: page.expandedBatches[batchCell.modelData.id] ? "收起工位" : "展开工位"
+                                                text: page.expandedBatches[batchCell.modelData.id] ? "收起" : "展开"
                                                 icon.source: "../icons/action-view.svg"
                                                 onClicked: {
                                                     const expanded = Object.assign({}, page.expandedBatches)
@@ -756,8 +770,8 @@ Rectangle {
                                             }
                                             ReportAction {
                                                 text: batchCell.modelData.caseName && batchCell.modelData.caseName.includes("老化")
-                                                      ? "继续试验" : "整批重新试验"
-                                                icon.source: "../icons/tab-task.svg"
+                                                      ? "续试" : "整批重试"
+                                                icon.source: text === "续试" ? "../icons/action-start.svg" : "../icons/action-reset.svg"
                                                 enabled: page.operationsAllowed && !page.archiveBusy && !batchCell.modelData.archived && batchCell.modelData.pending === 0
                                                 onClicked: page.batchRetryRequested(batchCell.modelData.representativeId)
                                             }

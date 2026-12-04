@@ -41,6 +41,7 @@ ColumnLayout {
         IndustrialCheckBox {
             touchMode: field.touchMode
             text: "启用"
+            Accessible.name: field.definition.label
             checked: Boolean(field.currentValue)
             onToggled: field.valueEdited(checked)
         }
@@ -90,6 +91,7 @@ ColumnLayout {
                 Layout.minimumHeight: metrics.controlHeight
                 touchMode: field.touchMode
                 text: "浏览"
+                icon.source: folderIcon
                 onClicked: field.browseRequested()
             }
         }

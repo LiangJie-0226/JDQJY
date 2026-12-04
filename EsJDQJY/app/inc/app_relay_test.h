@@ -61,7 +61,8 @@ typedef enum
     APP_RELAY_UNIT_UA = 2,        /**< 微安，适用于实测恒流或线圈电流。 */
     APP_RELAY_UNIT_MILLIOHM = 3,  /**< 毫欧，适用于线圈和触点电阻。 */
     APP_RELAY_UNIT_MW = 4,        /**< 毫瓦，适用于线圈功率。 */
-    APP_RELAY_UNIT_US = 5         /**< 微秒，适用于比较器边沿时间指标。 */
+    APP_RELAY_UNIT_US = 5,        /**< 微秒，适用于比较器边沿时间指标。 */
+    APP_RELAY_UNIT_MICROOHM = 6   /**< 微欧，保留接触电阻计算精度；旧毫欧编码不变。 */
 } app_relay_test_unit_t;
 
 /**

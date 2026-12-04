@@ -31,6 +31,8 @@ public:
      */
     User login(const QString &username, const QString &password);
 
+    bool restoreSession();
+
     /** @brief 注销当前用户并发射 loggedOut（未登录时为空操作）。 */
     void logout();
 

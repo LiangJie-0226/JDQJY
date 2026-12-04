@@ -12,13 +12,16 @@ Rectangle {
     property string heartbeatState: "lost"
     property string heartbeatText: "心跳未建立"
     property var selectedFrame: null
+    // 键盘压缩可用高度时，优先保留发送区，收起只读内容。
+    readonly property bool compactInput: visible && input.activeFocus && keyboard.inset > 0
+        && height - keyboard.inset < metrics.navigationHeight + 4 * metrics.controlHeight + 5 * metrics.gap
     signal clearRequested()
     signal sendRequested(int slot, string text)
     UiMetrics { id: metrics; touch: page.touchMode }
     KeyboardAvoidance {
         id: keyboard
         target: page
-        enabled: input.activeFocus
+        enabled: page.visible && input.activeFocus
     }
     color: metrics.surface
 
@@ -105,7 +108,9 @@ Rectangle {
         anchors.margins: metrics.gap
         anchors.bottomMargin: metrics.gap + keyboard.inset
         spacing: page.height < 560 ? 6 : metrics.gap
+        clip: true
         RowLayout {
+            visible: !page.compactInput
             Layout.fillWidth: true
             Label {
                 Layout.fillWidth: true
@@ -113,16 +118,22 @@ Rectangle {
                 color: page.heartbeatState === "lost" ? metrics.secondaryText : metrics.success
                 elide: Text.ElideRight
             }
-            IndustrialButton { touchMode: page.touchMode; text: "协议说明"; onClicked: help.open() }
+            IndustrialButton {
+                touchMode: page.touchMode
+                text: "协议说明"
+                icon.source: "../icons/nav-about.svg"
+                onClicked: help.open()
+            }
         }
         TabBar {
             background: Item {}
             id: tabs
+            visible: !page.compactInput
             Layout.fillWidth: true
             Layout.preferredHeight: metrics.navigationHeight
             onCurrentIndexChanged: Qt.callLater(page.followLatest)
-            IndustrialTab { touchMode: page.touchMode; text: "协议报文" }
-            IndustrialTab { touchMode: page.touchMode; text: "连接日志" }
+            IndustrialTab { touchMode: page.touchMode; text: "协议报文"; icon.source: "../icons/tab-task.svg"; onClicked: tabs.setCurrentIndex(0) }
+            IndustrialTab { touchMode: page.touchMode; text: "连接日志"; icon.source: "../icons/tab-report.svg"; onClicked: tabs.setCurrentIndex(1) }
         }
         StackLayout {
             Layout.fillWidth: true
@@ -138,10 +149,11 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
+                    visible: !page.compactInput
                     Layout.preferredWidth: packetPane.split ? packetPane.width * 0.61 : -1
                     spacing: 4
                     IndustrialPanel {
-                        visible: page.height >= 560
+                        verticalPadding: Math.max(2, metrics.gap / 2)
                         Layout.fillWidth: true
                         touchMode: page.touchMode
                         PacketColumns {
@@ -205,6 +217,7 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumHeight: metrics.controlHeight
+                        visible: !page.compactInput
                         Layout.maximumHeight: packetPane.split ? Infinity : 150
                         touchMode: page.touchMode
                         heading: height >= metrics.controlHeight * 1.5 ? "报文详情（只读）" : ""
@@ -232,7 +245,8 @@ Rectangle {
                     }
                     Item {
                         id: composer
-                        readonly property bool compact: width < 540
+                        readonly property bool compact: width < station.implicitWidth + send.implicitWidth
+                            + 2 * metrics.gap + metrics.controlHeight * 3
                         Layout.fillWidth: true
                         implicitHeight: metrics.controlHeight * (compact ? 2 : 1) + (compact ? metrics.gap : 0)
                         IndustrialComboBox {
@@ -261,6 +275,7 @@ Rectangle {
                             touchMode: page.touchMode
                             primary: true
                             text: "发送"
+                            icon.source: "../icons/home-arrow.svg"
                             anchors.right: parent.right
                             y: input.y
                             enabled: page.operationsAllowed && input.text.trim().length > 0
@@ -286,6 +301,7 @@ Rectangle {
             }
         }
         RowLayout {
+            visible: !page.compactInput
             Layout.fillWidth: true
             IndustrialButton {
                 touchMode: page.touchMode
@@ -294,12 +310,11 @@ Rectangle {
                 enabled: page.operationsAllowed
                 onClicked: page.clearRequested()
             }
-            IndustrialButton {
+            IndustrialCheckBox {
                 id: follow
                 objectName: "followProtocolLog"
                 touchMode: page.touchMode
                 checked: true
-                checkable: true
                 text: "跟随最新"
                 onToggled: Qt.callLater(page.followLatest)
             }

@@ -133,7 +133,13 @@ Rectangle {
             id: account
             touchMode: header.touchMode
             text: header.loggedIn ? header.accountName : "登录"
+            readonly property bool compactAccount: accountText.advanceWidth + 2 * metrics.controlPadding
+                + metrics.controlIconSize + metrics.controlSpacing > header.width * 0.27
+            display: compactAccount ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
             Accessible.name: text + "，账户与显示设置"
+            ToolTip.visible: compactAccount && hovered
+            ToolTip.text: text
+            TextMetrics { id: accountText; font: account.font; text: account.text }
             icon.source: "../icons/nav-users.svg"
             onClicked: {
                 if (header.loggedIn) accountMenu.open()
@@ -141,7 +147,7 @@ Rectangle {
             }
             Menu {
                 id: accountMenu
-                popupType: Popup.Window
+                popupType: Popup.Item
                 x: account.width - width
                 y: account.height
                 width: 206
@@ -192,13 +198,14 @@ Rectangle {
     ActionDialog {
         id: logoutDialog
         touchMode: header.touchMode
-        popupType: Popup.Window
+        popupType: Popup.Item
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
         width: Math.min(360, parent.width - 24)
         title: "退出登录"
         confirmText: "退出登录"
+        confirmIcon: "../icons/logout.svg"
         contentItem: Label { text: "确定要退出当前登录吗？"; wrapMode: Text.Wrap }
         onAccepted: header.logoutConfirmed()
     }
@@ -207,7 +214,7 @@ Rectangle {
         // 自动化测试按这个名字找到确认框，验证关窗/退出登录前的拦截。
         objectName: "busyConfirmDialog"
         touchMode: header.touchMode
-        popupType: Popup.Window
+        popupType: Popup.Item
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true

@@ -16,7 +16,7 @@ RUN set -eux; \
  curl -fL --retry 5 https://download.qt.io/archive/qt/6.10/6.10.2/single/qt-everywhere-src-6.10.2.tar.xz -o /opt/qt.tar.xz; \
  python3 -m tarfile -e /opt/qt.tar.xz /opt; \
  mv /opt/qt-everywhere-src-6.10.2 /opt/qt-source; \
- /opt/qt-source/configure -prefix /opt/qt-arm64 -release -shared -opensource -confirm-license -nomake examples -nomake tests -submodules qtbase,qtshadertools,qtdeclarative,qtserialport -feature-xcb -feature-sql-sqlite; \
+ /opt/qt-source/configure -prefix /opt/qt-arm64 -release -shared -opensource -confirm-license -nomake examples -nomake tests -submodules qtbase,qtshadertools,qtdeclarative,qtserialport,qtvirtualkeyboard -feature-xcb -feature-sql-sqlite; \
  cmake --build . --parallel "${JOBS}"; cmake --install .; \
  mkdir -p /opt/qt-arm64/source-licenses; cp -a /opt/qt-source/LICENSES/. /opt/qt-arm64/source-licenses/; \
  rm -rf /opt/qt-source /opt/qt.tar.xz /opt/build-qt

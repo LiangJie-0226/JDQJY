@@ -72,7 +72,7 @@ PC须使用板端配置的服务器IP。当前 `app_net.h` 实际宏为 `192.168
 - 身份记录分区不能覆盖现有AMC、ADS校准、结果、故障及自检区；候选地址需全目录核对后在技术设计冻结。
 - RelayTool补Qt Network依赖，界面、身份服务、BACP编解码、TCP连接分离；保留JY采集路径。
 - 固件沿用app/board分层。存储服务由任务调用，不在网络回调或ISR擦写；增加维护忙状态与试验启动的原子互斥。
-- 修改固件与RelayTool双端，更新 `docs2/2_设计/通信协议.md`（原 02）和 `docs2/4_记录/任务看板.md`、`docs2/4_记录/实施日志.md`（原 07/09/10）状态；不改变原Qt上位机的试验字段。
+- 修改固件与RelayTool双端，更新 `docs2/03_通信协议.md` 和 `docs2/08_任务与问题.md` 的状态；不改变原Qt上位机的试验字段。
 
 ## 风险与验证责任
 
@@ -89,4 +89,4 @@ PC须使用板端配置的服务器IP。当前 `app_net.h` 实际宏为 `192.168
 
 ## 来源
 
-用户本轮需求及字段确认；`RelayTool/README.md`、`GsDsasTool.pro`、`src/main.cpp`；`EsJDQJY/app/inc/app_net.h`、`bus_protocol.h`、`app_storage.h`；项目AGENTS.md与 `docs2/4_记录/任务看板.md`（原 08 实施计划）。
+用户本轮需求及字段确认；`RelayTool/README.md`、`GsDsasTool.pro`、`src/main.cpp`；`EsJDQJY/app/inc/app_net.h`、`bus_protocol.h`、`app_storage.h`；项目AGENTS.md与 `docs2/归档/任务看板.md`（研发流程与执行检查点）。

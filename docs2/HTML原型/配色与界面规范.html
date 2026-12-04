@@ -1,0 +1,264 @@
+<!doctype html>
+<!-- 作者 Liangjie · 2026-11-27 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>整体配色与界面规范 · 继电器智能校验装置 V2.0</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.spec-nav a,.spec-back{color:var(--text);background:var(--field);border:1px solid var(--line);border-radius:7px;padding:9px 13px;text-decoration:none}
+.spec-nav a:hover,.spec-back:hover,.spec-nav a:focus-visible,.spec-back:focus-visible{outline:2px solid var(--aqua);outline-offset:2px}
+.spec-sheet{max-width:1200px}.spec-sheet h1{font-size:clamp(22px,3vw,32px)}
+.spec-sheet h2{color:var(--aqua);margin-top:28px;scroll-margin-top:12px}
+.spec-sheet li+li{margin-top:7px}.spec-sheet code{color:var(--aqua)}
+.spec-sheet th,.spec-sheet td{white-space:normal}.spec-sheet td:first-child{white-space:nowrap}
+</style>
+</head>
+<body>
+<header><h1>继电器智能校验装置 V2.0</h1><a class="spec-back" href="index.html">打开 HTML 原型</a></header>
+<nav class="spec-nav" aria-label="规范章节"><a href="#palette">深色主题</a><a href="#controls">控件与排版</a><a href="#responsive">响应式规则</a><a href="#interaction">交互和数据</a><a href="#pages">页面规格与验收表</a><a href="#delivery">HTML 实现与交付检查</a></nav>
+<main class="spec-sheet"><article class="panel"><!-- 作者 Liangjie · 2026-11-27 -->
+<h1 id="section">整体配色与界面规范</h1>
+<p>适用于继电器智能校验装置 V2.0 的 HTML 原型。以 <code>docs2/原型图</code> 的 15 张设计图作为视觉依据，以 Qt/QML、测试案例 XML 和现有业务规则作为交互依据。</p>
+<h2 id="palette">深色主题</h2>
+<div class="table-scroll" role="region" aria-label="规范表格" tabindex="0"><table>
+<thead>
+<tr>
+<th>用途</th>
+<th>色值</th>
+<th>使用规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>页面底色</td>
+<td><code>#091429 → #0C1932</code></td>
+<td>从上至下的深蓝渐变</td>
+</tr>
+<tr>
+<td>分区面板</td>
+<td><code>#0F203C</code></td>
+<td>内容区域、状态面板和底栏</td>
+</tr>
+<tr>
+<td>卡片与顶栏</td>
+<td><code>#132646</code></td>
+<td>工位卡片、小型分区和顶栏</td>
+</tr>
+<tr>
+<td>输入框与表格正文</td>
+<td><code>#0B1830</code></td>
+<td>与面板形成层次，避免白底</td>
+</tr>
+<tr>
+<td>常规边框</td>
+<td><code>#3D5B82</code></td>
+<td>表格、面板及次级操作</td>
+</tr>
+<tr>
+<td>首页普通卡片</td>
+<td><code>#172D52 → #0F1F3B</code></td>
+<td>蓝色渐变，边框 <code>#416897</code></td>
+</tr>
+<tr>
+<td>首页主入口</td>
+<td><code>#244079 → #1C3470</code></td>
+<td>实验工作台，采用青色描边</td>
+</tr>
+<tr>
+<td>选中填充与描边</td>
+<td><code>#293A5E</code>、<code>#91E9F3</code></td>
+<td>主导航当前页、标签和当前工位</td>
+</tr>
+<tr>
+<td>主操作</td>
+<td><code>#67DCEC</code>，文字 <code>#071825</code></td>
+<td>开始试验、保存、登录</td>
+</tr>
+<tr>
+<td>正文与辅助文字</td>
+<td><code>#EAF4FF</code>、<code>#A7BFDA</code></td>
+<td>辅助信息、单位、未上报占位</td>
+</tr>
+<tr>
+<td>正常／通过</td>
+<td><code>#64E6A1</code></td>
+<td>就绪、通过和正常实测值</td>
+</tr>
+<tr>
+<td>异常／超限</td>
+<td><code>#FF8793</code></td>
+<td>故障、超限和删除操作</td>
+</tr>
+<tr>
+<td>警告</td>
+<td><code>#FFC581</code></td>
+<td>需要留意的状态</td>
+</tr>
+<tr>
+<td>执行中／实时</td>
+<td><code>#91E9F3</code></td>
+<td>当前轮、在线更新和进行中提示</td>
+</tr>
+</tbody>
+</table></div>
+<p>未连接触点用灰蓝色 <code>#A7BFDA</code>，以断开的杠杆表示。测量单元格直接用实测值颜色区分结果，未上报显示「—」。状态标签用于工位、试验和报告层级。数值单元格提供判定范围提示及可读的无障碍标签。</p>
+<h2 id="controls">控件与排版</h2>
+<div class="table-scroll" role="region" aria-label="规范表格" tabindex="0"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>规格</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>基准画布</td>
+<td>1280 × 800 CSS 像素，10.1 寸横屏</td>
+</tr>
+<tr>
+<td>字体</td>
+<td>Microsoft YaHei UI、Microsoft YaHei、系统无衬线字体</td>
+</tr>
+<tr>
+<td>文字层级</td>
+<td>正文 15 px，分组标题 16 px，页面标题 20 px，首页卡片标题 25 px</td>
+</tr>
+<tr>
+<td>导航</td>
+<td>仅文字标签，最小高度 46 px，圆角 9 px。选中项使用靛蓝底和青色描边，其他项使用蓝灰边框</td>
+</tr>
+<tr>
+<td>按钮、表单</td>
+<td>最小高度 42 px，圆角 7 px。图标按钮的尺寸为 42 × 42 px</td>
+</tr>
+<tr>
+<td>图标</td>
+<td>复用 Qt 项目的线性图标。常规 19 px，首页主卡片 50 px，首页箭头 24 px</td>
+</tr>
+<tr>
+<td>面板</td>
+<td>1 px 边框，圆角 10 px；基础间距随宽度变化，范围 10–20 px</td>
+</tr>
+<tr>
+<td>表格</td>
+<td>表头与正文背景分层，数值按列对齐。窄屏时允许表格内部横向滚动</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="responsive">响应式规则</h2>
+<ul>
+<li>以浏览器的可用 CSS 像素宽度选择布局，适用于不同屏幕尺寸、缩放比例和窗口大小。宽屏内容区最大宽度为 1660 px。</li>
+<li>1280 px 宽度下，多工位为四列两行，型号管理和通信日志为双栏。</li>
+<li>1100 px 及以下，多工位改为三列，首页工位状态改为两行。</li>
+<li>880 px 及以下，多工位改为两列，工作台、管理区和测量分组改为上下排列。</li>
+<li>620 px 及以下，多工位、首页卡片、配置和电压卡片使用单列。导航组可换行，编辑页保存按钮集中在底部操作区。</li>
+</ul>
+<h2 id="interaction">交互和数据</h2>
+<ul>
+<li>界面持续标注「模拟数据」。模拟试验和报文均在浏览器内执行，设置、型号、案例和报告保存在浏览器本地。</li>
+<li>型号定义触点组、启用指标和判定阈值。案例定义执行模式和参数。开始试验时保留两者的配置快照，供测量结果与历史报告使用。</li>
+<li>额定测试隐藏轮次，老化按轮次纵向排列并跟随最新轮，步进展示吸合、保持和释放电压。多工位批次按源码检查共享电源模式、电压和时序的一致性。</li>
+<li>案例 XML 使用项目 TCGL 格式。报告支持浏览器打印和保存 PDF。通信日志保留完整 HEX，手动选择报文时暂停自动跟随。</li>
+</ul>
+<h2 id="pages">页面规格与验收表</h2>
+<div class="table-scroll" role="region" aria-label="规范表格" tabindex="0"><table>
+<thead>
+<tr>
+<th>设计图</th>
+<th>页面</th>
+<th>必须实现的操作和状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>01</td>
+<td>登录</td>
+<td>显示账号、密码、记住账号和登录按钮。登录错误在表单内提示，成功后进入首页</td>
+</tr>
+<tr>
+<td>02</td>
+<td>首页</td>
+<td>显示八个工位的状态和五个功能入口。1280 px 宽度下，功能卡片为三上两下</td>
+</tr>
+<tr>
+<td>03</td>
+<td>实验工作台 · 单台</td>
+<td>可切换工位，显示型号、DUT、案例、进度和触点状态。可配置、开始试验和查看测量详情</td>
+</tr>
+<tr>
+<td>04</td>
+<td>实验工作台 · 多工位</td>
+<td>显示八张工位卡，离线触点灰显。开始批次前校验参与工位与共享电源执行条件</td>
+</tr>
+<tr>
+<td>05</td>
+<td>工位配置</td>
+<td>左侧配置继电器型号、关联案例和 DUT 序列号，右侧同步预览。执行中的工位禁止修改配置</td>
+</tr>
+<tr>
+<td>06</td>
+<td>额定电压测量</td>
+<td>同时展示线圈、接触电阻、吸合时序和释放时序。四对触点显示 G1–G4，隐藏轮次</td>
+</tr>
+<tr>
+<td>07</td>
+<td>老化测量</td>
+<td>自上而下每轮一卡，显示已完成轮数和当前轮。新数据到达后滚动至最新卡片</td>
+</tr>
+<tr>
+<td>08</td>
+<td>步进测量</td>
+<td>显示吸合、保持、释放电压及标准范围。尚未上报的值显示「—」</td>
+</tr>
+<tr>
+<td>09</td>
+<td>校验报告</td>
+<td>支持按编号、批次、型号、结果和日期筛选。详情使用试验开始时的配置快照，可打印或保存 PDF</td>
+</tr>
+<tr>
+<td>10</td>
+<td>型号管理</td>
+<td>默认预览首条型号。基本信息、测试项目、关联案例分标签编辑。保存前校验型号唯一性及上下限</td>
+</tr>
+<tr>
+<td>11</td>
+<td>测试案例</td>
+<td>顶部集中放置筛选和操作。列表按名称、版本、关联型号和状态对齐，支持 TCGL XML 导入及下载</td>
+</tr>
+<tr>
+<td>12</td>
+<td>系统设置 · 运行配置</td>
+<td>按通信、程控电源、报告存储等分组。保存前校验取值范围，刷新后读回浏览器中的设置</td>
+</tr>
+<tr>
+<td>13</td>
+<td>系统设置 · 用户管理</td>
+<td>展示账号、名称、角色及最近登录。可维护演示用户，内置用户受保护</td>
+</tr>
+<tr>
+<td>14</td>
+<td>系统设置 · 系统信息</td>
+<td>展示版本、浏览器环境、当前渲染尺寸和配置路径</td>
+</tr>
+<tr>
+<td>15</td>
+<td>通信日志</td>
+<td>协议报文与连接日志分标签。宽屏左侧列表、右侧详情，窄屏上下排。显示完整 HEX，可切换跟随最新</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="delivery">HTML 实现与交付检查</h2>
+<ul>
+<li>交付入口为 <code>index.html</code>，<code>style.css</code> 统一颜色、控件和断点，<code>app.js</code> 管理导航、表单、模拟任务和本地数据。三个文件同目录即可离线打开。</li>
+<li>页面使用原生导航、表单、表格和按钮。表单有可见标签，图标按钮有文字名称，键盘焦点可见。触点示意提供可读名称，测量数值保留单位和判定提示。</li>
+<li>页面级内容在 1280 × 800、1366 × 768、1440 × 900 和 1920 × 1080 下检查，另外检查 800 × 600 和 480 × 640 的重排。表格溢出由表格容器处理，页面整体不产生横向滚动。</li>
+<li>功能验收按「登录 → 工位配置 → 启动试验 → 查看实时测量 → 打开报告」执行，并补查共享电源批次冲突、故障结束、型号与案例关联、XML 往返、设置读回及完整 HEX。</li>
+<li>本原型的验收范围是浏览器内的布局和模拟流程。真机连接、协议时序、电源控制及实测判定由 Qt 应用和硬件联调验收。</li>
+</ul>
+</article><section class="panel" id="module-directory"><h2>模块目录</h2><p><a href="index.html">打开完整交互原型</a></p><ul><li><a href="模块/login.html">登录</a></li><li><a href="模块/home.html">首页</a></li><li><a href="模块/workbench.html">实验工作台</a></li><li><a href="模块/reports.html">校验报告</a></li><li><a href="模块/models.html">型号管理</a></li><li><a href="模块/cases.html">测试案例</a></li><li><a href="模块/settings.html">系统设置</a></li><li><a href="模块/logs.html">通信日志</a></li></ul></section></main>
+<footer>HTML 原型设计规范</footer>
+</body>
+</html>
+

@@ -188,9 +188,27 @@ bool Schema::ensureInitialized(const QString &dbPath, QString *error)
     const bool hasApplicationSchema =
         tableExists(db, QStringLiteral("sub_task"), error)
         || tableExists(db, QStringLiteral("relay_template"), error);
-    const bool currentStructure = hasApplicationSchema
+    const QString storedSignature = hasApplicationSchema
         && tableExists(db, QStringLiteral("dev_schema_meta"), error)
-        && storedDatabaseSignature(db) == currentSignature
+        ? storedDatabaseSignature(db) : QString{};
+    // 兼容仅更新种子前的资源签名，以保留已有案例和试验记录。
+    const QStringList previousSeedSignatures {
+        QStringLiteral("cdc80d14242df2572bdff23a3baa69504f10cf3368d541f0bc71aa98e69cfea4"),
+        QStringLiteral("3b690d3e1508096351abe11a7b924e4be4c61ffa4bde567cccc1d07a7baf3dcf"),
+        QStringLiteral("bb52d0d299304213f5e9c36f04cf0a79bbd07f89c3cd4e43727b582877261f03"),
+        QStringLiteral("13c8c25d3ccab256474a932e0e49747c289aa642dc891e76310cba952f8a42c8"),
+        QStringLiteral("2c0d760b9b59a64cac0108b267cda437497edba16dab86a73c0b6f6bc9061a9b"),
+        QStringLiteral("1f0ba486489fca724caab8c947a6ae1adaabd9acfd004e68c18debe2c42a03d0"),
+        QStringLiteral("39e601d8055fb0e51cdacd658278b4236c96b0ed04ac1d05346f9427e7697f2f"),
+        QStringLiteral("dabb9ea570949ae5e22942a5fb5e40360a868c4364d4ba90b8f6b30ff7128781"),
+        QStringLiteral("5ce6dfddf1fd9ae096d2e2c211e88214290be769742a965b605caed175242bf4"),
+        QStringLiteral("a1e89dd6e3e05c7705e97dee0e987aec03af5ea461c7da8cfa4acb8336344d58"),
+        QStringLiteral("63b7dcc23fce29826ffd8ac31fb0930759d261f2c6a45bf73927ad5da129a8f3"),
+        QStringLiteral("0f0e33a4ae0f5e100ce947eeb6170982524b84d202b639f5add4b3586619550a")
+    };
+    const bool currentStructure = hasApplicationSchema
+        && (storedSignature == currentSignature
+            || previousSeedSignatures.contains(storedSignature))
         && tableExists(db, QStringLiteral("sub_task_metric_rule"), error)
         && columnExists(db, QStringLiteral("sub_task"),
                         QStringLiteral("report_no"), error)

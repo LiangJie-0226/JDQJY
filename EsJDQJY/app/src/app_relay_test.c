@@ -402,10 +402,10 @@ static const char *app_relay_test_metric_name(uint8_t item_bit)
 static const char *app_relay_test_unit_name(uint8_t unit)
 {
     /* Note 83: 单位编号与BACP METRIC_RESULT.unit保持一致，串口不得另设换算规则。 */
-    static const char *names[5] = {"uV", "uA", "mOhm", "mW", "us"};
+    static const char *names[6] = {"uV", "uA", "mOhm", "mW", "us", "uOhm"};
 
     /* 协议单位从1开始，先检查范围再转换为数组下标，防止越界。 */
-    return ((unit >= APP_RELAY_UNIT_UV) && (unit <= APP_RELAY_UNIT_US)) ?
+    return ((unit >= APP_RELAY_UNIT_UV) && (unit <= APP_RELAY_UNIT_MICROOHM)) ?
            names[unit - APP_RELAY_UNIT_UV] : "未知单位";
 }
 
@@ -1234,7 +1234,7 @@ static uint8_t app_relay_test_measure_contact_set(
                 (unsigned long)APP_RELAY_TEST_FAULT_ADS1278);
             app_relay_test_publish_result(
                 request, cycle, APP_RELAY_METRIC_CONTACT_RESISTANCE,
-                (uint8_t)contact_channels[group], APP_RELAY_UNIT_MILLIOHM,
+                (uint8_t)contact_channels[group], APP_RELAY_UNIT_MICROOHM,
                 0U, 0, APP_RELAY_TEST_FAULT_ADS1278);
         }
         /* Note 145: 无采样帧时不能继续进行除法换算。 */
@@ -1271,8 +1271,8 @@ static uint8_t app_relay_test_measure_contact_set(
         uint32_t fault_flags = 0U;
         /* Note 155: 默认结果无效，完整通过检查后才置1。 */
         uint8_t valid = 0U;
-        /* Note 156: 对外发布单位为mΩ，初始值设为0。 */
-        int32_t resistance_milliohm = 0;
+        /* 保留微欧整数，避免传输前取整隐藏小于1mΩ的变化。 */
+        int32_t resistance_uohm = 0;
 
         /* Note 157: 电流过小通常表示恒流源未接通，此时禁止计算接触电阻。 */
         /* 非零电流时先完成模拟前端反算，使无效结果也能打印实际触点压降。 */
@@ -1291,9 +1291,7 @@ static uint8_t app_relay_test_measure_contact_set(
             if((status == APP_CONTACT_OK) &&
                (contact.flags == APP_CONTACT_FLAG_NONE) &&
                (contact.resistance_uohm >= 0)) {
-                /* Note 161: uΩ加500后除1000，四舍五入转换成mΩ。 */
-                resistance_milliohm =
-                    (contact.resistance_uohm + 500) / 1000;
+                resistance_uohm = contact.resistance_uohm;
                 /* Note 162: 所有约束满足后标记该组结果有效。 */
                 valid = 1U;
             } else {
@@ -1312,7 +1310,7 @@ static uint8_t app_relay_test_measure_contact_set(
             "[接触电阻][%s][第%u轮][第%lu组] "
             "CH%u采样=%s%lu.%03lumV 压降=%s%lu.%03lumV | "
             "CH%u恒流采样=%s%lu.%03lumV 电流=%lu.%03lumA | "
-            "接触电阻=%ldmOhm 有效=%u 故障=0x%lX\r\n",
+            "接触电阻=%lduOhm 有效=%u 故障=0x%lX\r\n",
             (measure_no != 0U) ? "NO" : "NC",
             (unsigned int)cycle,
             (unsigned long)(group + 1U),
@@ -1331,7 +1329,7 @@ static uint8_t app_relay_test_measure_contact_set(
             (unsigned long)(app_relay_test_abs_value(monitor_adc_uv) % 1000U),
             (unsigned long)(current_ua / 1000U),
             (unsigned long)(current_ua % 1000U),
-            (long)resistance_milliohm,
+            (long)resistance_uohm,
             (unsigned int)valid,
             (unsigned long)fault_flags);
 #else
@@ -1352,14 +1350,14 @@ static uint8_t app_relay_test_measure_contact_set(
             }
             if(valid != 0U) {
                 (void)snprintf(value_text, sizeof(value_text), "%ld",
-                               (long)resistance_milliohm);
+                               (long)resistance_uohm);
             }
             if(fault_flags != 0U) {
                 (void)snprintf(fault_text, sizeof(fault_text), " 故障=0x%lX",
                                (unsigned long)fault_flags);
             }
             app_relay_test_log(
-                "[接触电阻][%s][第%u轮][第%lu组] 接触电阻=%smOhm | "
+                "[接触电阻][%s][第%u轮][第%lu组] 接触电阻=%suOhm | "
                 "ADS1278 CH%u=%smV 压降=%smV 恒流CH%u=%smV 电流=%lu.%03lumA%s\r\n",
                 (measure_no != 0U) ? "NO" : "NC", (unsigned int)cycle,
                 (unsigned long)(group + 1U), value_text,
@@ -1373,8 +1371,8 @@ static uint8_t app_relay_test_measure_contact_set(
         /* Note 164: 每组触点独立发布，channel明确指出NC/NO实际ADS通道。 */
         app_relay_test_publish_result(
             request, cycle, APP_RELAY_METRIC_CONTACT_RESISTANCE,
-            (uint8_t)contact_channel, APP_RELAY_UNIT_MILLIOHM,
-            valid, resistance_milliohm, fault_flags);
+            (uint8_t)contact_channel, APP_RELAY_UNIT_MICROOHM,
+            valid, resistance_uohm, fault_flags);
     }
     return 1U;
 }

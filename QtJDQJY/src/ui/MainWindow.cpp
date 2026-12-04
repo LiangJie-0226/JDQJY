@@ -140,20 +140,11 @@ MainWindow::MainWindow()
         // 按逻辑工作区限宽，避免高 DPI 下窗口最小尺寸超过屏幕。
         setMinimumSize(QSize(qMin(720, qMax(1, w - 24)), qMin(460, qMax(1, h - 48))));
 
-        if (w <= 1280 || h <= 800) {
-            // 小屏（10.1寸 1280×800 及更低）：直接最大化，充分利用屏幕且不留白边
-            setWindowState(Qt::WindowMaximized);
-        } else if (w <= 1440 || h <= 900) {
-            // 中屏：窗口 1200×750，居中
-            int winW = qMin(1200, w - 40);
-            int winH = qMin(750,  h - 40);
-            resize(winW, winH);
-            setPosition(avail.center() - QPoint(winW / 2, winH / 2));
-        } else {
-            // 大屏：1280×800，居中
-            resize(1280, 800);
-            setPosition(avail.center() - QPoint(640, 400));
-        }
+        // 留出桌面空间，启动后由用户使用系统按钮最大化或还原。
+        const int winW = qMax(minimumWidth(), qMin(1180, w * 4 / 5));
+        const int winH = qMax(minimumHeight(), qMin(740, h * 4 / 5));
+        resize(winW, winH);
+        setPosition(avail.center() - QPoint(winW / 2, winH / 2));
     } else {
         setMinimumSize(QSize(720, 460));
         resize(1024, 640); // fallback

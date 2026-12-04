@@ -132,6 +132,7 @@ Rectangle {
                 IndustrialButton {
                     touchMode: page.touchMode
                     text: "取消"
+                    icon.source: dismissIcon
                     onClicked: stopPopup.close()
                 }
                 IndustrialButton {
@@ -139,6 +140,7 @@ Rectangle {
                     touchMode: page.touchMode
                     destructive: true
                     text: "停止所选工位"
+                    icon.source: "../icons/action-stop.svg"
                     enabled: page.stopSelectedSlots.length > 0
                     onClicked: {
                         const slots = page.stopSelectedSlots.slice()

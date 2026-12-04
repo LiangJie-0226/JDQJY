@@ -55,6 +55,9 @@ Rectangle {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 0
+                clip: true
                 currentIndex: shell.homeOpen ? 0 : 1
                 HomePage {
                     objectName: "homePage"

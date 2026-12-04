@@ -54,7 +54,7 @@ SET code = '55.34.9.024.0040',
     rated_voltage = 24.0,
     rated_current = 0.0400,
     status = 1,
-    notes = '用户确认（2026-08-28）：旧JZC32F-24DC实际为Finder 55.34.9.024.0040；线圈功率约0.96W（24V×40mA）；线圈阻抗标称600Ω（23℃）；吸合回跳≤2ms、释放回跳≤4ms。'
+    notes = '用户确认（2026-08-28）：旧JZC32F-24DC实际为Finder 55.34.9.024.0040；线圈功率约0.96W（24V×40mA）；线圈阻抗标称600Ω（23℃）；Finder S55EN：4组转换触点；工作电压19.2～26.4V，释放电压≥2.4V，目录保持电压12V，吸合/释放时间参考9/5ms。吸合回跳≤2ms、释放回跳≤4ms为项目判据。'
 WHERE code = 'JZC32F-24DC';
 
 UPDATE calib_task
@@ -150,23 +150,23 @@ INSERT OR IGNORE INTO relay_template
 VALUES
     ('55.34.9.024.0040', 'Finder 55.34.9.024.0040', 'DC24V', 'DC 24V', 4, 'Finder',
      24.0, 0.0400, 1,
-     '用户确认（2026-08-28）：旧JZC32F-24DC实际为Finder 55.34.9.024.0040；线圈功率约0.96W（24V×40mA）；线圈阻抗标称600Ω（23℃）；吸合回跳≤2ms、释放回跳≤4ms。'),
+     '用户确认（2026-08-28）：旧JZC32F-24DC实际为Finder 55.34.9.024.0040；线圈功率约0.96W（24V×40mA）；线圈阻抗标称600Ω（23℃）；Finder S55EN：4组转换触点；工作电压19.2～26.4V，释放电压≥2.4V，目录保持电压12V，吸合/释放时间参考9/5ms。吸合回跳≤2ms、释放回跳≤4ms为项目判据。'),
     ('MY4N-02-DC24', 'OMRON MY4N-02 DC24', 'DC24V', 'DC 24V', 4, 'OMRON',
      24.0, 0.0375, 1,
-     '用户提供标准（2026-08-28）：线圈功率约0.9W；线圈阻抗636Ω（±15%，23℃）；吸合电压≤19.2V；释放电压≥2.4V；接触电阻≤100mΩ（初始值，DC5V 1A压降法）；吸合/释放时间≤20ms且不包含触点回跳；最大允许线圈电压26.4V。保持、回跳及独立断开时间未给出量化值。');
+     '用户提供标准（2026-08-28）：线圈功率约0.9W；线圈阻抗636Ω（±15%，23℃）；吸合电压≤19.2V；释放电压≥2.4V；接触电阻≤100mΩ（初始值，DC5V 1A压降法）；吸合/释放时间≤20ms且不包含触点回跳；最大允许线圈电压26.4V。保持区间采用项目实测定义，回跳及独立断开时间仅记录。OMRON MY系列标准型DC24V公开规格为36.3mA、662Ω，单触点4PDT初始接触电阻≤50mΩ（DC5V 1A）。官网目录分别列出插座式带指示灯MY4N和PCB端子MY4-02，项目录入的MY4N-02型号待核对铭牌，沿用上述项目判据。');
 
 UPDATE relay_template
 SET model_name = 'Finder 55.34.9.024.0040', voltage_type = 'DC24V',
     coil_voltage = 'DC 24V', contact_groups = 4, manufacturer = 'Finder',
     rated_voltage = 24.0, rated_current = 0.0400, status = 1,
-    notes = '用户确认（2026-08-28）：旧JZC32F-24DC实际为Finder 55.34.9.024.0040；线圈功率约0.96W（24V×40mA）；线圈阻抗标称600Ω（23℃）；吸合回跳≤2ms、释放回跳≤4ms。'
+    notes = '用户确认（2026-08-28）：旧JZC32F-24DC实际为Finder 55.34.9.024.0040；线圈功率约0.96W（24V×40mA）；线圈阻抗标称600Ω（23℃）；Finder S55EN：4组转换触点；工作电压19.2～26.4V，释放电压≥2.4V，目录保持电压12V，吸合/释放时间参考9/5ms。吸合回跳≤2ms、释放回跳≤4ms为项目判据。'
 WHERE code = '55.34.9.024.0040';
 
 UPDATE relay_template
 SET model_name = 'OMRON MY4N-02 DC24', voltage_type = 'DC24V',
     coil_voltage = 'DC 24V', contact_groups = 4, manufacturer = 'OMRON',
     rated_voltage = 24.0, rated_current = 0.0375, status = 1,
-    notes = '用户提供标准（2026-08-28）：线圈功率约0.9W；线圈阻抗636Ω（±15%，23℃）；吸合电压≤19.2V；释放电压≥2.4V；接触电阻≤100mΩ（初始值，DC5V 1A压降法）；吸合/释放时间≤20ms且不包含触点回跳；最大允许线圈电压26.4V。保持、回跳及独立断开时间未给出量化值。'
+    notes = '用户提供标准（2026-08-28）：线圈功率约0.9W；线圈阻抗636Ω（±15%，23℃）；吸合电压≤19.2V；释放电压≥2.4V；接触电阻≤100mΩ（初始值，DC5V 1A压降法）；吸合/释放时间≤20ms且不包含触点回跳；最大允许线圈电压26.4V。保持区间采用项目实测定义，回跳及独立断开时间仅记录。OMRON MY系列标准型DC24V公开规格为36.3mA、662Ω，单触点4PDT初始接触电阻≤50mΩ（DC5V 1A）。官网目录分别列出插座式带指示灯MY4N和PCB端子MY4-02，项目录入的MY4N-02型号待核对铭牌，沿用上述项目判据。'
 WHERE code = 'MY4N-02-DC24';
 
 -- ============================================================
@@ -242,7 +242,7 @@ JOIN (
 JOIN template_item i ON i.item_bit = cfg.item_bit
 WHERE rt.code = 'MY4N-02-DC24';
 
--- --- Finder 55.34：全部项目采集，仅厂家明确的回跳时间参与判定。 ---
+-- --- Finder 55.34：吸合和释放电压采用目录阈值，吸合和释放时间采用目录参考值，保持区间和回跳采用项目判据。 ---
 INSERT INTO template_item_link
     (relay_template_id, template_item_id, channel, std_min, std_max, enabled, required)
 SELECT rt.relay_template_id, i.template_item_id, cfg.channel,
@@ -250,14 +250,14 @@ SELECT rt.relay_template_id, i.template_item_id, cfg.channel,
 FROM relay_template rt
 JOIN (
     SELECT 0 item_bit, '' channel, NULL std_min, 0.96 std_max, 1 enabled, 0 required
-    UNION ALL SELECT 1,  '', 600.0, 600.0, 1, 0
-    UNION ALL SELECT 2,  '', NULL, NULL, 1, 0
+    UNION ALL SELECT 1,  '', NULL, NULL, 1, 0
+    UNION ALL SELECT 2,  '', NULL, 19.2, 1, 1
     UNION ALL SELECT 3,  '', 2.4, 26.4, 1, 1
-    UNION ALL SELECT 4,  '', NULL, NULL, 1, 0
+    UNION ALL SELECT 4,  '', 2.4,  NULL, 1, 1
     UNION ALL SELECT 5,  'NC', NULL, NULL, 1, 0
     UNION ALL SELECT 5,  'NO', NULL, NULL, 1, 0
-    UNION ALL SELECT 6,  '', NULL, NULL, 1, 0
-    UNION ALL SELECT 7,  '', NULL, NULL, 1, 0
+    UNION ALL SELECT 6,  '', NULL, 9.0,  1, 0
+    UNION ALL SELECT 7,  '', NULL, 5.0,  1, 0
     UNION ALL SELECT 8,  '', NULL, 2.0,  1, 1
     UNION ALL SELECT 9,  '', NULL, NULL, 1, 0
     UNION ALL SELECT 10, '', NULL, NULL, 1, 0

@@ -4,6 +4,7 @@
 #include <QVariantMap>
 #include <QDir>
 #include <QFileInfo>
+#include <QCoreApplication>
 #include <cmath>
 namespace SettingsValidation {
 // 纯校验，不创建目录、不写INI或数据库；current用于校验只改一个字段的情况。
@@ -38,9 +39,9 @@ inline bool normalize(const QVariantMap &submitted, const QVariantMap &current,
             if(value.toString().contains(QChar(0)) || value.toString().contains('\n') || value.toString().contains('\r'))
                 return fail(QStringLiteral("「%1」不能包含换行或空字符。").arg(meta->label));
             if(meta->type=="path" && !value.toString().isEmpty()) {
-                if(!QDir::isAbsolutePath(value.toString()))
-                    return fail(QStringLiteral("「%1」请输入绝对路径。").arg(meta->label));
-                value=QDir::cleanPath(QDir::fromNativeSeparators(value.toString()));
+                // 相对路径始终以程序目录为基准，不能依赖启动终端的当前目录。
+                value=QDir::cleanPath(QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(
+                    QDir::fromNativeSeparators(value.toString())));
                 QFileInfo info(value.toString());
                 if(info.exists() && (meta->key=="dbPath" ? !info.isFile() : !info.isDir()))
                     return fail(QStringLiteral("「%1」的文件/目录类型不正确。").arg(meta->label));

@@ -67,6 +67,7 @@ private:
     TaskMetricSnapshot m_snapshot; ///< 窗口独占快照，运行中只读取新增记录。
     QString m_archivePath;
     bool m_deleteOnClose = false;
+    bool m_initialPlacementDone = false;
     QTimer *m_refreshTimer = nullptr;
 
 };

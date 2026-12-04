@@ -5,6 +5,7 @@
 
 #include <QGuiApplication>
 #include <QMap>
+#include <QHash>
 #include <QSet>
 #include <QThread>
 #include <QCoreApplication>
@@ -136,7 +137,9 @@ TaskMetricDialog::TaskMetricDialog(TaskMetricService *service,
 {
     setObjectName(QStringLiteral("TaskMetricDialog"));
     setTitle(tr("测量详情"));
-    setFlags(Qt::Dialog | Qt::WindowCloseButtonHint);
+    // 详情与主窗口统一使用系统标题栏，允许独立最小化、最大化和关闭。
+    setFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint
+             | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     setModality(Qt::NonModal);
     if (parent) {
         setTransientParent(parent);
@@ -179,14 +182,19 @@ void TaskMetricDialog::openReports()
 void TaskMetricDialog::showEvent(QShowEvent *event)
 {
     QQuickView::showEvent(event);
+    if (m_initialPlacementDone || windowState() != Qt::WindowNoState)
+        return;
+    // 只在首次打开时适配工作区，保留用户恢复窗口后的尺寸和位置。
+    m_initialPlacementDone = true;
     const auto *screen = transientParent() ? transientParent()->screen() : this->screen();
     const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1280, 800);
     resize(qMin(1180, qMax(1, available.width() - 32)),
            qMin(740, qMax(1, available.height() - 64)));
     setPosition(available.center() - QPoint(width() / 2, height() / 2));
-    QTimer::singleShot(0, this, [this, available] {
+    const QSize initialSize = size();
+    QTimer::singleShot(0, this, [this, available, initialSize] {
         auto *page = rootObject();
-        if (!page || !isVisible())
+        if (!page || !isVisible() || windowState() != Qt::WindowNoState || size() != initialSize)
             return;
         QVariant contentHeight;
         if (!QMetaObject::invokeMethod(page, "compactStepHeight", Q_RETURN_ARG(QVariant, contentHeight)))
@@ -256,7 +264,10 @@ void TaskMetricDialog::loadHistory()
     const QString subTaskId = m_subTaskId;
     struct Result { bool ok = false; QString error; TaskMetricSnapshot snapshot; };
     auto result = std::make_shared<Result>();
-    if (auto *page = rootObject()) page->setProperty("liveText", tr("正在读取报告…"));
+    if (auto *page = rootObject()) {
+        page->setProperty("loadingReport", true);
+        page->setProperty("liveText", tr("正在读取报告…"));
+    }
     auto *worker = QThread::create([databasePath, archivePath, subTaskId, result] {
         if (!archivePath.isEmpty()) {
             result->ok = ArchiveService::load(archivePath, subTaskId, &result->snapshot, &result->error);
@@ -280,6 +291,7 @@ void TaskMetricDialog::loadHistory()
     connect(worker, &QThread::finished, this, [this, result] {
         auto *page = rootObject();
         if (!page) return;
+        page->setProperty("loadingReport", false);
         page->setProperty("liveText", QString());
         page->setProperty("errorText", result->error);
         if (!result->ok) return;
@@ -344,6 +356,8 @@ void TaskMetricDialog::renderSnapshot()
     m_lastRecordCount = snapshot.records.size();
     m_lastContactGroups = snapshot.profile.contactGroups;
     QMap<int, QVariantList> cycles;
+    // 按轮次索引已上报的指标，避免为每条预留规则反复扫描和转换整轮明细。
+    QHash<int, QHash<int, QSet<QString>>> reportedChannels;
     for (int cycle : changedCycles) cycles.insert(cycle, {});
     const auto standard = [&snapshot](int bit, const QString &channel, const QString &unit, int linkId)
         -> std::pair<QString, QString> {
@@ -356,9 +370,20 @@ void TaskMetricDialog::renderSnapshot()
         return {QStringLiteral("—"), {}};
     };
     for (int cycle : changedCycles) {
-    for (const auto &record : m_cycleRecords.value(cycle)) {
-        const auto [range, source] = standard(record.itemBit(), record.channel(), record.unit(),
-                                              record.templateLinkId());
+    const auto cycleRecords = m_cycleRecords.constFind(cycle);
+    if (cycleRecords == m_cycleRecords.cend())
+        continue;
+    for (const auto &record : cycleRecords.value()) {
+        reportedChannels[cycle][record.itemBit()].insert(record.channel());
+        // 已上报的结果只显示判定时随记录保存的限值。
+        RelayMetricRule appliedRule{};
+        appliedRule.unit = record.unit();
+        appliedRule.hasMin = record.minimum().has_value();
+        appliedRule.hasMax = record.maximum().has_value();
+        appliedRule.minValue = record.minimum().value_or(0.0);
+        appliedRule.maxValue = record.maximum().value_or(0.0);
+        const QString range = appliedRule.hasMin || appliedRule.hasMax
+            ? ruleRangeText(appliedRule) : tr("无判定限值");
         const QString formula = metricFormula(record.itemBit());
         const QString value = record.valid()
             ? QStringLiteral("%1 %2").arg(record.value(), 0, 'f', 3).arg(record.unit())
@@ -368,7 +393,7 @@ void TaskMetricDialog::renderSnapshot()
             {"label", record.itemName()}, {"channel", record.channel()}, {"value", value},
             {"outcome", outcomeText(&record)}, {"outcomeColor", outcomeColor(&record)},
             {"rule", range},
-            {"formula", source.isEmpty() ? formula : source + QLatin1Char('\n') + formula},
+            {"formula", formula},
             {"fault", record.faultFlags() ? decodeFaultFlags(record.faultFlags(), record.itemBit()) : QString()}
         });
     }
@@ -390,13 +415,9 @@ void TaskMetricDialog::renderSnapshot()
         for (auto it = cycles.begin(); it != cycles.end(); ++it) {
             auto &records = it.value();
             for (const QString &channel : channels) {
-                const bool reported = std::any_of(records.cbegin(), records.cend(),
-                    [&rule, &channel, stepVoltage](const QVariant &entry) {
-                        const auto row = entry.toMap();
-                        return row.value(QStringLiteral("itemBit"), -1).toInt() == rule.itemBit
-                            && (stepVoltage || channel.isEmpty()
-                                || row.value(QStringLiteral("channel")).toString() == channel);
-                    });
+                auto &seen = reportedChannels[it.key()][rule.itemBit];
+                const bool reported = stepVoltage || channel.isEmpty()
+                    ? !seen.isEmpty() : seen.contains(channel);
                 if (!reported) {
                     const auto [range, source] = standard(rule.itemBit, channel, rule.unit, rule.linkId);
                     records.append(QVariantMap{
@@ -405,6 +426,7 @@ void TaskMetricDialog::renderSnapshot()
                         {"rule", range},
                         {"formula", source}
                     });
+                    seen.insert(channel);
                 }
             }
         }

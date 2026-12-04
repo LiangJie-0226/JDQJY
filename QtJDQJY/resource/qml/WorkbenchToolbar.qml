@@ -27,7 +27,9 @@ Rectangle {
         : stationSummary.some(station => station.stateKey === "pending") ? "等待下位机确认"
         : !stationSummary.some(station => station.stateKey !== "offline") ? "当前无在线工位"
         : singleMode ? "当前工位未满足启动条件" : "暂无满足启动条件的工位"
-    readonly property bool stacked: singleMode && width < (touchMode ? 520 : 450)
+    // 窄窗口单独放置案例和工位，停止按钮出现时不会与提示占用同一格。
+    readonly property bool stacked: width < (singleMode ? (touchMode ? 990 : 820)
+                                                      : (touchMode ? 795 : 680))
     /** 有工位正在运行时才显示停止入口；等待启动应答的阶段不能撤回。 */
     readonly property bool stopping: stationSummary.some(station => station.stateKey === "running")
     implicitHeight: 16 + metrics.controlHeight * (stacked ? 2 : 1) + (stacked ? metrics.gap : 0)
@@ -55,7 +57,7 @@ Rectangle {
             Layout.column: 1
             Layout.minimumWidth: toolbar.touchMode ? 142 : 120
             text: toolbar.startHint.length ? "开始试验" : toolbar.actionText.replace(/^▶\s*/, "")
-            icon.source: text.indexOf("开始试验") >= 0 ? "../icons/action-start.svg" : ""
+            icon.source: "../icons/action-start.svg"
             enabled: toolbar.operationsAllowed && toolbar.canStart
             onClicked: toolbar.startRequested()
         }
@@ -77,8 +79,8 @@ Rectangle {
         IndustrialComboBox {
             id: batchCasePicker
             objectName: "batchCasePicker"
-            Layout.row: 0
-            Layout.column: toolbar.stopping ? 3 : 2
+            Layout.row: toolbar.stacked ? 1 : 0
+            Layout.column: toolbar.stacked ? 0 : toolbar.stopping ? 3 : 2
             Layout.preferredWidth: toolbar.touchMode ? 220 : 190
             Layout.preferredHeight: metrics.controlHeight
             touchMode: toolbar.touchMode
@@ -140,9 +142,9 @@ Rectangle {
             }
         }
         Label {
-            visible: toolbar.singleMode
-            Layout.row: toolbar.stacked ? 1 : 0
-            Layout.column: toolbar.stacked ? 0 : 4
+            visible: toolbar.singleMode && !toolbar.stacked
+            Layout.row: 0
+            Layout.column: 4
             text: "工位"
             color: metrics.secondaryText
             font.pixelSize: metrics.bodySize
@@ -166,8 +168,11 @@ Rectangle {
             onActivated: toolbar.slotRequested(currentValue)
         }
         Label {
-            Layout.row: 0
-            Layout.column: toolbar.stacked ? 3 : toolbar.singleMode ? 6 : toolbar.stopping ? 4 : 3
+            Layout.row: toolbar.stacked ? 1 : 0
+            Layout.column: toolbar.stacked ? (toolbar.singleMode ? 2 : 1)
+                                           : toolbar.singleMode ? 6 : toolbar.stopping ? 4 : 3
+            Layout.columnSpan: toolbar.stacked ? (toolbar.singleMode ? 5 : 6) : 1
+            Layout.minimumWidth: 0
             Layout.fillWidth: true
             text: toolbar.startHint
             elide: Text.ElideRight

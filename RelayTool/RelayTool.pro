@@ -39,12 +39,12 @@ CONFIG(debug, debug|release) {
     RCC_DIR     = $$OUT_BIN/debug
 }
 
-# Deploy configuration after linking for Qt Creator and command-line builds alike.
-# Use forward-slash paths and shell_quote so both cmd and sh preserve Windows paths.
+# Qt Creator直接部署默认配置，不依赖仓库中缺失的打包脚本，且保留用户已有配置。
 HEADERS += src/ConfigPaths.h
 win32 {
-    PRE_TARGETDEPS += $$PWD/data/config.ini $$PWD/scripts/build.ps1
-    QMAKE_POST_LINK += powershell.exe -NoProfile -ExecutionPolicy Bypass -File $$shell_quote($$PWD/scripts/build.ps1) -DeployConfigOnly -OutputDirectory $$shell_quote($$OUT_BIN) -TemplateDirectory $$shell_quote($$PWD/data)
+    !mkpath($$OUT_BIN/data): error(Cannot create configuration deployment directory)
+    PRE_TARGETDEPS += $$PWD/data/config.ini
+    QMAKE_POST_LINK += if not exist $$shell_quote($$shell_path($$OUT_BIN/data/config.ini)) if not exist $$shell_quote($$shell_path($$OUT_BIN/config.ini)) $$QMAKE_COPY $$shell_quote($$shell_path($$PWD/data/config.ini)) $$shell_quote($$shell_path($$OUT_BIN/data/config.ini))
     # 厂商驱动DLL同样随链接部署到bin：Qt Creator直接构建（不走scripts/build.ps1打包）也能加载硬件SDK
     exists($$PWD/Lib/JY5320/bin/JY5320Core.dll) {
         PRE_TARGETDEPS += $$PWD/Lib/JY5320/bin/JY5320Core.dll

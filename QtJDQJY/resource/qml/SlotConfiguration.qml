@@ -49,7 +49,7 @@ Rectangle {
     function resetSelection() {
         modelPicker.currentIndex = Math.max(0, modelPicker.indexOfValue(initialModel))
         casePicker.currentIndex = Math.max(0, casePicker.indexOfValue(initialCase))
-        const viewport = scroll.contentItem
+        const viewport = scroll.contentItem as Flickable
         if (viewport)
             viewport.contentY = viewport.originY
     }
@@ -103,6 +103,7 @@ Rectangle {
         ScrollView {
             id: scroll
             onHeightChanged: Qt.callLater(page.revealSerial)
+            onContentHeightChanged: Qt.callLater(page.revealSerial)
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
@@ -264,6 +265,7 @@ Rectangle {
             Layout.alignment: Qt.AlignRight
             IndustrialButton {
                 text: "取消"
+                icon.source: dismissIcon
                 touchMode: page.touchMode
                 Layout.minimumWidth: page.touchMode ? 108 : 92
                 Layout.minimumHeight: metrics.controlHeight

@@ -46,6 +46,7 @@ QString metricValueText(qint32 value, quint8 unit)
     case 1U: return QStringLiteral("%1 mV").arg(double(value) / 1000.0, 0, 'f', 3);
     case 2U: return QStringLiteral("%1 mA").arg(double(value) / 1000.0, 0, 'f', 3);
     case 3U: return QStringLiteral("%1 mΩ").arg(value);
+    case 6U: return QStringLiteral("%1 mΩ").arg(double(value) / 1000.0, 0, 'f', 3);
     case 4U: return QStringLiteral("%1 mW").arg(value);
     case 5U: return QStringLiteral("%1 ms").arg(double(value) / 1000.0, 0, 'f', 3);
     default: return QStringLiteral("%1（未知单位%2）").arg(value).arg(unit);
@@ -68,6 +69,10 @@ bool convertMetricValue(qint32 wireValue,
         *value = double(wireValue) / 1000000.0;
     else if (wireUnit == 2U && targetUnit.compare(QStringLiteral("mA"), Qt::CaseInsensitive) == 0)
         *value = double(wireValue) / 1000.0;
+    else if (wireUnit == 6U && targetUnit.compare(QStringLiteral("mΩ"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000.0;
+    else if (wireUnit == 6U && targetUnit.compare(QStringLiteral("Ω"), Qt::CaseInsensitive) == 0)
+        *value = double(wireValue) / 1000000.0;
     else if (wireUnit == 3U && targetUnit.compare(QStringLiteral("mΩ"), Qt::CaseInsensitive) == 0)
         *value = double(wireValue);
     else if (wireUnit == 3U && targetUnit.compare(QStringLiteral("Ω"), Qt::CaseInsensitive) == 0)

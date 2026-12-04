@@ -179,9 +179,10 @@ ScrollView {
                             touchMode: overview.touchMode && !overview.compact
                             stateKey: card.stateKey || (card.running ? "running" : card.connected ? "online" : "offline")
                             captionOverride: overview.singleMode || !card.connected ? ""
-                                             : card.hasResult ? (card.status.endsWith("全部通过") ? "合格" : "不合格")
                                              : card.status.startsWith("已停止·") ? "已停止"
                                              : card.running ? "试验中"
+                                             : stateKey === "pending" ? "准备中"
+                                             : card.hasResult ? "已完成"
                                              : (stateKey === "ready" && card.recognized && card.serial.length > 0)
                                                ? "待启动" : ""
                         }
@@ -470,6 +471,7 @@ ScrollView {
                     }
                     RowLayout {
                         id: actions
+                        uniformCellSizes: !overview.singleMode
                         Layout.fillWidth: !overview.singleMode || !card.sideBySide
                         Layout.alignment: Qt.AlignRight
                         readonly property bool iconOnly: !card.sideBySide && width < (overview.touchMode ? 204 : 166)

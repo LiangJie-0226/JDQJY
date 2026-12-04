@@ -7,6 +7,7 @@
  * Updated: 2026-05-06
  */
 #include "TemplateEditDialog.h"
+#include <QStringList>
 #include <QJSValue>
 #include <QQuickItem>
 #include <algorithm>
@@ -326,6 +327,7 @@ void TemplateEditDialog::changeCaseMetric(int bit, bool checked)
                 selected.append(metric);
         }
     }
+    showCaseMetrics(m_currentMetricCaseId);
 }
 
 QList<TemplateCaseMetricSelection> TemplateEditDialog::availableCaseMetrics() const
@@ -353,8 +355,24 @@ void TemplateEditDialog::showCaseMetrics(int caseId)
     QVariantList links;
     QVariantList candidates;
     for (auto it = m_caseNames.cbegin(); it != m_caseNames.cend(); ++it) {
-        auto &list = m_caseMetrics.contains(it.key()) ? links : candidates;
-        list.append(QVariantMap{{"caseId", it.key()}, {"label", it.value()}});
+        QVariantMap option{{"caseId", it.key()}, {"label", it.value()}};
+        const auto selections = m_caseMetrics.constFind(it.key());
+        if (selections == m_caseMetrics.cend()) {
+            candidates.append(option);
+            continue;
+        }
+        // 读取当前型号与案例的关联，保留同一指标下单独配置的触点通道。
+        QStringList labels;
+        QSet<int> metricBits;
+        for (const auto &metric : selections.value()) {
+            metricBits.insert(metric.itemBit);
+            labels.append(metric.channel.isEmpty() ? metric.name
+                : QStringLiteral("%1（%2）").arg(metric.name, metric.channel));
+        }
+        labels.removeDuplicates();
+        option.insert("metricLabels", labels);
+        option.insert("metricCount", metricBits.size());
+        links.append(option);
     }
     QVariantList metrics;
     QMap<int, QString> names;

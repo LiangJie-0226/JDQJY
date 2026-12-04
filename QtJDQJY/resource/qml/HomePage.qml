@@ -27,6 +27,8 @@ ScrollView {
         IndustrialPanel {
             id: statusPanel
             Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.maximumHeight: implicitHeight
             touchMode: home.touchMode
             visible: home.stationSummary.length > 0
 
@@ -92,12 +94,12 @@ ScrollView {
             Layout.fillHeight: wide
             readonly property int fittingColumns: Math.max(1, Math.floor((dashboard.width + columnSpacing)
                                                          / (metrics.bodySize * 15 + columnSpacing)))
-            // 主入口占两列，使用 1/2/4 列以保持其余入口在网格范围内。
-            columns: fittingColumns >= 4 ? 4 : fittingColumns >= 2 ? 2 : 1
+            // 宽屏三列等宽，工作台占左列两行；窄屏主入口横跨一行。
+            columns: fittingColumns >= 3 ? 3 : fittingColumns >= 2 ? 2 : 1
             uniformCellWidths: true
             rowSpacing: dashboard.spacing
             columnSpacing: dashboard.spacing
-            readonly property bool wide: columns === 4
+            readonly property bool wide: columns === 3
             readonly property int cardHeight: wide ? Math.max(home.touchMode ? 124 : 104,
                 Math.min(216, (home.availableHeight - 200) / 2)) : (home.touchMode ? 96 : 76)
 
@@ -119,13 +121,14 @@ ScrollView {
                     objectName: "homeLauncher" + index
                     Layout.row: primary ? 0 : launcher.wide ? Math.floor((index - 1) / 2)
                                              : 1 + Math.floor((index - 1) / launcher.columns)
-                    Layout.column: primary ? 0 : launcher.wide ? 2 + (index - 1) % 2
+                    Layout.column: primary ? 0 : launcher.wide ? 1 + (index - 1) % 2
                                                 : (index - 1) % launcher.columns
-                    Layout.columnSpan: primary ? Math.min(2, launcher.columns) : 1
+                    Layout.columnSpan: primary && !launcher.wide ? launcher.columns : 1
                     Layout.rowSpan: primary && launcher.wide ? 2 : 1
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
+                    Layout.minimumHeight: implicitContentHeight + topPadding + bottomPadding
                     Layout.preferredHeight: primary ? (launcher.wide ? 2 * launcher.cardHeight + launcher.rowSpacing
                                                        : home.touchMode ? 176 : 144) : launcher.cardHeight
                     padding: home.compact ? 10 : 16
@@ -189,11 +192,10 @@ ScrollView {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                visible: tile.primary || !tile.enabled
-                                text: tile.enabled ? "配置试验参数并执行校验" : "需要管理员权限"
+                                text: tile.modelData.detail + (tile.enabled ? "" : "\n需要管理员权限")
                                 color: metrics.secondaryText
                                 font.pixelSize: metrics.captionSize
-                                horizontalAlignment: Text.AlignHCenter
+                                horizontalAlignment: tile.primary ? Text.AlignHCenter : Text.AlignLeft
                                 wrapMode: Text.Wrap
                             }
                         }
@@ -201,11 +203,16 @@ ScrollView {
                             visible: tile.primary
                             Layout.alignment: Qt.AlignHCenter
                             padding: metrics.controlPadding
+                            Layout.minimumHeight: metrics.controlHeight
+                            verticalAlignment: Text.AlignVCenter
                             text: "进入工作台"
                             font.pixelSize: metrics.bodySize
                             font.bold: true
-                            color: "#08111f"
-                            background: Rectangle { radius: metrics.controlRadius; color: metrics.accent }
+                            color: metrics.dark ? "#061826" : "#ffffff"
+                            background: Rectangle {
+                                radius: metrics.controlRadius
+                                color: metrics.dark ? "#52d7f1" : "#1467bf"
+                            }
                         }
                     }
                 }

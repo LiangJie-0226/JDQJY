@@ -109,10 +109,12 @@ int main(int argc, char *argv[])
 
     ThemeManager::instance()->loadDefaultTheme();
 
-    // 启动时展示只读首页，功能入口负责登录认证。
+    // 数据库就绪后恢复上次登录，首次使用或主动退出后仍由入口要求认证。
+    AuthService::instance()->restoreSession();
     MainWindow w;
     if (w.status() != QQuickView::Ready)
         return EXIT_FAILURE;
+    // 使用系统标题栏提供最小化、最大化和关闭操作。
     w.show();
 
     return app.exec();

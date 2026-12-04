@@ -1,4 +1,4 @@
-// 作者 Liangjie，2026-11-26。案例编辑使用纵向表单，底部保留保存操作。
+// 作者 Liangjie，2026-11-26。案例编辑的表单独立滚动，操作集中在页头。
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
@@ -18,6 +18,7 @@ Rectangle {
     property string xmlName: ""
     property string errorText: ""
     property bool editing: true
+    property bool previewActionsEnabled: false
     property string executionMode: ""
     property string executionVoltage: ""
     property bool stepUp: false
@@ -26,6 +27,8 @@ Rectangle {
     signal clearRequested()
     signal saveRequested()
     signal cancelRequested()
+    signal downloadRequested()
+    signal editRequested()
     UiMetrics { id: metrics; touch: page.touchMode }
     readonly property Item focusedField: nameField.activeFocus ? nameField : versionField.activeFocus ? versionField
                                        : descriptionField.activeFocus ? descriptionField
@@ -63,26 +66,85 @@ Rectangle {
         color: metrics.secondaryText
         font.pixelSize: metrics.bodySize
     }
+    component PreviewRow: GridLayout {
+        id: detail
+        required property string label
+        property string value: ""
+        Layout.fillWidth: true
+        columns: width >= 320 ? 2 : 1
+        columnSpacing: metrics.gap
+        rowSpacing: 2
+        Caption {
+            Layout.preferredWidth: detail.columns === 2 ? 122 : -1
+            text: detail.label
+        }
+        Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: detail.value.trim() || "—"
+            color: metrics.text
+            font.pixelSize: metrics.bodySize
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: metrics.gap
         anchors.bottomMargin: metrics.gap + keyboard.inset
         spacing: page.compactEditor ? 6 : metrics.gap
-        Rectangle {
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: metrics.controlHeight
             visible: !page.compactEditor
-            color: metrics.card
+            spacing: metrics.controlSpacing
             Caption {
-                anchors.fill: parent
-                leftPadding: metrics.gap
-                verticalAlignment: Text.AlignVCenter
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: page.heading
                 color: metrics.text
                 font.pixelSize: metrics.titleSize
                 font.bold: true
                 elide: Text.ElideRight
             }
+            IndustrialButton {
+                visible: !page.editing
+                enabled: page.previewActionsEnabled
+                touchMode: page.touchMode
+                text: "下载 XML"
+                icon.source: "../icons/action-export.svg"
+                onClicked: page.downloadRequested()
+            }
+            IndustrialButton {
+                visible: !page.editing
+                enabled: page.previewActionsEnabled
+                touchMode: page.touchMode
+                primary: true
+                text: "编辑"
+                icon.source: "../icons/action-edit.svg"
+                onClicked: page.editRequested()
+            }
+            IndustrialButton {
+                visible: page.editing
+                touchMode: page.touchMode
+                text: "取消"
+                icon.source: dismissIcon
+                onClicked: page.cancelRequested()
+            }
+            IndustrialButton {
+                visible: page.editing
+                touchMode: page.touchMode
+                primary: true
+                text: "保存"
+                icon.source: "../icons/check.svg"
+                enabled: page.caseName.trim().length > 0
+                onClicked: page.saveRequested()
+            }
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 1
+            visible: !page.compactEditor
+            color: metrics.border
         }
         ScrollView {
             id: scroll
@@ -95,83 +157,112 @@ Rectangle {
             ColumnLayout {
                 width: scroll.availableWidth
                 spacing: metrics.gap
-                GridLayout {
-                    id: identityFields
+                IndustrialPanel {
                     Layout.fillWidth: true
-                    columns: width >= 420 ? 2 : 1
-                    columnSpacing: metrics.gap
-                    rowSpacing: metrics.gap
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        Layout.preferredWidth: 1
-                        Caption { text: "案例名称" }
-                        Field { id: nameField; Accessible.name: "案例名称" }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        Layout.preferredWidth: 1
-                        Caption { text: "版本" }
-                        Field { id: versionField; Accessible.name: "版本" }
-                    }
-                }
-                Caption { text: "执行模式"; visible: !page.editing }
-                Field {
                     visible: !page.editing
-                    Layout.maximumWidth: identityFields.columns === 2 ? (identityFields.width - metrics.gap) / 2 : identityFields.width
-                    text: page.executionMode || "—"
-                    Accessible.name: "执行模式"
-                }
-                Caption { text: "描述" }
-                IndustrialTextArea {
-                    id: descriptionField
                     touchMode: page.touchMode
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.max(104, contentHeight + topPadding + bottomPadding)
-                    Accessible.name: "描述"
-                    readOnly: !page.editing
-                    onActiveFocusChanged: if (activeFocus) Qt.callLater(page.revealFocusedField)
-                    onCursorRectangleChanged: if (activeFocus) Qt.callLater(page.revealFocusedField)
+                    heading: "基本信息"
+                    PreviewRow { label: "案例名称"; value: page.caseName }
+                    PreviewRow { label: "版本"; value: page.version }
+                    PreviewRow { label: "执行模式"; value: page.executionMode }
+                    PreviewRow { label: "状态"; value: page.enabledCase ? "启用" : "停用" }
+                    PreviewRow { label: "描述"; value: page.description }
                 }
-                Caption { text: "XML 范围说明" }
-                Field { id: scopeField; Accessible.name: "XML 范围说明" }
-                Caption { text: page.stepUp ? "步进电压范围（mV）" : "额定电压（mV）"; visible: !page.editing }
-                Field {
+                IndustrialPanel {
+                    Layout.fillWidth: true
                     visible: !page.editing
-                    Layout.maximumWidth: identityFields.columns === 2 ? (identityFields.width - metrics.gap) / 2 : identityFields.width
-                    text: page.executionVoltage || "—"
-                    Accessible.name: page.stepUp ? "步进电压范围" : "额定电压"
+                    touchMode: page.touchMode
+                    heading: "执行参数"
+                    PreviewRow {
+                        label: page.stepUp ? "步进电压范围（mV）" : "额定电压（mV）"
+                        value: page.executionVoltage
+                    }
                 }
-                RowLayout {
+                IndustrialPanel {
                     Layout.fillWidth: true
-                    IndustrialCheckBox {
-                        id: activeField
-                        touchMode: page.touchMode
-                        text: "启用"
-                        enabled: page.editing
-                        Layout.minimumHeight: metrics.controlHeight
-                    }
-                    Caption {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        text: "XML 文件：" + (page.xmlName || "无")
-                        wrapMode: Text.WrapAnywhere
-                    }
+                    visible: !page.editing
+                    touchMode: page.touchMode
+                    heading: "XML 文件"
+                    PreviewRow { label: "文件名"; value: page.xmlName }
+                    PreviewRow { label: "XML 范围说明"; value: page.scope }
                 }
-                RowLayout {
+                ColumnLayout {
+                    Layout.fillWidth: true
                     visible: page.editing
-                    IndustrialButton {
-                        touchMode: page.touchMode
-                        text: "选择 XML"
-                        onClicked: {
-                            const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.OpenFile,
-                                                                         "选择 XML 文件", "", "XML 文件 (*.xml)", "")
-                            if (String(selected).length > 0)
-                                page.xmlSelected(selected)
+                    spacing: metrics.gap
+                    GridLayout {
+                        id: identityFields
+                        Layout.fillWidth: true
+                        columns: width >= 420 ? 2 : 1
+                        columnSpacing: metrics.gap
+                        rowSpacing: metrics.gap
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 1
+                            Caption { text: "案例名称" }
+                            Field { id: nameField; Accessible.name: "案例名称" }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 1
+                            Caption { text: "版本" }
+                            Field { id: versionField; Accessible.name: "版本" }
                         }
                     }
-                    IndustrialButton { touchMode: page.touchMode; text: "清除"; enabled: page.xmlName.length > 0; onClicked: page.clearRequested() }
+                    Caption { text: "描述" }
+                    IndustrialTextArea {
+                        id: descriptionField
+                        touchMode: page.touchMode
+                        Layout.fillWidth: true
+                        // 短屏减少空白，长描述仍随内容展开，由表单统一滚动。
+                        Layout.preferredHeight: Math.max(page.height < metrics.controlHeight * 16 ? metrics.controlHeight * 2 : 104,
+                                                         contentHeight + topPadding + bottomPadding)
+                        Accessible.name: "描述"
+                        readOnly: !page.editing
+                        onActiveFocusChanged: if (activeFocus) Qt.callLater(page.revealFocusedField)
+                        onCursorRectangleChanged: if (activeFocus) Qt.callLater(page.revealFocusedField)
+                    }
+                    Caption { text: "XML 范围说明" }
+                    Field { id: scopeField; Accessible.name: "XML 范围说明" }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        IndustrialCheckBox {
+                            id: activeField
+                            touchMode: page.touchMode
+                            text: "启用"
+                            enabled: page.editing
+                            Layout.minimumHeight: metrics.controlHeight
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: "XML 文件：" + (page.xmlName || "无")
+                            wrapMode: Text.WrapAnywhere
+                        }
+                    }
+                    RowLayout {
+                        visible: page.editing
+                        IndustrialButton {
+                            touchMode: page.touchMode
+                            text: "选择 XML"
+                            icon.source: folderIcon
+                            onClicked: {
+                                const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.OpenFile,
+                                                                             "选择 XML 文件", "", "XML 文件 (*.xml)", "")
+                                if (String(selected).length > 0)
+                                    page.xmlSelected(selected)
+                            }
+                        }
+                        IndustrialButton {
+                            touchMode: page.touchMode
+                            text: "清除"
+                            icon.source: dismissIcon
+                            enabled: page.xmlName.length > 0
+                            onClicked: page.clearRequested()
+                        }
+                    }
                 }
                 Caption {
                     visible: page.errorText.length > 0
@@ -180,20 +271,6 @@ Rectangle {
                     color: metrics.error
                     wrapMode: Text.WrapAnywhere
                 }
-            }
-        }
-        RowLayout {
-            visible: page.editing
-            Layout.alignment: Qt.AlignRight
-            IndustrialButton { touchMode: page.touchMode; text: "取消"; onClicked: page.cancelRequested() }
-            IndustrialButton {
-                touchMode: page.touchMode
-                primary: true
-                text: "保存"
-                icon.source: "../icons/check.svg"
-                Layout.minimumHeight: metrics.controlHeight
-                enabled: page.caseName.trim().length > 0
-                onClicked: page.saveRequested()
             }
         }
     }

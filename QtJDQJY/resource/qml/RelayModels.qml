@@ -120,12 +120,15 @@ Rectangle {
         anchors.margins: metrics.gap
         columns: page.splitView ? 2 : 1
         columnSpacing: metrics.gap
+        readonly property int listWidth: Math.round(Math.max(280, (width - columnSpacing) * 0.26))
         rowSpacing: metrics.gap
         IndustrialSurface {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumWidth: 0
-            Layout.preferredWidth: page.splitView ? workspace.width * 0.36 : -1
+            // 双栏时锁定列表宽度，避免右侧预览和编辑表单的尺寸差异移动分隔线。
+            Layout.minimumWidth: page.splitView ? workspace.listWidth : 0
+            Layout.preferredWidth: page.splitView ? workspace.listWidth : -1
+            Layout.maximumWidth: page.splitView ? workspace.listWidth : Infinity
             Layout.preferredHeight: page.splitView || !page.selectedModel ? -1 : workspace.height * 0.42
             visible: !page.editorOpen || page.splitView
             touchMode: page.touchMode
@@ -147,48 +150,53 @@ Rectangle {
                     }
                 }
             }
-            GridLayout {
-                id: filters
+            RowLayout {
                 Layout.fillWidth: true
-                    columns: width >= 420 ? 3 : 2
-                    columnSpacing: metrics.gap
-                    rowSpacing: metrics.gap
-                    IndustrialTextField {
-                        id: searchBox
-                        touchMode: page.touchMode
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        Layout.preferredHeight: metrics.controlHeight
-                        placeholderText: "搜索型号"
-                        Layout.columnSpan: filters.columns
-                        onAccepted: page.submitSearch()
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        TextLine { text: "额定电压"; color: metrics.secondaryText }
-                        FilterPicker {
+                spacing: 6
+                IndustrialTextField {
+                    id: searchBox
+                    touchMode: page.touchMode
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: metrics.controlHeight
+                    placeholderText: "搜索型号"
+                    onAccepted: page.submitSearch()
+                }
+                Action {
+                    text: "查询"
+                    display: AbstractButton.IconOnly
+                    icon.source: page.actionIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
+                    ToolTip.visible: hovered
+                    ToolTip.text: text
+                    onClicked: page.submitSearch()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 3
+                    TextLine { text: "额定电压"; color: metrics.secondaryText; font.pixelSize: metrics.captionSize }
+                    FilterPicker {
                         id: voltage
-                        model: ["全部电压", "DC24V", "DC48V", "DC110V", "DC220V", "AC24V", "AC110V", "AC220V"]
-                        }
+                        model: ["全部", "DC24V", "DC48V", "DC110V", "DC220V", "AC24V", "AC110V", "AC220V"]
+                        Accessible.name: "筛选额定电压"
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        TextLine { text: "触点"; color: metrics.secondaryText }
-                        FilterPicker {
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 3
+                    TextLine { text: "触点"; color: metrics.secondaryText; font.pixelSize: metrics.captionSize }
+                    FilterPicker {
                         id: contacts
-                        model: ["全部触点", "1 对触点", "2 对触点", "3 对触点", "4 对触点",
+                        model: ["全部", "1 对触点", "2 对触点", "3 对触点", "4 对触点",
                                 "5 对触点", "6 对触点", "7 对触点", "8 对触点"]
-                        }
+                        Accessible.name: "筛选触点对数"
                     }
-                    Action {
-                        Layout.columnSpan: filters.columns === 2 ? 2 : 1
-                        Layout.alignment: Qt.AlignRight | Qt.AlignBottom
-                        text: "查询"
-                        icon.source: page.actionIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
-                        onClicked: page.submitSearch()
-                    }
+                }
             }
             ListView {
                 id: listing
@@ -203,7 +211,7 @@ Rectangle {
                     id: row
                     required property var modelData
                     width: listing.width
-                    padding: metrics.gap
+                    padding: page.touchMode ? metrics.gap : 6
                     readonly property bool picked: row.modelData.modelId === page.selectedModelId
                     background: Rectangle {
                         color: row.picked ? (metrics.dark ? "#293a5e" : "#e0effd") : metrics.surface
@@ -224,7 +232,7 @@ Rectangle {
                                 spacing: 3
                                 TextLine {
                                     text: row.modelData.code
-                                    font.bold: true
+                                    font.weight: Font.Medium
                                     wrapMode: Text.NoWrap
                                     elide: Text.ElideRight
                                     ToolTip.visible: codeHover.hovered && truncated
@@ -244,6 +252,7 @@ Rectangle {
                                 text: "编辑"
                                 enabled: page.operationsAllowed && !page.editorOpen
                                 display: AbstractButton.IconOnly
+                                Layout.preferredWidth: page.touchMode ? 48 : 32
                                 icon.source: "../icons/action-edit.svg"
                                 ToolTip.visible: hovered
                                 ToolTip.text: text
@@ -256,6 +265,7 @@ Rectangle {
                                 text: "删除"
                                 enabled: page.operationsAllowed && !page.editorOpen
                                 display: AbstractButton.IconOnly
+                                Layout.preferredWidth: page.touchMode ? 48 : 32
                                 icon.source: "../icons/action-delete.svg"
                                 icon.color: metrics.error
                                 ToolTip.visible: hovered
@@ -303,7 +313,6 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
-            Layout.preferredWidth: page.splitView ? workspace.width * 0.62 : -1
             sourceComponent: RelayModelEditor {
                 objectName: "relayModelInlineEditor"
                 touchMode: page.touchMode
@@ -319,7 +328,6 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
-            Layout.preferredWidth: page.splitView ? workspace.width * 0.66 : -1
             Layout.preferredHeight: page.splitView ? -1 : workspace.height * 0.53
             onLoaded: page.refreshPreview()
             sourceComponent: RelayModelEditor {

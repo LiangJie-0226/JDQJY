@@ -53,18 +53,11 @@ IndustrialSurface {
     }
 
     component ModelTab: IndustrialTab {
-        id: tab
         touchMode: editor.touchMode
-        width: Math.min(104, Math.max(0, (tabs.availableWidth - 2 * tabs.spacing) / 3))
-        readonly property color titleColor: tab.checked ? (metrics.dark ? "#061826" : "#ffffff") : metrics.text
-        palette.buttonText: tab.titleColor
-        palette.windowText: tab.titleColor
-        background: Rectangle {
-            topLeftRadius: metrics.controlRadius
-            topRightRadius: metrics.controlRadius
-            color: tab.checked ? (metrics.dark ? "#89d9e9" : "#1467bf") : metrics.card
-            border.color: tab.checked || tab.visualFocus ? metrics.accent : metrics.border
-        }
+        width: Math.min(144, Math.max(0, (tabs.availableWidth - 2 * tabs.spacing) / 3))
+        display: width >= 108 ? AbstractButton.TextBesideIcon : AbstractButton.TextOnly
+        leftPadding: width < 108 ? 4 : metrics.controlPadding
+        rightPadding: leftPadding
     }
 
     ColumnLayout {
@@ -75,18 +68,50 @@ IndustrialSurface {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: metrics.controlHeight + metrics.gap
-            visible: !editor.compactEditor && editor.heading.length > 0
+            visible: !editor.compactEditor
             color: metrics.card
-            Label {
+            RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: metrics.gap
                 anchors.rightMargin: metrics.gap
-                verticalAlignment: Text.AlignVCenter
-                text: editor.heading
-                color: metrics.text
-                font.pixelSize: metrics.titleSize
-                font.bold: true
-                elide: Text.ElideRight
+                spacing: metrics.gap
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: editor.heading
+                    color: metrics.text
+                    font.pixelSize: metrics.titleSize
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+                IndustrialButton {
+                    visible: editor.readOnly
+                    touchMode: editor.touchMode
+                    primary: true
+                    text: "编辑"
+                    icon.source: "../icons/action-edit.svg"
+                    onClicked: editor.editRequested()
+                }
+                IndustrialButton {
+                    visible: !editor.readOnly
+                    touchMode: editor.touchMode
+                    text: "取消"
+                    icon.source: dismissIcon
+                    Layout.minimumHeight: metrics.controlHeight
+                    onClicked: editor.cancelRequested()
+                }
+                IndustrialButton {
+                    visible: !editor.readOnly
+                    touchMode: editor.touchMode
+                    primary: true
+                    text: "保存"
+                    icon.source: "../icons/check.svg"
+                    Layout.minimumHeight: metrics.controlHeight
+                    onClicked: {
+                        Qt.inputMethod.hide()
+                        editor.saveRequested()
+                    }
+                }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
         }
@@ -100,9 +125,9 @@ IndustrialSurface {
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
             }
             onCurrentIndexChanged: editor.sectionChanged(currentIndex)
-            ModelTab { text: "基本信息" }
-            ModelTab { text: "测试项目" }
-            ModelTab { text: "关联案例" }
+            ModelTab { text: "基本信息"; icon.source: "../icons/nav-about.svg"; onClicked: tabs.setCurrentIndex(0) }
+            ModelTab { text: "测试项目"; icon.source: "../icons/tab-task.svg"; onClicked: tabs.setCurrentIndex(1) }
+            ModelTab { text: "关联案例"; icon.source: "../icons/tab-testcase.svg"; onClicked: tabs.setCurrentIndex(2) }
         }
         StackLayout {
             Layout.fillWidth: true
@@ -128,45 +153,6 @@ IndustrialSurface {
             wrapMode: Text.WrapAnywhere
             text: editor.feedback
             color: metrics.error
-        }
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: controls.implicitHeight + 2 * metrics.gap
-            color: metrics.card
-            Rectangle { width: parent.width; height: 1; color: metrics.border }
-            RowLayout {
-            id: controls
-            anchors.right: parent.right
-            anchors.rightMargin: metrics.gap
-            anchors.verticalCenter: parent.verticalCenter
-            IndustrialButton {
-                visible: editor.readOnly
-                touchMode: editor.touchMode
-                primary: true
-                text: "编辑型号"
-                icon.source: "../icons/action-edit.svg"
-                onClicked: editor.editRequested()
-            }
-            IndustrialButton {
-                visible: !editor.readOnly
-                touchMode: editor.touchMode
-                text: "取消"
-                Layout.minimumHeight: metrics.controlHeight
-                onClicked: editor.cancelRequested()
-            }
-            IndustrialButton {
-                visible: !editor.readOnly
-                touchMode: editor.touchMode
-                primary: true
-                text: "保存"
-                icon.source: "../icons/check.svg"
-                Layout.minimumHeight: metrics.controlHeight
-                onClicked: {
-                    Qt.inputMethod.hide()
-                    editor.saveRequested()
-                }
-            }
-            }
         }
     }
 }

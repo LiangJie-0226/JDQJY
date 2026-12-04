@@ -37,6 +37,7 @@ Rectangle {
             Layout.alignment: Qt.AlignRight
             Layout.minimumHeight: metrics.controlHeight
             text: "关闭"
+            icon.source: dismissIcon
             onClicked: page.closeRequested()
         }
     }

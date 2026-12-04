@@ -13,6 +13,7 @@ Rectangle {
     property var edits: ({})
     property string feedback: ""
     property Item focusedInput
+    property Item saveHost
     signal saveRequested(var edits)
     signal resetRequested()
     signal themePreview(string theme)
@@ -75,6 +76,34 @@ Rectangle {
         anchors.margins: metrics.gap
         anchors.bottomMargin: metrics.gap + keyboard.inset
         spacing: metrics.gap
+        RowLayout {
+            id: inlineActions
+            visible: !page.saveHost || page.feedback.length > 0
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: page.feedback || (!page.saveHost && page.operationsAllowed && Object.keys(page.edits).length === 0
+                                        ? "修改配置后可保存" : "")
+                color: metrics.secondaryText
+                wrapMode: Text.WrapAnywhere
+            }
+            IndustrialButton {
+                objectName: "saveSettingsButton"
+                parent: page.saveHost || inlineActions
+                touchMode: page.touchMode
+                primary: true
+                visible: page.operationsAllowed
+                text: "保存"
+                icon.source: "../icons/check.svg"
+                enabled: Object.keys(page.edits).length > 0
+                Layout.minimumHeight: metrics.controlHeight
+                onClicked: {
+                    Qt.inputMethod.hide()
+                    page.saveRequested(page.edits)
+                }
+            }
+        }
         ScrollView {
             id: list
             Layout.fillWidth: true
@@ -104,7 +133,9 @@ Rectangle {
                             heading: "程控电源"
                             hint: "所有工位共用一台程控电源"
                             iconSource: page.sectionIcon("M12 3v8M7 6a8 8 0 1 0 10 0")
-                            definitions: page.fields.filter(entry => entry.group === "程控电源")
+                            definitions: page.fields.filter(entry => entry.group === "程控电源"
+                                && entry.key !== "power_supply/simulationScenario"
+                                && entry.key !== "power_supply/simulationRiseMs")
                         }
                         ConfigGroup {
                             Layout.fillWidth: true
@@ -139,41 +170,6 @@ Rectangle {
                             definitions: page.fields.filter(entry => entry.key === "system_config/report_output_dir")
                         }
                     }
-                }
-            }
-        }
-        Label {
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: page.feedback
-            color: metrics.secondaryText
-            wrapMode: Text.WrapAnywhere
-        }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: metrics.gap
-            // 有未保存的修改时才能保存，并提供放弃入口。
-            IndustrialButton {
-                objectName: "resetSettingsButton"
-                touchMode: page.touchMode
-                text: "放弃更改"
-                icon.source: "../icons/action-reset.svg"
-                visible: page.operationsAllowed && Object.keys(page.edits).length > 0
-                Layout.minimumHeight: metrics.controlHeight
-                onClicked: page.resetRequested()
-            }
-            IndustrialButton {
-                objectName: "saveSettingsButton"
-                touchMode: page.touchMode
-                primary: true
-                visible: page.operationsAllowed
-                text: "保存"
-                icon.source: "../icons/check.svg"
-                enabled: Object.keys(page.edits).length > 0
-                Layout.minimumHeight: metrics.controlHeight
-                onClicked: {
-                    Qt.inputMethod.hide()
-                    page.saveRequested(page.edits)
                 }
             }
         }

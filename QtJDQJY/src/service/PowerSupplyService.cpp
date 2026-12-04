@@ -316,7 +316,8 @@ void PowerSupplyService::handleResponseLine(const QString &line)
     if (!m_preparing)
         return;
 
-    if (qAbs(voltageV - m_targetVoltageV) <= m_voltageToleranceV)
+    // 十进制边界如10.050-10.000可能略大于0.05，避免边界合格值被浮点误差拒绝。
+    if (qAbs(voltageV - m_targetVoltageV) <= m_voltageToleranceV + 1e-9)
         ++m_stableSampleCount;
     else
         m_stableSampleCount = 0;

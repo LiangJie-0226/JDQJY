@@ -5,6 +5,16 @@
 #include "AuthService.h"
 #include "persist/Repository/UserRepo.h"
 #include <QCryptographicHash>
+#include <QSettings>
+#include <QUuid>
+
+namespace {
+QString sessionProof(const User &user, const QString &token)
+{
+    return QCryptographicHash::hash((user.passwordHash + token).toUtf8(),
+                                    QCryptographicHash::Sha256).toHex();
+}
+}
 
 /**
  * @brief 获取 AuthService 单例（惰性创建）。
@@ -51,8 +61,34 @@ User AuthService::login(const QString &username, const QString &password)
     }
     UserRepo::instance()->updateLastLogin(u.userId);
     m_currentUser = u;
+    // 保存本机登录凭证；密码变更后校验失效，不保存明文密码。
+    QSettings settings;
+    const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    settings.setValue(QStringLiteral("login/sessionUser"), u.username);
+    settings.setValue(QStringLiteral("login/sessionToken"), token);
+    settings.setValue(QStringLiteral("login/sessionProof"), sessionProof(u, token));
+    settings.sync();
     emit loginSucceeded(u);
     return u;
+}
+
+bool AuthService::restoreSession()
+{
+    QSettings settings;
+    const QString account = settings.value(QStringLiteral("login/sessionUser")).toString();
+    const QString token = settings.value(QStringLiteral("login/sessionToken")).toString();
+    if (account.isEmpty() || token.isEmpty())
+        return false;
+    const User user = UserRepo::instance()->findByUsername(account);
+    if (!user.isValid() || settings.value(QStringLiteral("login/sessionProof")).toString()
+                                != sessionProof(user, token)) {
+        logout();
+        return false;
+    }
+    m_currentUser = user;
+    UserRepo::instance()->updateLastLogin(user.userId);
+    emit loginSucceeded(user);
+    return true;
 }
 
 /**
@@ -60,6 +96,11 @@ User AuthService::login(const QString &username, const QString &password)
  */
 void AuthService::logout()
 {
+    QSettings settings;
+    settings.remove(QStringLiteral("login/sessionUser"));
+    settings.remove(QStringLiteral("login/sessionToken"));
+    settings.remove(QStringLiteral("login/sessionProof"));
+    settings.sync();
     if (!m_currentUser.isValid())
         return;
 

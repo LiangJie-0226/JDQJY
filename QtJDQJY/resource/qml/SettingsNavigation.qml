@@ -71,7 +71,7 @@ TabBar {
             }
         }
     }
-    SettingsTab { text: "运行配置"; icon.source: "../icons/home-gear.svg" }
-    SettingsTab { text: "用户管理"; icon.source: "../icons/nav-users.svg" }
-    SettingsTab { text: "系统信息"; icon.source: "../icons/nav-about.svg" }
+    SettingsTab { text: "运行配置"; icon.source: "../icons/home-gear.svg"; onClicked: tabs.setCurrentIndex(0) }
+    SettingsTab { text: "用户管理"; icon.source: "../icons/nav-users.svg"; onClicked: tabs.setCurrentIndex(1) }
+    SettingsTab { text: "系统信息"; icon.source: "../icons/nav-about.svg"; onClicked: tabs.setCurrentIndex(2) }
 }

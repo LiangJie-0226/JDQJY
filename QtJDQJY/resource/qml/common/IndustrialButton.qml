@@ -8,6 +8,10 @@ Button {
     property bool primary: false
     property bool destructive: false
     property bool selected: false
+    readonly property url folderIcon: "data:image/svg+xml," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10l-2 11H3l3-8h15" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    readonly property url dismissIcon: "data:image/svg+xml," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>')
     UiMetrics { id: metrics; touch: button.touchMode }
     implicitHeight: Math.max(metrics.controlHeight, implicitContentHeight + 16)
     leftPadding: metrics.controlPadding

@@ -33,6 +33,7 @@ cp -a "$project/data/templates/." "$payload/data/templates/"
 qt_libs=$("$qmake" -query QT_INSTALL_LIBS)
 qt_plugins=$("$qmake" -query QT_INSTALL_PLUGINS)
 qt_qml=$("$qmake" -query QT_INSTALL_QML)
+test -f "$qt_plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" && test -f "$qt_qml/QtQuick/VirtualKeyboard/qmldir" || { echo "Qt 虚拟键盘组件缺失，请重新构建 ARM64 编译镜像。" >&2; exit 1; }
 cp -a "$qt_plugins/." "$payload/plugins/"
 cp -a "$qt_qml/." "$payload/qml/"
 # 保留共享库版本链接，并包含 Qt 随附的 ICU 等顶层共享库。
@@ -55,6 +56,7 @@ export QML_IMPORT_PATH="$app_dir/qml"
 export QML2_IMPORT_PATH="$app_dir/qml"
 # XFCE 默认使用 X11；显式设置仍允许现场覆盖。软件渲染用于规避板载 GPU 驱动差异。
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
+export QT_IM_MODULE=qtvirtualkeyboard
 export QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-software}"
 exec "$app_dir/RelayTesterHost" "$@"
 EOF

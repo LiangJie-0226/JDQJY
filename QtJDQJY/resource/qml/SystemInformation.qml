@@ -11,6 +11,7 @@ ScrollView {
     property var entries: []
     UiMetrics { id: metrics; touch: page.touchMode }
     contentWidth: availableWidth
+    clip: true
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
     ColumnLayout {
@@ -29,10 +30,13 @@ ScrollView {
                     Layout.fillWidth: true
                     background: IndustrialSurface { touchMode: page.touchMode; inset: true }
                     contentItem: GridLayout {
-                        columns: row.width >= 480 ? 2 : 1
+                        id: fields
+                        columns: width >= 480 ? 2 : 1
                         columnSpacing: metrics.gap
                         Label {
-                            Layout.preferredWidth: row.width >= 480 ? 150 : -1
+                            Layout.fillWidth: fields.columns === 1
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: fields.columns === 2 ? 150 : -1
                             text: row.modelData.label
                             color: metrics.text
                             font.bold: true

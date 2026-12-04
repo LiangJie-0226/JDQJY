@@ -8,6 +8,7 @@ Dialog {
     property bool destructive: false
     property string confirmText: qsTr("确定")
     property string cancelText: qsTr("取消")
+    property url confirmIcon
     UiMetrics { id: metrics; touch: dialog.touchMode }
     palette.windowText: metrics.text
     palette.text: metrics.text
@@ -38,6 +39,7 @@ Dialog {
             id: cancelButton
             touchMode: dialog.touchMode
             text: dialog.cancelText
+            icon.source: dismissIcon
             visible: text.length > 0
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
@@ -47,7 +49,9 @@ Dialog {
             destructive: dialog.destructive
             primary: !destructive
             text: dialog.confirmText
-            icon.source: destructive ? "../../icons/action-delete.svg" : ""
+            icon.source: destructive ? "../../icons/action-delete.svg"
+                         : dialog.confirmIcon.toString().length > 0 ? dialog.confirmIcon
+                         : dialog.cancelText.length === 0 ? dismissIcon : "../../icons/check.svg"
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
         }
     }

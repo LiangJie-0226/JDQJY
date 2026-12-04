@@ -16,6 +16,7 @@ Rectangle {
     property var cases: []
     property int selectedId: -1
     property bool editing: false
+    property bool previewOpen: false
     property url pendingXml
     property bool clearXml: false
     readonly property var selectedCase: cases.find(entry => entry.caseId === selectedId)
@@ -109,11 +110,14 @@ Rectangle {
         clearXml = false
     }
     onCasesChanged: {
-        if (!editing && !selectedCase)
+        if (!editing && !selectedCase) {
+            previewOpen = false
             selectedId = cases[0]?.caseId ?? -1
+        }
     }
     onSelectedCaseChanged: if (!editing) loadEditor()
     onEditingChanged: if (!editing) {
+        previewOpen = false
         if (!selectedCase)
             selectedId = cases[0]?.caseId ?? -1
         loadEditor()
@@ -125,15 +129,17 @@ Rectangle {
         anchors.margins: metrics.gap
         anchors.bottomMargin: metrics.gap + keyboard.inset
         columns: page.split ? 2 : 1
+        readonly property int listWidth: Math.round(Math.max(280, (width - columnSpacing) * 0.26))
         columnSpacing: metrics.gap
         rowSpacing: metrics.gap
         IndustrialSurface {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumWidth: 0
-            Layout.preferredWidth: page.split ? workspace.width / 3 : -1
-            Layout.preferredHeight: page.split ? -1 : workspace.height * 0.54
-            visible: page.split || !page.editing
+            Layout.minimumWidth: page.split ? workspace.listWidth : 0
+            Layout.preferredWidth: page.split ? workspace.listWidth : -1
+            Layout.maximumWidth: page.split ? workspace.listWidth : Infinity
+            // 短屏先给列表完整高度，详情按需打开，避免筛选栏把列表挤到只剩一行。
+            visible: page.split || (!page.editing && !page.previewOpen)
             touchMode: page.touchMode
             ColumnLayout {
                 anchors.fill: parent
@@ -150,29 +156,44 @@ Rectangle {
                         onClicked: page.beginEdit(-1)
                     }
                 }
-                IndustrialTextField {
-                    id: searchBox
-                    touchMode: page.touchMode
+                GridLayout {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: metrics.controlHeight
-                    placeholderText: "请输入案例名称"
-                    enabled: !page.editing
-                    onAccepted: page.submitSearch()
-                }
-                TextLine { text: "状态"; color: metrics.secondaryText }
-                RowLayout {
-                    Layout.fillWidth: true
+                    columns: page.split ? 2 : 3
+                    columnSpacing: metrics.controlSpacing
+                    rowSpacing: metrics.controlSpacing
+                    IndustrialTextField {
+                        id: searchBox
+                        touchMode: page.touchMode
+                        Layout.row: 0
+                        Layout.column: 0
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredHeight: metrics.controlHeight
+                        placeholderText: "搜索案例"
+                        enabled: !page.editing
+                        onAccepted: page.submitSearch()
+                    }
                     IndustrialComboBox {
                         id: statusPicker
                         touchMode: page.touchMode
-                        Layout.fillWidth: true
+                        Layout.row: page.split ? 1 : 0
+                        Layout.column: page.split ? 0 : 1
+                        Layout.columnSpan: page.split ? 2 : 1
                         Layout.minimumWidth: 0
+                        Layout.preferredWidth: metrics.bodySize * 9
+                        Layout.fillWidth: page.split
+                        Accessible.name: "案例状态"
                         model: ["全部状态", "启用", "停用"]
                         enabled: !page.editing
                         onActivated: page.searchRequested()
                     }
                     Action {
+                        Layout.row: 0
+                        Layout.column: page.split ? 1 : 2
                         text: "查询"
+                        display: AbstractButton.IconOnly
+                        ToolTip.visible: hovered
+                        ToolTip.text: text
                         icon.source: page.actionIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
                         enabled: !page.editing
                         onClicked: page.submitSearch()
@@ -181,7 +202,7 @@ Rectangle {
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     spacing: metrics.gap
-                    Action { text: "导入 XML"; icon.source: "../icons/action-export.svg"; enabled: page.operationsAllowed && !page.editing; onClicked: page.importXml(-1) }
+                    Action { text: "导入 XML"; icon.source: page.actionIcon("M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"); enabled: page.operationsAllowed && !page.editing; onClicked: page.importXml(-1) }
                     Action {
                         text: "下载模板"; enabled: page.operationsAllowed
                         icon.source: "../icons/action-export.svg"
@@ -204,7 +225,10 @@ Rectangle {
                         padding: 8
                         highlighted: page.selectedId === modelData.caseId
                         enabled: !page.editing
-                        onClicked: page.selectedId = modelData.caseId
+                        onClicked: {
+                            page.selectedId = modelData.caseId
+                            page.previewOpen = true
+                        }
                         background: Rectangle {
                             color: entry.highlighted ? (metrics.dark ? "#293a5e" : "#e0effd") : metrics.surface
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
@@ -233,14 +257,20 @@ Rectangle {
                                 }
                             }
                             Action {
-                                display: AbstractButton.IconOnly
-                                text: "编辑案例"; enabled: page.operationsAllowed
+                                display: page.touchMode || !page.split ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
+                                text: "编辑"; enabled: page.operationsAllowed
+                                Accessible.name: "编辑案例"
+                                ToolTip.visible: hovered
+                                ToolTip.text: "编辑案例"
                                 icon.source: "../icons/action-edit.svg"
                                 onClicked: page.beginEdit(entry.modelData.caseId)
                             }
                             Action {
-                                display: AbstractButton.IconOnly
-                                text: "删除案例"
+                                display: page.touchMode || !page.split ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
+                                text: "删除"
+                                Accessible.name: "删除案例"
+                                ToolTip.visible: hovered
+                                ToolTip.text: "删除案例"
                                 enabled: page.operationsAllowed
                                 icon.source: "../icons/action-delete.svg"
                                 icon.color: metrics.error
@@ -264,12 +294,16 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
-            Layout.preferredWidth: page.split ? workspace.width * 2 / 3 : -1
-            Layout.preferredHeight: page.split || page.editing ? -1 : workspace.height * 0.46
+            visible: page.split || page.editing || page.previewOpen
             touchMode: page.touchMode
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 2
+                Action {
+                    text: "返回案例列表"
+                    visible: !page.split && !page.editing
+                    onClicked: page.previewOpen = false
+                }
                 TestCaseEditor {
                     id: editor
                     objectName: "inlineCaseEditor"
@@ -278,6 +312,9 @@ Rectangle {
                     visible: page.editing || Boolean(page.selectedCase)
                     touchMode: page.touchMode
                     editing: page.editing
+                    previewActionsEnabled: page.operationsAllowed && Boolean(page.selectedCase)
+                    onDownloadRequested: page.downloadXml(page.selectedId, page.selectedCase.suggestedFile)
+                    onEditRequested: page.beginEdit(page.selectedId)
                     executionMode: page.selectedCase?.executionMode || ""
                     executionVoltage: page.selectedCase?.executionVoltage || ""
                     stepUp: page.selectedCase?.stepUp ?? false
@@ -301,20 +338,6 @@ Rectangle {
                     Layout.fillHeight: true
                     visible: !editor.visible
                     text: "暂无可预览案例"
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 1
-                    color: metrics.border
-                    visible: !page.editing && Boolean(page.selectedCase)
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: !page.editing && Boolean(page.selectedCase)
-                    spacing: 6
-                    Item { Layout.fillWidth: true }
-                    Action { text: "下载 XML"; enabled: page.operationsAllowed; icon.source: "../icons/action-export.svg"; onClicked: page.downloadXml(page.selectedId, page.selectedCase.suggestedFile) }
-                    Action { text: "编辑案例"; enabled: page.operationsAllowed; primary: true; icon.source: "../icons/action-edit.svg"; onClicked: page.beginEdit(page.selectedId) }
                 }
             }
         }

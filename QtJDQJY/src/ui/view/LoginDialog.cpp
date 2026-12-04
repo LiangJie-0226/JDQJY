@@ -52,7 +52,10 @@ LoginDialog::LoginDialog(QWindow *parent)
     const auto *targetScreen = parent ? parent->screen() : QGuiApplication::primaryScreen();
     if (targetScreen) {
         const QRect available = targetScreen->availableGeometry();
-        resize(qMin(480, available.width()), qMin(540, available.height()));
+        // 工作区还要容纳系统标题栏和边框，高 DPI 时限制的是客户区大小。
+        const int clientWidth = qMin(480, qMax(1, available.width() - 24));
+        const int clientHeight = qMin(540, qMax(1, available.height() - 48));
+        resize(clientWidth, clientHeight);
         setPosition(available.center() - QPoint(width() / 2, height() / 2));
     } else {
         resize(480, 540);

@@ -14,6 +14,7 @@ Rectangle {
     property string finishedText: ""
     property string finishedTone: "neutral"
     property bool followLatest: false
+    property bool loadingReport: false
     property bool reportsAvailable: false
     property string scanParameters: ""
     property string currentVoltage: ""
@@ -31,9 +32,41 @@ Rectangle {
     UiMetrics { id: metrics; touch: page.touchMode }
     color: metrics.surface
 
+    property int selectedRound: 0
+    property int roundRevision: 0
+    readonly property int availableRounds: {
+        const revision = roundRevision
+        return roundModel ? roundModel.rowCount() : rounds.length
+    }
+    readonly property var selectedEntry: {
+        const revision = roundRevision
+        if (!availableRounds)
+            return null
+        const row = followLatest ? availableRounds - 1 : Math.min(selectedRound, availableRounds - 1)
+        return roundModel ? roundModel.data(roundModel.index(row, 0), Qt.UserRole) : rounds[row]
+    }
+    readonly property int displayedRound: followLatest ? availableRounds - 1
+                                                        : Math.min(selectedRound, availableRounds - 1)
+
+    Connections {
+        target: page.roundModel
+        function onRowsInserted() { ++page.roundRevision }
+        function onRowsRemoved() { ++page.roundRevision }
+        function onModelReset() { ++page.roundRevision }
+        function onDataChanged() { ++page.roundRevision }
+    }
+
     onRoundsChanged: if (followLatest) Qt.callLater(page.showLatestRound)
 
+    function selectRound(row) {
+        followLatest = false
+        selectedRound = Math.max(0, Math.min(row, availableRounds - 1))
+        listing.positionViewAtBeginning()
+    }
+
     function showLatestRound() {
+        if (showRoundNumbers)
+            return
         listing.forceLayout()
         if (listing.count > 0)
             listing.positionViewAtIndex(listing.count - 1, ListView.Beginning)
@@ -275,10 +308,56 @@ Rectangle {
                 }
             }
         }
+        Flow {
+            Layout.fillWidth: true
+            visible: page.showRoundNumbers && page.availableRounds > 0
+            spacing: metrics.controlSpacing
+            IndustrialButton {
+                touchMode: page.touchMode
+                text: "上一轮"
+                icon.source: "data:image/svg+xml," + encodeURIComponent(
+                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#edf6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H5m6-6-6 6 6 6"/></svg>')
+                enabled: page.displayedRound > 0
+                onClicked: page.selectRound(page.displayedRound - 1)
+            }
+            IndustrialComboBox {
+                touchMode: page.touchMode
+                height: metrics.controlHeight
+                width: page.touchMode ? 124 : 104
+                model: page.roundModel || page.rounds.map((entry, index) => ({
+                    label: entry.label || qsTr("第%1轮").arg(entry.cycle ?? index + 1)
+                }))
+                textRole: "label"
+                currentIndex: page.displayedRound
+                Accessible.name: "选择测量轮次"
+                onActivated: index => page.selectRound(index)
+            }
+            IndustrialButton {
+                touchMode: page.touchMode
+                text: "下一轮"
+                icon.source: "../icons/home-arrow.svg"
+                enabled: page.displayedRound + 1 < page.availableRounds
+                onClicked: page.selectRound(page.displayedRound + 1)
+            }
+            IndustrialCheckBox {
+                touchMode: page.touchMode
+                text: "跟随最新"
+                checked: page.followLatest
+                onToggled: {
+                    if (checked) {
+                        page.followLatest = true
+                        listing.positionViewAtBeginning()
+                    } else {
+                        page.selectRound(page.displayedRound)
+                    }
+                }
+            }
+        }
         Label {
             id: notice
             visible: page.errorText.length > 0 || page.showEmptyMessage || !page.hasMeasurements
-            text: page.errorText || (page.liveText ? "等待测量结果上报" : page.emptyText)
+            text: page.errorText || (page.loadingReport ? "正在读取测量明细…"
+                  : page.liveText ? "等待测量结果上报" : page.emptyText)
             Layout.fillWidth: true
             color: page.errorText ? metrics.error : metrics.secondaryText
             wrapMode: Text.Wrap
@@ -290,18 +369,20 @@ Rectangle {
             Layout.fillHeight: true
             clip: true
             spacing: metrics.gap
-            model: page.roundModel || page.rounds.length
+            model: page.showRoundNumbers ? (page.selectedEntry ? 1 : 0) : (page.roundModel || page.rounds.length)
             ScrollBar.vertical: ScrollBar {}
             delegate: Frame {
                 id: round
                 required property int index
                 required property var model
-                readonly property var roundData: page.roundModel ? model.roundEntry : page.rounds[index] || ({records: []})
+                readonly property var roundData: (page.showRoundNumbers ? page.selectedEntry
+                    : page.roundModel ? model.roundEntry : page.rounds[index]) || ({records: []})
                 readonly property var metricGroups: page.groups(roundData.records)
                 readonly property bool voltageOnly: metricGroups.length > 0
                     && metricGroups.every(group => group.title.includes("电压"))
                 readonly property bool wideVoltage: voltageOnly && availableWidth >= 680
-                readonly property bool latest: page.liveText.length > 0 && index === listing.count - 1
+                readonly property bool latest: page.liveText.length > 0 && (page.showRoundNumbers
+                    ? page.displayedRound === page.availableRounds - 1 : index === listing.count - 1)
                 width: listing.width
                 padding: metrics.gap
                 background: Rectangle {
@@ -311,16 +392,9 @@ Rectangle {
                 }
                 contentItem: ColumnLayout {
                     spacing: metrics.gap
-                    Label {
-                        visible: page.showRoundNumbers
-                        text: round.roundData.label || ""
-                        color: round.latest ? metrics.accent : metrics.text
-                        font.bold: true
-                        font.pixelSize: metrics.titleSize
-                    }
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: round.voltageOnly ? (round.wideVoltage ? 3 : 1) : width >= 800 ? 2 : 1
+                        columns: round.voltageOnly ? (round.wideVoltage ? 3 : 1) : width >= (page.touchMode ? 1000 : 880) ? 2 : 1
                         uniformCellWidths: true
                         columnSpacing: metrics.gap
                         rowSpacing: metrics.gap
@@ -407,15 +481,13 @@ Rectangle {
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 0
                                             Layout.minimumHeight: Math.round(metrics.tableRowHeight * 0.68)
+                                            Layout.preferredHeight: Math.max(Layout.minimumHeight, item?.implicitHeight ?? 0)
                                             sourceComponent: typeof modelData === "string" ? rowName : measurement
                                             Component {
                                                 id: rowName
                                                 TableCell {
                                                     text: cell.modelData
-                                                    wrapMode: cell.standardColumn ? Text.NoWrap : Text.WrapAtWordBoundaryOrAnywhere
-                                                    fontSizeMode: cell.standardColumn ? Text.HorizontalFit : Text.FixedSize
-                                                    minimumPixelSize: 10
-                                                    elide: cell.standardColumn ? Text.ElideRight : Text.ElideNone
+
                                                     horizontalAlignment: cell.standardColumn ? Text.AlignHCenter : Text.AlignLeft
                                                     color: cell.standardColumn ? metrics.secondaryText : metrics.text
                                                 }
@@ -447,10 +519,7 @@ Rectangle {
                                         MetricCell {
                                             required property int index
                                             readonly property int column: index % 3
-                                            wrapMode: column === 2 ? Text.NoWrap : Text.WrapAtWordBoundaryOrAnywhere
-                                            fontSizeMode: column === 2 ? Text.HorizontalFit : Text.FixedSize
-                                            minimumPixelSize: 10
-                                            elide: column === 2 ? Text.ElideRight : Text.ElideNone
+
                                             record: section.modelData.rows[Math.floor(index / 3)]
                                             Layout.fillWidth: true
                                             text: column === 0 ? record.label + (record.channel ? " · " + record.channel : "")
@@ -545,10 +614,7 @@ Rectangle {
             IndustrialButton {
                 touchMode: page.touchMode
                 text: "关闭"
-                icon.source: "data:image/svg+xml," + encodeURIComponent(
-                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-                    + '<path d="m6 6 12 12M18 6 6 18" fill="none" stroke="black"'
-                    + ' stroke-width="2" stroke-linecap="round"/></svg>')
+                icon.source: dismissIcon
                 onClicked: page.closeRequested()
             }
         }

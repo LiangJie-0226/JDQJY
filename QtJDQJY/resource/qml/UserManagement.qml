@@ -22,10 +22,6 @@ Rectangle {
         id: keyboard
         target: page
         enabled: page.visible && Boolean(page.form)
-        onInsetChanged: Qt.callLater(page.revealInput)
-    }
-    function revealInput() {
-        formLoader.item?.revealInput()
     }
     color: metrics.surface
     ActionDialog {
@@ -139,6 +135,7 @@ Rectangle {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WrapAnywhere
+                        Layout.minimumWidth: 0
                         text: (page.tableLayout ? "" : "最近登录 ") + (row.modelData.lastLogin || "—")
                         color: metrics.secondaryText
                     }
@@ -156,6 +153,9 @@ Rectangle {
                             text: "编辑"
                             display: page.tableLayout ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             icon.source: "../icons/action-edit.svg"
+                            Accessible.name: text + " " + row.modelData.username
+                            ToolTip.visible: page.tableLayout && hovered
+                            ToolTip.text: text
                             enabled: row.modelData.editable
                             onClicked: page.editRequested(row.modelData.id)
                         }
@@ -165,6 +165,10 @@ Rectangle {
                             text: "删除"
                             display: page.tableLayout ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             icon.source: "../icons/action-delete.svg"
+                            Accessible.name: text + " " + row.modelData.username
+                            ToolTip.visible: page.tableLayout && hovered
+                            ToolTip.text: text
+                            icon.color: enabled ? metrics.error : palette.buttonText
                             enabled: row.modelData.removable
                             onClicked: { confirm.account = row.modelData; confirm.open() }
                         }
@@ -189,18 +193,41 @@ Rectangle {
         active: Boolean(page.form)
         sourceComponent: ColumnLayout {
             id: editor
+            Connections {
+                target: keyboard
+                function onInsetChanged() { Qt.callLater(editor.revealInput) }
+            }
             function revealInput() {
                 const field = accountField.activeFocus ? accountField : nameField.activeFocus ? nameField
                             : secretField.activeFocus ? secretField : null
                 keyboard.reveal(field, scroll.contentItem as Flickable)
             }
-            Label {
-                text: page.form?.id < 0 ? "添加用户" : "编辑用户"
-                color: metrics.text
-                font.pixelSize: metrics.titleSize
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    elide: Text.ElideRight
+                    text: page.form?.id < 0 ? "添加用户" : "编辑用户"
+                    color: metrics.text
+                    font.pixelSize: metrics.titleSize
+                }
+                IndustrialButton { touchMode: page.touchMode; text: "取消"; icon.source: dismissIcon; Layout.minimumHeight: metrics.controlHeight; onClicked: page.form = null }
+                IndustrialButton {
+                    touchMode: page.touchMode
+                    primary: true
+                    text: "保存"
+                    icon.source: "../icons/check.svg"
+                    Layout.minimumHeight: metrics.controlHeight
+                    onClicked: page.saveRequested(page.form.id, accountField.text, nameField.text,
+                                                  secretField.text, roleField.currentIndex === 1 ? "admin" : "operator")
+                }
             }
             ScrollView {
                 id: scroll
+                clip: true
+                onHeightChanged: Qt.callLater(editor.revealInput)
+                onContentHeightChanged: Qt.callLater(editor.revealInput)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentWidth: availableWidth
@@ -258,18 +285,7 @@ Rectangle {
                 color: metrics.secondaryText
                 text: page.feedback
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                IndustrialButton { touchMode: page.touchMode; text: "取消"; Layout.minimumHeight: metrics.controlHeight; onClicked: page.form = null }
-                IndustrialButton {
-                    touchMode: page.touchMode
-                    primary: true
-                    text: "保存"
-                    Layout.minimumHeight: metrics.controlHeight
-                    onClicked: page.saveRequested(page.form.id, accountField.text, nameField.text,
-                                                  secretField.text, roleField.currentIndex === 1 ? "admin" : "operator")
-                }
-            }
+
         }
     }
 }

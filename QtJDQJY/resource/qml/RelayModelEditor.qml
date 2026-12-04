@@ -96,26 +96,7 @@ IndustrialSurface {
                     icon.source: "../icons/action-edit.svg"
                     onClicked: editor.editRequested()
                 }
-                IndustrialButton {
-                    visible: !editor.readOnly
-                    touchMode: editor.touchMode
-                    text: "取消"
-                    icon.source: dismissIcon
-                    Layout.minimumHeight: editor.touchMode ? metrics.controlHeight : 42
-                    onClicked: editor.cancelRequested()
-                }
-                IndustrialButton {
-                    visible: !editor.readOnly
-                    touchMode: editor.touchMode
-                    primary: true
-                    text: "保存"
-                    icon.source: "../icons/check.svg"
-                    Layout.minimumHeight: editor.touchMode ? metrics.controlHeight : 42
-                    onClicked: {
-                        Qt.inputMethod.hide()
-                        editor.saveRequested()
-                    }
-                }
+
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
         }
@@ -161,6 +142,32 @@ IndustrialSurface {
             wrapMode: Text.WrapAnywhere
             text: editor.feedback
             color: metrics.error
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: metrics.gap + 4
+            Layout.rightMargin: metrics.gap + 4
+            visible: !editor.readOnly && !editor.compactEditor
+            spacing: metrics.controlSpacing
+            Item { Layout.fillWidth: true }
+            IndustrialButton {
+                touchMode: editor.touchMode
+                text: "取消"
+                icon.source: dismissIcon
+                Layout.minimumHeight: editor.touchMode ? metrics.controlHeight : 42
+                onClicked: editor.cancelRequested()
+            }
+            IndustrialButton {
+                touchMode: editor.touchMode
+                primary: true
+                text: "保存"
+                icon.source: "../icons/check.svg"
+                Layout.minimumHeight: editor.touchMode ? metrics.controlHeight : 42
+                onClicked: {
+                    Qt.inputMethod.hide()
+                    editor.saveRequested()
+                }
+            }
         }
     }
 }

@@ -412,7 +412,22 @@ bool ReportService::exportPdf(const QString &subTaskId,
             }
             drawCells(cells,y,rowHeight,false,cells[5]==QStringLiteral("FAIL"));y+=rowHeight;
         }
-        if(ok)ok=paint(prefix+html.mid(signatureStart));
+        if (ok) {
+            const QString signatureHtml = prefix + html.mid(signatureStart);
+            QTextDocument signature;
+            signature.documentLayout()->setPaintDevice(&printer);
+            signature.setHtml(signatureHtml);
+            signature.setTextWidth(width);
+            const qreal top = y + 20;
+            if (top + signature.size().height() <= height) {
+                painter.save();
+                painter.translate(0, top);
+                signature.drawContents(&painter);
+                painter.restore();
+            } else {
+                ok = paint(signatureHtml);
+            }
+        }
     }
     painter.end();
     if(!ok) return false;

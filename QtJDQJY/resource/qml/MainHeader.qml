@@ -52,7 +52,7 @@ Rectangle {
         }
     }
 
-    color: metrics.surface
+    color: metrics.card
     topLeftRadius: header.topCornerRadius
     topRightRadius: header.topCornerRadius
     gradient: Gradient {
@@ -157,7 +157,7 @@ Rectangle {
                 palette.mid: metrics.border
                 background: IndustrialSurface {
                     touchMode: header.touchMode
-                    color: metrics.surface
+                    color: metrics.card
                 }
                 AccountMenuItem {
                     enabled: false

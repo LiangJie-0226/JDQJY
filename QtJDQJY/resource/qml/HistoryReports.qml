@@ -10,6 +10,7 @@ Rectangle {
     id: page
     property bool operationsAllowed: true
     property bool touchMode: false
+    property bool filtersExpanded: false
     property string reportFilter: ""
     property string batchFilter: ""
     property string fromFilter: ""
@@ -184,6 +185,8 @@ Rectangle {
     }
     color: metrics.surface
     function batchState(batch) {
+        if (batch.archived)
+            return "已归档"
         if (batch.calibStatus === "RUNNING" || batch.calibStatus === "PENDING")
             return "执行中"
         const children = batch.children || []
@@ -509,30 +512,13 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: metrics.controlSpacing
 
-                    IndustrialTextField {
-                        id: numberSearch
-                        objectName: "reportNumberSearch"
-                        Layout.preferredWidth: page.touchMode ? 220 : 190
-                        Layout.fillWidth: parent.width < 530
-                        Layout.minimumWidth: 0
-                        touchMode: page.touchMode
-                        text: page.reportFilter
-                        placeholderText: "输入任务编号"
-                        Accessible.name: "编号"
-                        onTextEdited: page.reportFilter = text
-                        onActiveFocusChanged: page.focusedFilter = activeFocus ? numberSearch : null
-                        onAccepted: {
-                            Qt.inputMethod.hide()
-                            page.searchRequested()
-                        }
-                    }
                     ReportAction {
-                        primary: true
-                        text: "查询"
+                        text: page.filtersExpanded ? "收起查询" : "展开查询"
                         icon.source: page.outlineIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
                         onClicked: {
-                            Qt.inputMethod.hide()
-                            page.searchRequested()
+                            if (page.filtersExpanded)
+                                Qt.inputMethod.hide()
+                            page.filtersExpanded = !page.filtersExpanded
                         }
                     }
                     ReportAction {
@@ -561,6 +547,84 @@ Rectangle {
                             const selected = IndustrialFilePicker.choose(page, IndustrialFilePicker.OpenFile,
                                 "打开并校验归档", "", "SQLite 归档 (*.db)", "db")
                             if (String(selected).length) page.archiveOpenRequested(selected)
+                        }
+                    }
+                }
+            }
+
+            IndustrialPanel {
+                visible: page.filtersExpanded
+                Layout.columnSpan: parent.columns
+                Layout.fillWidth: true
+                touchMode: page.touchMode
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: width >= 720 ? 3 : width >= 420 ? 2 : 1
+                    columnSpacing: metrics.controlSpacing
+                    rowSpacing: metrics.controlSpacing
+                    Repeater {
+                        model: [
+                            { key: "reportFilter", label: "报告编号 / DUT", hint: "报告编号 / DUT / 任务编号" },
+                            { key: "batchFilter", label: "批次号", hint: "批次号" },
+                            { key: "fromFilter", label: "起始日期", hint: "YYYY-MM-DD" },
+                            { key: "toFilter", label: "结束日期", hint: "YYYY-MM-DD" }
+                        ]
+                        delegate: IndustrialTextField {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            touchMode: page.touchMode
+                            text: page[modelData.key]
+                            placeholderText: modelData.hint
+                            Accessible.name: modelData.label
+                            onTextEdited: page[modelData.key] = text
+                            onActiveFocusChanged: page.focusedFilter = activeFocus ? this : null
+                            onAccepted: {
+                                Qt.inputMethod.hide()
+                                page.searchRequested()
+                            }
+                        }
+                    }
+                    IndustrialComboBox {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        touchMode: page.touchMode
+                        Accessible.name: "型号"
+                        model: page.models
+                        textRole: "label"
+                        valueRole: "code"
+                        currentIndex: indexOfValue(page.modelFilter)
+                        onActivated: page.modelFilter = currentValue
+                    }
+                    IndustrialComboBox {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        touchMode: page.touchMode
+                        Accessible.name: "结果"
+                        model: [
+                            { label: "全部结果", code: "" },
+                            { label: "通过", code: "PASS" },
+                            { label: "不通过", code: "FAIL" }
+                        ]
+                        textRole: "label"
+                        valueRole: "code"
+                        currentIndex: indexOfValue(page.resultFilter)
+                        onActivated: page.resultFilter = currentValue
+                    }
+                }
+                RowLayout {
+                    Layout.alignment: Qt.AlignRight
+                    ReportAction {
+                        text: "重置"
+                        icon.source: "../icons/action-reset.svg"
+                        onClicked: page.resetRequested()
+                    }
+                    ReportAction {
+                        primary: true
+                        text: "查询"
+                        onClicked: {
+                            Qt.inputMethod.hide()
+                            page.searchRequested()
                         }
                     }
                 }
@@ -692,7 +756,7 @@ Rectangle {
                                             Layout.alignment: Qt.AlignRight
                                             Layout.columnSpan: batchHeader.compact ? 2 : 1
                                             Layout.preferredWidth: batchHeader.compact ? implicitWidth : listing.actionsWidth
-                                            columns: listing.wrapTouchActions || batchCell.width < 430 ? 2 : 4
+                                            columns: (listing.tabular && listing.wrapTouchActions) || batchCell.width < 560 ? 2 : 4
                                             columnSpacing: metrics.controlSpacing
                                             rowSpacing: metrics.controlSpacing
                                             ReportAction {

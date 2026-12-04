@@ -21,7 +21,7 @@ Rectangle {
     }
     readonly property bool compact: metrics.compactViewport(width, height)
     // 缩放窗口或打开软键盘时重新判断，不让编辑表单挤入过窄的侧栏。
-    readonly property bool splitView: workspace.width >= (touchMode ? 1120 : 880)
+    readonly property bool splitView: workspace.width > 880
         && workspace.height >= metrics.controlHeight * 6 + metrics.gap * 5 && !Qt.inputMethod.visible
     readonly property Item editorItem: inlineEditor.item
     readonly property Item previewItem: previewLoader.item

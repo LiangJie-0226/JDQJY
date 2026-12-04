@@ -12,7 +12,10 @@ Rectangle {
     readonly property bool compactScreen: metrics.compactViewport(width, height)
     readonly property int outerMargin: Math.round(Math.max(6, Math.min(width * 0.006, 12)))
     UiMetrics { id: metrics; touch: shell.touchMode }
-    color: metrics.canvas
+    gradient: Gradient {
+        GradientStop { position: 0; color: metrics.canvas }
+        GradientStop { position: 1; color: metrics.canvasBottom }
+    }
 
     IndustrialSurface {
         id: outerCard
@@ -25,7 +28,10 @@ Rectangle {
         width: Math.max(0, shell.width - 2 * shell.outerMargin)
         radius: 12
         touchMode: shell.touchMode
-        color: metrics.canvas
+        gradient: Gradient {
+            GradientStop { position: 0; color: metrics.canvas }
+            GradientStop { position: 1; color: metrics.canvasBottom }
+        }
         border.width: 1
     }
 

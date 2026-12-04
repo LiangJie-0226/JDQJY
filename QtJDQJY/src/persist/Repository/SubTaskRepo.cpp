@@ -335,14 +335,25 @@ QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
     const QString batchOrder = QStringLiteral("COALESCE(%1,%2) DESC, ct.calib_task_id DESC")
         .arg(DaoHelper::utcTextExpression(QStringLiteral("ct.start_time")),
              DaoHelper::utcTextExpression(QStringLiteral("ct.created_at")));
+    const QString order = !byBatch ? batchOrder : QStringLiteral(
+        "CASE"
+        " WHEN EXISTS (SELECT 1 FROM archive_batch archived"
+        " WHERE archived.batch_id=ct.calib_task_id AND archived.archive_path<>'') THEN 0"
+        " WHEN ct.status IN ('RUNNING','PENDING') THEN 1"
+        " WHEN ct.status='COMPLETED' AND NOT EXISTS (SELECT 1 FROM sub_task child"
+        " WHERE child.calib_task_id=ct.calib_task_id"
+        " AND (COALESCE(child.result,'') NOT IN ('PASS','FAIL')"
+        " OR COALESCE(child.planned_cycle_count,0)<=0"
+        " OR COALESCE(child.cycle_count,0)<child.planned_cycle_count)) THEN 2"
+        " ELSE 3 END, ") + batchOrder;
     if(byBatch) {
         QString selected=QStringLiteral("SELECT ct.calib_task_id FROM sub_task st JOIN calib_task ct ON ct.calib_task_id=st.calib_task_id LEFT JOIN relay_template rt ON rt.relay_template_id=st.relay_template_id LEFT JOIN test_case tc ON tc.test_case_id=st.test_case_id");
         if(!clause.conds.isEmpty()) selected += " WHERE " + clause.conds.join(" AND ");
-        selected += " GROUP BY ct.calib_task_id ORDER BY " + batchOrder + " LIMIT ? OFFSET ?";
+        selected += " GROUP BY ct.calib_task_id ORDER BY " + order + " LIMIT ? OFFSET ?";
         sql += " WHERE st.calib_task_id IN (" + selected + ")";
     } else if (!clause.conds.isEmpty())
         sql += QStringLiteral(" WHERE ") + clause.conds.join(QStringLiteral(" AND "));
-    sql += QStringLiteral(" ORDER BY ") + batchOrder
+    sql += QStringLiteral(" ORDER BY ") + order
         + QStringLiteral(", st.slot ASC, st.created_at DESC, st.sub_task_id ASC");
     if(!byBatch) sql += " LIMIT ? OFFSET ?";
 

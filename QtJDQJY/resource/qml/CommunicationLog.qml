@@ -12,6 +12,7 @@ Rectangle {
     property string heartbeatState: "lost"
     property string heartbeatText: "心跳未建立"
     property var selectedFrame: null
+    readonly property bool splitPackets: tabs.currentIndex === 0 && width >= 1100
     readonly property string frameText: selectedFrame
         ? [selectedFrame.timestamp, selectedFrame.direction, selectedFrame.station].filter(Boolean).join(" · ")
           + "
@@ -159,113 +160,153 @@ HEX
             Layout.fillHeight: true
             touchMode: page.touchMode
             inset: true
-            StackLayout {
+            RowLayout {
                 anchors.fill: parent
                 anchors.margins: metrics.gap
-                currentIndex: tabs.currentIndex
-                ListView {
-                    id: packets
-                    objectName: "protocolPackets"
-                    visible: !page.compactInput
-                    clip: true
-                    model: frames
-                    Label {
-                        visible: packets.count === 0
-                        anchors.top: parent.top
-                        anchors.topMargin: 2 * metrics.gap
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        color: metrics.secondaryText
-                        text: "暂无协议报文。启动模拟试验即可产生报文。"
-                        wrapMode: Text.Wrap
+                spacing: metrics.gap
+                StackLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumWidth: 0
+                    currentIndex: tabs.currentIndex
+                    ListView {
+                        id: packets
+                        objectName: "protocolPackets"
+                        visible: !page.compactInput
+                        clip: true
+                        model: frames
+                        Label {
+                            visible: packets.count === 0
+                            anchors.top: parent.top
+                            anchors.topMargin: 2 * metrics.gap
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            color: metrics.secondaryText
+                            text: "暂无协议报文。启动模拟试验即可产生报文。"
+                            wrapMode: Text.Wrap
+                        }
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: ItemDelegate {
+                            id: frameRow
+                            required property string summary
+                            required property string details
+                            required property string hex
+                            required property string timestamp
+                            required property string station
+                            required property string direction
+                            required property string directionCode
+                            width: packets.width
+                            padding: 5
+                            highlighted: page.selectedFrame?.hex === hex
+                                         && page.selectedFrame?.timestamp === timestamp
+                                         && page.selectedFrame?.station === frameRow.station
+                                         && page.selectedFrame?.directionCode === directionCode
+                            Accessible.name: [timestamp, directionCode, frameRow.station, summary].join(" ")
+                            background: Rectangle {
+                                radius: 3
+                                color: frameRow.highlighted || frameRow.hovered ? (metrics.dark ? "#203d5c" : "#edf3f8") : "transparent"
+                                border.color: frameRow.activeFocus ? metrics.accent : "transparent"
+                            }
+                            contentItem: RowLayout {
+                                spacing: metrics.gap
+                                Label {
+                                    Layout.preferredWidth: 124
+                                    text: frameRow.timestamp
+                                    color: metrics.secondaryText
+                                    font.family: "Consolas"
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.preferredWidth: 42
+                                    text: "[" + frameRow.directionCode + "]"
+                                    color: frameRow.directionCode === "RX" ? metrics.success : metrics.accent
+                                    font.family: "Consolas"
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: frameRow.hex
+                                    color: metrics.text
+                                    font.family: "Consolas"
+                                    wrapMode: Text.WrapAnywhere
+                                }
+                            }
+                            onClicked: {
+                                follow.checked = false
+                                page.selectedFrame = {timestamp, direction, directionCode, station: frameRow.station, details, hex}
+                                if (!page.splitPackets)
+                                    packetDetails.open()
+                            }
+                        }
                     }
-                    ScrollBar.vertical: ScrollBar {}
-                    delegate: ItemDelegate {
-                        id: frameRow
-                        required property string summary
-                        required property string details
-                        required property string hex
-                        required property string timestamp
-                        required property string station
-                        required property string direction
-                        required property string directionCode
-                        width: packets.width
-                        padding: 5
-                        highlighted: page.selectedFrame?.hex === hex
-                                     && page.selectedFrame?.timestamp === timestamp
-                                     && page.selectedFrame?.station === frameRow.station
-                                     && page.selectedFrame?.directionCode === directionCode
-                        Accessible.name: [timestamp, directionCode, frameRow.station, summary].join(" ")
-                        background: Rectangle {
-                            radius: 3
-                            color: frameRow.highlighted || frameRow.hovered ? (metrics.dark ? "#203d5c" : "#edf3f8") : "transparent"
-                            border.color: frameRow.activeFocus ? metrics.accent : "transparent"
+                    ListView {
+                        id: events
+                        clip: true
+                        model: connections
+                        Label {
+                            visible: events.count === 0
+                            anchors.top: parent.top
+                            anchors.topMargin: 2 * metrics.gap
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            color: metrics.secondaryText
+                            text: "暂无连接日志。"
+                            wrapMode: Text.Wrap
                         }
-                        contentItem: RowLayout {
-                            spacing: metrics.gap
-                            Label {
-                                Layout.preferredWidth: 124
-                                text: frameRow.timestamp
-                                color: metrics.secondaryText
-                                font.family: "Consolas"
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.preferredWidth: 42
-                                text: "[" + frameRow.directionCode + "]"
-                                color: frameRow.directionCode === "RX" ? metrics.success : metrics.accent
-                                font.family: "Consolas"
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: frameRow.hex
-                                color: metrics.text
-                                font.family: "Consolas"
-                                wrapMode: Text.WrapAnywhere
-                            }
-                        }
-                        onClicked: {
-                            follow.checked = false
-                            page.selectedFrame = {timestamp, direction, directionCode, station: frameRow.station, details, hex}
-                            packetDetails.open()
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Label {
+                            required property string message
+                            width: events.width
+                            text: message
+                            color: metrics.text
+                            padding: 4
+                            wrapMode: Text.WrapAnywhere
                         }
                     }
                 }
-                ListView {
-                    id: events
-                    clip: true
-                    model: connections
+                IndustrialPanel {
+                    visible: page.splitPackets
+                    touchMode: page.touchMode
+                    Layout.preferredWidth: logFrame.width * 0.38
+                    Layout.fillHeight: true
                     Label {
-                        visible: events.count === 0
-                        anchors.top: parent.top
-                        anchors.topMargin: 2 * metrics.gap
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        color: metrics.secondaryText
-                        text: "暂无连接日志。"
-                        wrapMode: Text.Wrap
-                    }
-                    ScrollBar.vertical: ScrollBar {}
-                    delegate: Label {
-                        required property string message
-                        width: events.width
-                        text: message
+                        text: "报文详情"
                         color: metrics.text
-                        padding: 4
-                        wrapMode: Text.WrapAnywhere
+                        font.bold: true
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        contentWidth: availableWidth
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        IndustrialTextArea {
+                            objectName: "inlinePacketText"
+                            touchMode: page.touchMode
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.WrapAnywhere
+                            text: page.frameText
+                            placeholderText: "选择报文查看详情"
+                        }
                     }
                 }
             }
         }
-        RowLayout {
-
+        GridLayout {
+            id: controls
+            Layout.fillWidth: true
+            readonly property bool stacked: !page.compactInput && width < (page.touchMode ? 840 : 680)
+            columns: stacked ? 1 : 2
+            columnSpacing: metrics.gap
+            rowSpacing: metrics.controlSpacing
             Item {
                 id: composer
                 visible: tabs.currentIndex === 0
                 readonly property bool compact: width < station.implicitWidth + send.implicitWidth
                     + 2 * metrics.gap + metrics.controlHeight * 3
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 480
                 implicitHeight: metrics.controlHeight * (compact ? 2 : 1) + (compact ? metrics.gap : 0)
                 IndustrialComboBox {
                     id: station
@@ -284,6 +325,7 @@ HEX
                     y: composer.compact ? metrics.controlHeight + metrics.gap : 0
                     width: Math.max(0, send.x - x - metrics.gap)
                     height: metrics.controlHeight
+                    readOnly: !page.operationsAllowed
                     placeholderText: "输入 HEX"
                     Accessible.name: "HEX 输入"
                     onAccepted: if (send.enabled) send.clicked()
@@ -301,23 +343,28 @@ HEX
                     onClicked: page.sendRequested(station.currentIndex, input.text)
                 }
             }
-            Layout.fillWidth: true
-            IndustrialButton {
-                touchMode: page.touchMode
+            RowLayout {
                 visible: !page.compactInput
-                text: "清空"
-                icon.source: "../icons/action-delete.svg"
-                enabled: page.operationsAllowed
-                onClicked: page.clearRequested()
-            }
-            IndustrialCheckBox {
-                id: follow
-                visible: !page.compactInput
-                objectName: "followProtocolLog"
-                touchMode: page.touchMode
-                checked: true
-                text: "跟随最新"
-                onToggled: Qt.callLater(page.followLatest)
+                Layout.alignment: Qt.AlignRight | Qt.AlignBottom
+                Layout.fillWidth: false
+                spacing: metrics.controlSpacing
+                IndustrialButton {
+                    touchMode: page.touchMode
+                    visible: !page.compactInput
+                    text: "清空"
+                    icon.source: "../icons/action-delete.svg"
+                    enabled: page.operationsAllowed
+                    onClicked: page.clearRequested()
+                }
+                IndustrialCheckBox {
+                    id: follow
+                    visible: !page.compactInput
+                    objectName: "followProtocolLog"
+                    touchMode: page.touchMode
+                    checked: true
+                    text: "跟随最新"
+                    onToggled: Qt.callLater(page.followLatest)
+                }
             }
         }
     }

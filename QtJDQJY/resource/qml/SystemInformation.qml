@@ -23,7 +23,8 @@ ScrollView {
             heading: "系统信息"
             iconName: "nav-about.svg"
             Repeater {
-                model: page.entries
+                model: page.entries.concat([{label: "当前界面尺寸",
+                    value: Math.round(page.Window.width) + " × " + Math.round(page.Window.height)}])
                 delegate: Frame {
                     id: row
                     required property var modelData
@@ -31,7 +32,7 @@ ScrollView {
                     background: IndustrialSurface { touchMode: page.touchMode; inset: true }
                     contentItem: GridLayout {
                         id: fields
-                        columns: width >= 480 ? 2 : 1
+                        columns: width > 520 ? 2 : 1
                         columnSpacing: metrics.gap
                         Label {
                             Layout.fillWidth: fields.columns === 1
@@ -51,7 +52,7 @@ ScrollView {
                                 text: row.modelData.value
                                 color: metrics.text
                                 font.pixelSize: metrics.bodySize
-                                wrapMode: Text.WrapAnywhere
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
                         }
                     }

@@ -20,7 +20,7 @@ Rectangle {
     property bool clearXml: false
     readonly property var selectedCase: cases.find(entry => entry.caseId === selectedId)
     // 小屏使用现有的列表/编辑切换，并在软键盘打开时释放横向空间。
-    readonly property bool split: workspace.width >= (touchMode ? 1120 : 880)
+    readonly property bool split: workspace.width > 880
         && workspace.height >= metrics.controlHeight * 6 + metrics.gap * 5 && !Qt.inputMethod.visible
     property int totalCount: 0
     property string feedback: ""

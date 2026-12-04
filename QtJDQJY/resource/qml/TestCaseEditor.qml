@@ -203,22 +203,7 @@ Rectangle {
                 icon.source: "../icons/action-edit.svg"
                 onClicked: page.editRequested()
             }
-            IndustrialButton {
-                visible: page.editing
-                touchMode: page.touchMode
-                text: "取消"
-                icon.source: dismissIcon
-                onClicked: page.cancelRequested()
-            }
-            IndustrialButton {
-                visible: page.editing
-                touchMode: page.touchMode
-                primary: true
-                text: "保存"
-                icon.source: "../icons/check.svg"
-                enabled: page.caseName.trim().length > 0 && page.version.trim().length > 0
-                onClicked: page.saveRequested()
-            }
+
         }
         Rectangle {
             Layout.fillWidth: true
@@ -385,6 +370,26 @@ Rectangle {
                     color: metrics.error
                     wrapMode: Text.WrapAnywhere
                 }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: page.editing && !page.compactEditor
+            spacing: metrics.controlSpacing
+            Item { Layout.fillWidth: true }
+            IndustrialButton {
+                touchMode: page.touchMode
+                text: "取消"
+                icon.source: dismissIcon
+                onClicked: page.cancelRequested()
+            }
+            IndustrialButton {
+                touchMode: page.touchMode
+                primary: true
+                text: "保存"
+                icon.source: "../icons/check.svg"
+                enabled: page.caseName.trim().length > 0 && page.version.trim().length > 0
+                onClicked: page.saveRequested()
             }
         }
     }

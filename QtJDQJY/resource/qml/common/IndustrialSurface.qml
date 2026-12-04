@@ -8,7 +8,7 @@ Rectangle {
     property bool inset: false
     UiMetrics { id: metrics; touch: surface.touchMode }
     radius: 7
-    color: highlighted ? (metrics.dark ? "#163854" : "#e0effd")
-           : inset ? metrics.canvas : metrics.card
-    border.color: highlighted ? metrics.accent : metrics.border
+    color: highlighted ? metrics.selection
+           : inset ? metrics.field : metrics.card
+    border.color: highlighted ? metrics.selectionBorder : metrics.border
 }

@@ -23,7 +23,7 @@ Button {
     font.pixelSize: metrics.bodySize
     font.bold: primary || destructive || selected
     palette.buttonText: !enabled ? (metrics.dark ? "#7e92ac" : "#657689")
-                        : destructive ? metrics.error : primary ? (metrics.dark ? "#08111f" : "#ffffff")
+                        : destructive ? metrics.error : primary ? metrics.colors.highlightedText
                         : selected ? metrics.accent : metrics.text
     icon.color: palette.buttonText
     icon.width: metrics.controlIconSize
@@ -33,12 +33,12 @@ Button {
         color: !button.enabled ? (metrics.dark ? "#102036" : "#e8edf3")
                : button.primary ? (button.down ? Qt.darker(metrics.accent, 1.2)
                                   : button.hovered ? button.primaryHoverColor : metrics.accent)
-               : button.selected ? (metrics.dark ? "#203d5c" : "#edf3f8")
-               : metrics.dark ? "#0b1626" : "#ffffff"
+               : button.selected ? metrics.selection
+               : metrics.field
         border.color: button.visualFocus ? metrics.accent
                       : !button.enabled ? metrics.border
                       : button.hovered && button.destructive ? metrics.error
-                      : button.hovered || button.primary || button.selected ? metrics.accent : metrics.border
+                      : button.selected ? metrics.selectionBorder : button.hovered || button.primary ? metrics.accent : metrics.border
         border.width: button.visualFocus ? 2 : 1
     }
 }

@@ -71,6 +71,19 @@ QString commandName(quint8 command)
     case kStartTest:    return QStringLiteral("开始试验 START_TEST");
     case kMetricResult: return QStringLiteral("指标结果 METRIC_RESULT");
     case kStartTestAck: return QStringLiteral("开始试验应答 START_TEST_ACK");
+    case 0x21U:         return QStringLiteral("校验试验配置 VALIDATE_CONFIG");
+    case 0x23U:         return QStringLiteral("停止试验 STOP_TEST");
+    case 0x24U:         return QStringLiteral("查询试验状态 GET_TEST_STATUS");
+    case 0x25U:         return QStringLiteral("电源到位 POWER_APPLIED");
+    case 0x26U:         return QStringLiteral("设置试验计划 SET_TEST_PLAN");
+    case 0x27U:         return QStringLiteral("步进扫描结束 STEP_SEQUENCE_END");
+    case 0x30U:         return QStringLiteral("状态变更 STATE_CHANGED");
+    case 0x31U:         return QStringLiteral("电源请求 POWER_REQUEST");
+    case 0x32U:         return QStringLiteral("采样快照 SAMPLE_SNAPSHOT");
+    case 0x33U:         return QStringLiteral("触点事件 CONTACT_EVENT");
+    case 0x35U:         return QStringLiteral("故障事件 FAULT_EVENT");
+    case 0x36U:         return QStringLiteral("试验结束 TEST_FINISHED");
+    case 0xA1U:         return QStringLiteral("校验配置应答 VALIDATE_CONFIG_ACK");
     default:            return QStringLiteral("未知命令");
     }
 }

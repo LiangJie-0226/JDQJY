@@ -112,7 +112,7 @@ Rectangle {
             GridLayout {
                 id: editorGrid
                 width: scroll.availableWidth
-                columns: width >= 580 ? 2 : 1
+                columns: width > 620 ? 2 : 1
                 uniformCellWidths: true
                 columnSpacing: metrics.gap
                 rowSpacing: metrics.gap

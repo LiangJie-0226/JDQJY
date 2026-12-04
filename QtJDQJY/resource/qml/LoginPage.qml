@@ -77,7 +77,8 @@ Rectangle {
     }
     ColumnLayout {
         id: form
-        readonly property int margin: page.keyboardInset > 0 ? metrics.gap : 24
+        readonly property bool shortWindow: page.height < 500
+        readonly property int margin: page.keyboardInset > 0 || shortWindow ? metrics.gap : 24
         width: Math.max(0, Math.min(428, page.width - margin * 2))
         height: Math.max(0, Math.min(body.implicitHeight + login.implicitHeight + spacing,
                                     page.height - page.keyboardInset - margin * 2))
@@ -96,7 +97,7 @@ Rectangle {
             ColumnLayout {
                 id: body
                 width: scroll.availableWidth
-                spacing: 12
+                spacing: form.shortWindow ? 6 : 12
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -105,8 +106,8 @@ Rectangle {
                     Image {
                         source: "../icons/tab-task.svg"
                         Layout.alignment: Qt.AlignHCenter
-                        Layout.preferredWidth: 48
-                        Layout.preferredHeight: 48
+                        Layout.preferredWidth: form.shortWindow ? 36 : 48
+                        Layout.preferredHeight: form.shortWindow ? 36 : 48
                     }
                     Label {
                         text: "继电器智能校验装置"

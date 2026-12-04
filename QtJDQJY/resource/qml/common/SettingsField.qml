@@ -52,7 +52,7 @@ ColumnLayout {
             touchMode: field.touchMode
             readonly property var displayNames: ({
                 "system_config/language": {zh_CN: "简体中文", en_US: "英语"},
-                "system_config/theme": {dark_industrial: "深色工业", light: "浅色"}
+                "system_config/theme": {dark_industrial: "工业深蓝", light: "浅灰蓝"}
             })
             model: (field.definition.options ?? []).map(value => ({
                 value: value,

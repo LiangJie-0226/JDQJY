@@ -419,6 +419,8 @@ int main(int argc, char *argv[])
         {QStringLiteral("drop-after"),
          QStringLiteral("启动指定毫秒后把全部板卡断线一次，用于验证重连。"),
          QStringLiteral("ms"), QStringLiteral("0")},
+        {QStringLiteral("continue-on-host-disconnect"),
+         QStringLiteral("模拟断线后继续执行的板卡，用于验证客户端重启接管。")},
         {QStringLiteral("heartbeat-log"), QStringLiteral("显示心跳收发行。")},
         {QStringLiteral("metrics"), QStringLiteral("显示逐项指标行。")},
         {QStringLiteral("hex"), QStringLiteral("显示每一帧的十六进制原文。")},
@@ -443,6 +445,7 @@ int main(int argc, char *argv[])
     common.amcNotReadyTimes = intValue(parser, QStringLiteral("amc-not-ready"), 0);
     common.validateErrorCode =
         quint16(intValue(parser, QStringLiteral("validate-fail"), 0));
+    common.continueOnHostDisconnect = parser.isSet(QStringLiteral("continue-on-host-disconnect"));
     common.powerHandshake = parser.isSet(QStringLiteral("power-handshake"));
     common.randomSeed = quint32(intValue(parser, QStringLiteral("seed"), 0));
 

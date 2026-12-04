@@ -14,8 +14,9 @@ ScrollView {
     readonly property bool compact: availableWidth >= 900 && availableHeight < 620
     readonly property bool tightCards: compact && availableHeight < 500
     readonly property int cardInset: tightCards ? 4 : compact ? 8 : metrics.gap
-    readonly property int columnCount: singleMode ? 1 : compact ? 4 : Math.max(1, Math.min(4,
-        Math.floor((availableWidth + metrics.gap) / ((touchMode ? 264 : 232) + metrics.gap))))
+    // Preserve the four-column grid on the 1024 × 600 operator panel.
+    readonly property int columnCount: singleMode ? 1 : tightCards ? 4
+        : availableWidth > 1100 ? 4 : availableWidth > 880 ? 3 : availableWidth > 620 ? 2 : 1
     ListModel { id: stationRows }
     onStationsChanged: {
         for (let i = 0; i < stations.length; ++i) {
@@ -450,6 +451,19 @@ ScrollView {
                                     }
                                 }
                             }
+                        }
+                        Image {
+                            visible: !card.connected
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: overview.tightCards ? 22 : 30
+                            Layout.preferredHeight: Layout.preferredWidth
+                            sourceSize: Qt.size(48, 48)
+                            fillMode: Image.PreserveAspectFit
+                            source: "data:image/svg+xml," + encodeURIComponent(
+                                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+                                + '<path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-5 5v4m5-1 5-5m-4 8 6-6"'
+                                + ' fill="none" stroke="' + metrics.secondaryText
+                                + '" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>')
                         }
                         Label {
                             visible: !card.connected

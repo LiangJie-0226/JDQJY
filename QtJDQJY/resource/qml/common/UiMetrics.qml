@@ -25,13 +25,17 @@ QtObject {
     }
     property SystemPalette colors: SystemPalette { colorGroup: SystemPalette.Active }
     readonly property bool dark: colors.window.r < 0.5
-    readonly property color canvas: dark ? "#08111f" : colors.window
+    readonly property color canvas: dark ? "#091429" : colors.window
     readonly property color surface: colors.window
-    readonly property color card: dark ? "#16253b" : "#ffffff"
+    readonly property color card: dark ? colors.alternateBase : "#ffffff"
     readonly property color text: colors.windowText
-    readonly property color secondaryText: dark ? "#a9bed7" : "#596b7e"
+    readonly property color secondaryText: colors.placeholderText
     readonly property color border: colors.mid
     readonly property color accent: colors.highlight
-    readonly property color error: dark ? "#ff8098" : "#b42342"
-    readonly property color success: dark ? "#42d392" : "#167548"
+    readonly property color canvasBottom: dark ? "#0c1932" : canvas
+    readonly property color field: colors.base
+    readonly property color selection: dark ? "#293a5e" : "#e0effd"
+    readonly property color selectionBorder: dark ? "#91e9f3" : accent
+    readonly property color error: dark ? "#ff8793" : "#b42342"
+    readonly property color success: dark ? "#64e6a1" : "#167548"
 }

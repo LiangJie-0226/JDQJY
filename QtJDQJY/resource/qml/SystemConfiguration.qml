@@ -28,6 +28,10 @@ Rectangle {
     color: metrics.surface
     onFieldsChanged: edits = ({})
 
+    readonly property bool simulatedPowerSelected: Boolean(
+        edits["power_supply/simulationEnabled"]
+        ?? fields.find(field => field.key === "power_supply/simulationEnabled")?.value)
+
     function sectionIcon(path) {
         const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
                   + '<path d="' + path + '" fill="none" stroke="' + metrics.text
@@ -88,6 +92,8 @@ Rectangle {
                         required property var modelData
                         Layout.fillWidth: true
                         definition: modelData
+                        visible: (definition.key !== "power_supply/simulationScenario"
+                            && definition.key !== "power_supply/simulationRiseMs") || page.simulatedPowerSelected
                         touchMode: page.touchMode
                         currentValue: page.edits[definition.key] ?? definition.value
                         onValueEdited: value => page.edit(definition.key, value)
@@ -162,7 +168,7 @@ Rectangle {
                 GridLayout {
                     Layout.fillWidth: true
                     // 左右两栏按带说明后的高度配平，避免一栏溢出、另一栏大片留白。
-                    columns: width >= (page.touchMode ? 960 : 850) ? 2 : 1
+                    columns: width > 880 ? 2 : 1
                     columnSpacing: metrics.gap
                     rowSpacing: metrics.gap
                     ColumnLayout {
@@ -176,9 +182,7 @@ Rectangle {
                             heading: "程控电源"
                             hint: "所有工位共用一台程控电源"
                             iconSource: page.sectionIcon("M12 3v8M7 6a8 8 0 1 0 10 0")
-                            definitions: page.fields.filter(entry => entry.group === "程控电源"
-                                && entry.key !== "power_supply/simulationScenario"
-                                && entry.key !== "power_supply/simulationRiseMs")
+                            definitions: page.fields.filter(entry => entry.group === "程控电源")
                         }
                         ConfigGroup {
                             Layout.fillWidth: true

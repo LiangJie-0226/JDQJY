@@ -22,7 +22,7 @@ TabButton {
         touchMode: tab.touchMode
         radius: metrics.controlRadius
         highlighted: tab.checked
-        border.color: tab.checked || tab.visualFocus || tab.hovered ? metrics.accent : metrics.border
+        border.color: tab.checked ? metrics.selectionBorder : tab.visualFocus || tab.hovered ? metrics.accent : metrics.border
         border.width: tab.visualFocus ? 2 : 1
     }
 }

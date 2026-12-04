@@ -75,6 +75,7 @@ Release 构建在 `release\` 子目录，Debug 构建在 `debug\` 子目录）�
 | `--validate-fail 7` | 综合校验固定以该错误码失败 |
 | `--power-handshake` | 设压步骤先发 `POWER_REQUEST`（当前固件未启用，仅额定/老化） |
 | `--drop-after 5000` | 启动 5 秒后全部板卡断线一次，验证重连 |
+| `--continue-on-host-disconnect` | 模拟断线后继续执行的板卡，用于客户端重启接管测试。默认断线中止 |
 | `--heartbeat-log`、`--metrics`、`--hex` | 显示心跳 / 逐项指标 / 每帧十六进制 |
 
 ## 运行期控制命令

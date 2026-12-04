@@ -60,6 +60,7 @@ void SettingsView::buildUi(QQuickItem *root)
     QVariantList entries;
     for (const auto &item : Settings::instance()->systemConfigByCategory(QStringLiteral("关于")))
         entries.append(QVariantMap{{"label", item.first}, {"value", item.second}});
+    entries.append(QVariantMap{{"label", tr("配置文件")}, {"value", Settings::instance()->filePath()}});
     root->setProperty("information", entries);
     connect(root, SIGNAL(sectionRequested(int)), this, SLOT(onSectionChanged(int)));
     // 仅在设置页内预览未保存的主题，切换设置子页时仍保留预览。

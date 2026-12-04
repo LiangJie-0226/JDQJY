@@ -38,34 +38,36 @@ Rectangle {
         const revision = roundRevision
         return roundModel ? roundModel.rowCount() : rounds.length
     }
-    readonly property var selectedEntry: {
-        const revision = roundRevision
-        if (!availableRounds)
-            return null
-        const row = followLatest ? availableRounds - 1 : Math.min(selectedRound, availableRounds - 1)
-        return roundModel ? roundModel.data(roundModel.index(row, 0), Qt.UserRole) : rounds[row]
-    }
     readonly property int displayedRound: followLatest ? availableRounds - 1
                                                         : Math.min(selectedRound, availableRounds - 1)
 
     Connections {
         target: page.roundModel
-        function onRowsInserted() { ++page.roundRevision }
+        function onRowsInserted() {
+            ++page.roundRevision
+            if (page.followLatest)
+                Qt.callLater(page.showLatestRound)
+        }
         function onRowsRemoved() { ++page.roundRevision }
-        function onModelReset() { ++page.roundRevision }
+        function onModelReset() {
+            ++page.roundRevision
+            if (page.followLatest)
+                Qt.callLater(page.showLatestRound)
+        }
         function onDataChanged() { ++page.roundRevision }
     }
 
     onRoundsChanged: if (followLatest) Qt.callLater(page.showLatestRound)
+    onFollowLatestChanged: if (followLatest) Qt.callLater(page.showLatestRound)
 
     function selectRound(row) {
         followLatest = false
         selectedRound = Math.max(0, Math.min(row, availableRounds - 1))
-        listing.positionViewAtBeginning()
+        listing.positionViewAtIndex(selectedRound, ListView.Beginning)
     }
 
     function showLatestRound() {
-        if (showRoundNumbers)
+        if (!followLatest)
             return
         listing.forceLayout()
         if (listing.count > 0)
@@ -354,7 +356,6 @@ Rectangle {
                         onToggled: {
                             if (checked) {
                                 page.followLatest = true
-                                listing.positionViewAtBeginning()
                             } else {
                                 page.selectRound(page.displayedRound)
                             }
@@ -379,20 +380,31 @@ Rectangle {
             Layout.fillHeight: true
             clip: true
             spacing: metrics.gap
-            model: page.showRoundNumbers ? (page.selectedEntry ? 1 : 0) : (page.roundModel || page.rounds.length)
+            model: page.roundModel || page.rounds.length
+            onMovementStarted: {
+                if (page.showRoundNumbers && page.followLatest) {
+                    page.selectedRound = page.displayedRound
+                    page.followLatest = false
+                }
+            }
+            onMovementEnded: {
+                if (!page.showRoundNumbers)
+                    return
+                const row = indexAt(1, contentY + 1)
+                if (row >= 0)
+                    page.selectedRound = row
+            }
             ScrollBar.vertical: ScrollBar {}
             delegate: Frame {
                 id: round
                 required property int index
                 required property var model
-                readonly property var roundData: (page.showRoundNumbers ? page.selectedEntry
-                    : page.roundModel ? model.roundEntry : page.rounds[index]) || ({records: []})
+                readonly property var roundData: (page.roundModel ? model.roundEntry : page.rounds[index]) || ({records: []})
                 readonly property var metricGroups: page.groups(roundData.records)
                 readonly property bool voltageOnly: metricGroups.length > 0
                     && metricGroups.every(group => group.title.includes("电压"))
                 readonly property bool wideVoltage: voltageOnly && availableWidth >= 680
-                readonly property bool latest: page.liveText.length > 0 && (page.showRoundNumbers
-                    ? page.displayedRound === page.availableRounds - 1 : index === listing.count - 1)
+                readonly property bool latest: page.liveText.length > 0 && index === listing.count - 1
                 width: listing.width
                 padding: metrics.gap
                 background: Rectangle {
@@ -402,9 +414,16 @@ Rectangle {
                 }
                 contentItem: ColumnLayout {
                     spacing: metrics.gap
+                    Label {
+                        visible: page.showRoundNumbers
+                        Layout.fillWidth: true
+                        text: round.roundData.label || qsTr("第%1轮").arg(round.roundData.cycle ?? round.index + 1)
+                        color: metrics.accent
+                        font.bold: true
+                    }
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: round.voltageOnly ? (round.wideVoltage ? 3 : 1) : width >= (page.touchMode ? 1000 : 880) ? 2 : 1
+                        columns: round.voltageOnly ? (round.wideVoltage ? 3 : 1) : width > 880 ? 2 : 1
                         uniformCellWidths: true
                         columnSpacing: metrics.gap
                         rowSpacing: metrics.gap

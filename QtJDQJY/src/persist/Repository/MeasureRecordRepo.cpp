@@ -110,7 +110,8 @@ QSqlQuery prepareInsert(Database *database)
         "INSERT INTO measure_record"
         " (sub_task_id, template_link_id, cycle_no, item_bit, channel, item_name, unit,"
         "  std_min_snap, std_max_snap, value, valid, result, slot, timestamp_us, fault_flags)"
-        " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+        " SELECT ?, (SELECT link_id FROM template_item_link WHERE link_id=?),"
+        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
         " WHERE NOT EXISTS (SELECT 1 FROM archive_batch a"
         " JOIN sub_task st ON st.calib_task_id=a.batch_id WHERE st.sub_task_id=?)");
 }
@@ -234,15 +235,20 @@ QHash<int, QHash<int, MeasureCycleSummary>> MeasureRecordRepo::summarizeBySubTas
 {
     if (ok) *ok = false;
     /*
-     * 与逐条统计保持一致：空轮次记为 0、空规则主键记为 -1；valid 为空视为无效；
+     * 与逐条统计保持一致：空轮次记为 0，规则外键为空时用任务规则快照匹配；valid 为空视为无效；
      * 通道只在非空且不是 ALL 时计入去重。
      */
     QSqlQuery query = (source ? source : Database::instance())->prepare(QStringLiteral(
-        "SELECT COALESCE(cycle_no,0),COALESCE(template_link_id,-1),COUNT(*),"
+        "SELECT COALESCE(m.cycle_no,0),"
+        " COALESCE(m.template_link_id, (SELECT r.template_link_id FROM sub_task_metric_rule r"
+        " WHERE r.sub_task_id=m.sub_task_id AND r.item_bit=m.item_bit"
+        " AND (r.channel='' OR r.channel=(CASE WHEN m.item_bit=5 THEN substr(m.channel,1,2)"
+        " ELSE m.channel END) COLLATE NOCASE)"
+        " ORDER BY r.channel<>'' DESC LIMIT 1), -1) AS frozen_link_id, COUNT(*),"
         " COUNT(DISTINCT CASE WHEN channel<>'' AND channel<>'ALL' THEN channel END),"
         " SUM(CASE WHEN COALESCE(valid,0)=0 OR COALESCE(result,'')<>'PASS' THEN 1 ELSE 0 END)"
-        " FROM measure_record WHERE sub_task_id=?"
-        " GROUP BY COALESCE(cycle_no,0),COALESCE(template_link_id,-1)"));
+        " FROM measure_record m WHERE m.sub_task_id=?"
+        " GROUP BY COALESCE(m.cycle_no,0),frozen_link_id"));
     query.addBindValue(subTaskId);
     if (!query.exec()) {
         DaoHelper::logQueryError(QStringLiteral("SUMMARIZE_MEASURE_RECORDS"),

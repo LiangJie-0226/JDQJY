@@ -67,17 +67,17 @@ bool ThemeManager::loadTheme(const QString &themeName)
     const bool dark = themeName != QStringLiteral("light");
     // QML 和原生文件选择器以应用调色板为准，现有 QSS 继续供 Widgets 使用。
     QPalette palette = QApplication::palette();
-    palette.setColor(QPalette::Window, QColor(dark ? "#0d182c" : "#f5f5f5"));
-    palette.setColor(QPalette::WindowText, QColor(dark ? "#ebf3ff" : "#333333"));
-    palette.setColor(QPalette::Base, QColor(dark ? "#0b1626" : "#ffffff"));
-    palette.setColor(QPalette::AlternateBase, QColor(dark ? "#16253b" : "#edf3f8"));
+    palette.setColor(QPalette::Window, QColor(dark ? "#0f203c" : "#edf3f8"));
+    palette.setColor(QPalette::WindowText, QColor(dark ? "#eaf4ff" : "#23364b"));
+    palette.setColor(QPalette::Base, QColor(dark ? "#0b1830" : "#ffffff"));
+    palette.setColor(QPalette::AlternateBase, QColor(dark ? "#132646" : "#edf3f8"));
     palette.setColor(QPalette::Text, palette.windowText().color());
-    palette.setColor(QPalette::Button, QColor(dark ? "#203d5c" : "#ffffff"));
+    palette.setColor(QPalette::Button, QColor(dark ? "#293a5e" : "#ffffff"));
     palette.setColor(QPalette::ButtonText, palette.windowText().color());
-    palette.setColor(QPalette::PlaceholderText, QColor(dark ? "#a9bed7" : "#596b7e"));
-    palette.setColor(QPalette::Mid, QColor(dark ? "#304764" : "#cccccc"));
-    palette.setColor(QPalette::Highlight, QColor(dark ? "#55d8ff" : "#1565c0"));
-    palette.setColor(QPalette::HighlightedText, QColor(dark ? "#08111f" : "#ffffff"));
+    palette.setColor(QPalette::PlaceholderText, QColor(dark ? "#a7bfda" : "#596b7e"));
+    palette.setColor(QPalette::Mid, QColor(dark ? "#3d5b82" : "#b6c7d9"));
+    palette.setColor(QPalette::Highlight, QColor(dark ? "#67dcec" : "#1565c0"));
+    palette.setColor(QPalette::HighlightedText, QColor(dark ? "#071825" : "#ffffff"));
     palette.setColor(QPalette::Accent, palette.highlight().color());
     palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(dark ? "#93a6bd" : "#666666"));
     palette.setColor(QPalette::Disabled, QPalette::Text, palette.color(QPalette::Disabled, QPalette::WindowText));

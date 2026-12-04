@@ -62,6 +62,14 @@ void SettingsView::buildUi(QQuickItem *root)
         entries.append(QVariantMap{{"label", item.first}, {"value", item.second}});
     root->setProperty("information", entries);
     connect(root, SIGNAL(sectionRequested(int)), this, SLOT(onSectionChanged(int)));
+    // 仅在设置页内预览未保存的主题，切换设置子页时仍保留预览。
+    connect(root, &QQuickItem::visibleChanged, this, [root] {
+        if (root->isVisible())
+            return;
+        auto *themeManager = ThemeManager::instance();
+        if (themeManager->currentTheme() != Settings::instance()->theme())
+            themeManager->loadDefaultTheme();
+    });
     m_configView = root->findChild<QQuickItem *>(QStringLiteral("systemConfiguration"));
     m_users = root->findChild<QQuickItem *>(QStringLiteral("userManagement"));
     if (m_configView) {

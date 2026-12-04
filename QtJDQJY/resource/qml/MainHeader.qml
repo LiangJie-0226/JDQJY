@@ -43,10 +43,12 @@ Rectangle {
         font.bold: entry.checked
         palette.windowText: !entry.enabled ? metrics.secondaryText
                             : entry.checked ? metrics.accent : metrics.text
-        background: IndustrialSurface {
-            touchMode: header.touchMode
-            highlighted: entry.enabled && (entry.highlighted || entry.checked)
-            visible: highlighted
+        background: Rectangle {
+            visible: entry.enabled
+            radius: metrics.controlRadius
+            color: entry.checked ? (metrics.dark ? "#203d5c" : "#edf3f8")
+                                 : metrics.dark ? "#0b1626" : "#ffffff"
+            border.color: entry.highlighted || entry.checked || entry.visualFocus ? metrics.accent : metrics.border
         }
     }
 
@@ -205,7 +207,7 @@ Rectangle {
         width: Math.min(360, parent.width - 24)
         title: "退出登录"
         confirmText: "退出登录"
-        confirmIcon: "../icons/logout.svg"
+        confirmIcon: Qt.resolvedUrl("../icons/logout.svg")
         contentItem: Label { text: "确定要退出当前登录吗？"; wrapMode: Text.Wrap }
         onAccepted: header.logoutConfirmed()
     }

@@ -26,7 +26,7 @@ ScrollView {
 
     component PanelTitle: Label {
         Layout.fillWidth: true
-        color: metrics.text
+        color: metrics.accent
         font.pixelSize: metrics.titleSize
         font.bold: true
         wrapMode: Text.Wrap
@@ -40,10 +40,10 @@ ScrollView {
 
         Frame {
             Layout.fillWidth: !page.split
-            Layout.preferredWidth: page.split ? Math.round(parent.width * 0.34) : -1
+            Layout.preferredWidth: page.split ? Math.round((parent.width - metrics.gap) / 3) : -1
             Layout.alignment: Qt.AlignTop
-            padding: metrics.gap
-            background: IndustrialSurface { touchMode: page.touchMode }
+            padding: metrics.gap + 5
+            background: IndustrialSurface { touchMode: page.touchMode; color: metrics.surface }
 
             contentItem: ColumnLayout {
                 spacing: metrics.gap
@@ -58,10 +58,11 @@ ScrollView {
                         readonly property var option: linked ? page.linkedCases[index]
                             : page.availableCases[index - page.linkedCases.length]
                         Layout.fillWidth: true
-                        padding: 3
+                        padding: 0
                         background: IndustrialSurface {
                             touchMode: page.touchMode
                             highlighted: entry.option?.caseId === page.selectedCase
+                            color: highlighted ? (metrics.dark ? "#1d3b57" : "#e0effd") : metrics.canvas
                         }
                         contentItem: RowLayout {
                             spacing: 0
@@ -86,7 +87,7 @@ ScrollView {
                                     border.width: caseButton.visualFocus ? 1 : 0
                                 }
                                 contentItem: ColumnLayout {
-                                    spacing: 2
+                                    spacing: 0
                                     Label {
                                         Layout.fillWidth: true
                                         text: entry.option?.label || ""
@@ -94,15 +95,7 @@ ScrollView {
                                         font.pixelSize: metrics.bodySize
                                         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                     }
-                                    Label {
-                                        visible: entry.linked
-                                        Layout.fillWidth: true
-                                        text: entry.option?.metricLabels?.length
-                                            ? entry.option.metricLabels.join("、") : "未配置测试指标"
-                                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                                        color: metrics.secondaryText
-                                        font.pixelSize: metrics.captionSize
-                                    }
+
                                 }
                                 onClicked: if (entry.option) page.caseSelected(entry.option.caseId)
                             }
@@ -121,8 +114,8 @@ ScrollView {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignTop
-            padding: metrics.gap
-            background: IndustrialSurface { touchMode: page.touchMode }
+            padding: metrics.gap + 5
+            background: IndustrialSurface { touchMode: page.touchMode; color: metrics.surface }
 
             contentItem: ColumnLayout {
                 spacing: metrics.gap
@@ -136,14 +129,9 @@ ScrollView {
                     font.pixelSize: metrics.captionSize
                     wrapMode: Text.Wrap
                 }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 1
-                    color: metrics.border
-                }
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: width >= (page.touchMode ? 360 : 300) ? 2 : 1
+                    columns: width >= (page.touchMode ? 600 : 460) ? 3 : width >= (page.touchMode ? 360 : 300) ? 2 : 1
                     columnSpacing: metrics.gap
                     rowSpacing: 2
                     Repeater {

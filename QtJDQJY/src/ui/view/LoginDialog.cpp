@@ -11,6 +11,7 @@
 #include <QQuickItem>
 #include <QScreen>
 #include <QSettings>
+#include <QTimer>
 
 LoginDialog::LoginDialog(QWindow *parent)
 {
@@ -49,16 +50,18 @@ LoginDialog::LoginDialog(QWindow *parent)
         if (auto *errorPage = rootObject())
             connect(errorPage, SIGNAL(closeRequested()), this, SLOT(close()));
     }
+    const int preferredHeight = rootObject() && rootObject()->implicitHeight() > 0
+        ? qCeil(rootObject()->implicitHeight()) : 430;
     const auto *targetScreen = parent ? parent->screen() : QGuiApplication::primaryScreen();
     if (targetScreen) {
         const QRect available = targetScreen->availableGeometry();
         // 工作区还要容纳系统标题栏和边框，高 DPI 时限制的是客户区大小。
-        const int clientWidth = qMin(480, qMax(1, available.width() - 24));
-        const int clientHeight = qMin(540, qMax(1, available.height() - 48));
+        const int clientWidth = qMin(460, qMax(1, available.width() - 24));
+        const int clientHeight = qMin(preferredHeight, qMax(1, available.height() - 48));
         resize(clientWidth, clientHeight);
         setPosition(available.center() - QPoint(width() / 2, height() / 2));
     } else {
-        resize(480, 540);
+        resize(460, preferredHeight);
     }
 }
 
@@ -73,6 +76,16 @@ bool LoginDialog::exec()
             loop.quit();
     });
     show();
+    // 初次布局能得到按当前字体与表单宽度计算的自然高度。
+    QTimer::singleShot(0, this, [this] {
+        auto *page = rootObject();
+        if (!isVisible() || !page || !screen() || page->implicitHeight() <= 0)
+            return;
+
+        const QRect available = screen()->availableGeometry();
+        resize(width(), qMin(qCeil(page->implicitHeight()), qMax(1, available.height() - 48)));
+        setPosition(available.center() - QPoint(width() / 2, height() / 2));
+    });
     // 登录结束后由调用方显示主窗口，避免退出程序的关闭语义。
     if (isVisible())
         loop.exec(QEventLoop::DialogExec);

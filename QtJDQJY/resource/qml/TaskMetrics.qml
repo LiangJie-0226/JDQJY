@@ -202,14 +202,16 @@ Rectangle {
         property bool headerCell: false
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        Layout.minimumHeight: Math.round(metrics.tableRowHeight * 0.68)
+        Layout.minimumHeight: Math.round(metrics.tableRowHeight * 0.85)
         color: headerCell ? metrics.secondaryText : metrics.text
         font.pixelSize: metrics.captionSize
         font.bold: headerCell
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        leftPadding: 3
-        rightPadding: 3
+        leftPadding: 6
+        rightPadding: 6
+        topPadding: 4
+        bottomPadding: 4
         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
         background: Rectangle {
             color: tableCell.headerCell ? metrics.card : metrics.surface
@@ -278,77 +280,85 @@ Rectangle {
             visible: page.showRoundNumbers
             Layout.fillWidth: true
             touchMode: page.touchMode
-            Label {
+            GridLayout {
                 Layout.fillWidth: true
-                text: qsTr("已完成 %1 / %2 轮").arg(page.completedRounds).arg(page.plannedRounds)
-                color: metrics.text
-                font.bold: true
-            }
-            ProgressBar {
-                id: roundProgress
-                Layout.fillWidth: true
-                from: 0
-                to: Math.max(1, page.plannedRounds)
-                value: Math.max(0, Math.min(to, page.completedRounds))
-                Accessible.name: qsTr("老化轮次进度")
-                padding: 0
-                background: Rectangle {
-                    implicitHeight: 5
-                    radius: height / 2
-                    color: metrics.border
+                columns: width >= (page.touchMode ? 800 : 650) ? 3 : 2
+                columnSpacing: metrics.controlSpacing
+                rowSpacing: metrics.controlSpacing
+                Label {
+                    text: qsTr("总进度  %1 / %2 轮").arg(page.completedRounds).arg(page.plannedRounds)
+                    color: metrics.text
+                    font.bold: true
                 }
-                contentItem: Item {
-                    implicitHeight: 5
-                    Rectangle {
-                        width: parent.width * roundProgress.visualPosition
-                        height: parent.height
+                ProgressBar {
+                    id: roundProgress
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 72
+                    from: 0
+                    to: Math.max(1, page.plannedRounds)
+                    value: Math.max(0, Math.min(to, page.completedRounds))
+                    Accessible.name: qsTr("老化轮次进度")
+                    padding: 0
+                    background: Rectangle {
+                        implicitHeight: 5
                         radius: height / 2
-                        color: metrics.accent
+                        color: metrics.border
+                    }
+                    contentItem: Item {
+                        implicitHeight: 5
+                        Rectangle {
+                            width: parent.width * roundProgress.visualPosition
+                            height: parent.height
+                            radius: height / 2
+                            color: metrics.accent
+                        }
                     }
                 }
-            }
-        }
-        Flow {
-            Layout.fillWidth: true
-            visible: page.showRoundNumbers && page.availableRounds > 0
-            spacing: metrics.controlSpacing
-            IndustrialButton {
-                touchMode: page.touchMode
-                text: "上一轮"
-                icon.source: "data:image/svg+xml," + encodeURIComponent(
-                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#edf6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H5m6-6-6 6 6 6"/></svg>')
-                enabled: page.displayedRound > 0
-                onClicked: page.selectRound(page.displayedRound - 1)
-            }
-            IndustrialComboBox {
-                touchMode: page.touchMode
-                height: metrics.controlHeight
-                width: page.touchMode ? 124 : 104
-                model: page.roundModel || page.rounds.map((entry, index) => ({
-                    label: entry.label || qsTr("第%1轮").arg(entry.cycle ?? index + 1)
-                }))
-                textRole: "label"
-                currentIndex: page.displayedRound
-                Accessible.name: "选择测量轮次"
-                onActivated: index => page.selectRound(index)
-            }
-            IndustrialButton {
-                touchMode: page.touchMode
-                text: "下一轮"
-                icon.source: "../icons/home-arrow.svg"
-                enabled: page.displayedRound + 1 < page.availableRounds
-                onClicked: page.selectRound(page.displayedRound + 1)
-            }
-            IndustrialCheckBox {
-                touchMode: page.touchMode
-                text: "跟随最新"
-                checked: page.followLatest
-                onToggled: {
-                    if (checked) {
-                        page.followLatest = true
-                        listing.positionViewAtBeginning()
-                    } else {
-                        page.selectRound(page.displayedRound)
+                Flow {
+                    Layout.columnSpan: parent.columns === 2 ? 2 : 1
+                    Layout.minimumWidth: 0
+                    Layout.fillWidth: parent.columns === 2
+                    visible: page.availableRounds > 0
+                    spacing: metrics.controlSpacing
+                    IndustrialButton {
+                        touchMode: page.touchMode
+                        text: "上一轮"
+                        icon.source: "data:image/svg+xml," + encodeURIComponent(
+                            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H5m6-6-6 6 6 6"/></svg>')
+                        enabled: page.displayedRound > 0
+                        onClicked: page.selectRound(page.displayedRound - 1)
+                    }
+                    IndustrialComboBox {
+                        touchMode: page.touchMode
+                        height: metrics.controlHeight
+                        width: page.touchMode ? 124 : 104
+                        model: page.roundModel || page.rounds.map((entry, index) => ({
+                            label: entry.label || qsTr("第%1轮").arg(entry.cycle ?? index + 1)
+                        }))
+                        textRole: "label"
+                        currentIndex: page.displayedRound
+                        Accessible.name: "选择测量轮次"
+                        onActivated: index => page.selectRound(index)
+                    }
+                    IndustrialButton {
+                        touchMode: page.touchMode
+                        text: "下一轮"
+                        icon.source: "../icons/home-arrow.svg"
+                        enabled: page.displayedRound + 1 < page.availableRounds
+                        onClicked: page.selectRound(page.displayedRound + 1)
+                    }
+                    IndustrialCheckBox {
+                        touchMode: page.touchMode
+                        text: "跟随最新"
+                        checked: page.followLatest
+                        onToggled: {
+                            if (checked) {
+                                page.followLatest = true
+                                listing.positionViewAtBeginning()
+                            } else {
+                                page.selectRound(page.displayedRound)
+                            }
+                        }
                     }
                 }
             }
@@ -408,7 +418,7 @@ Rectangle {
                                     : modelData.title === "接触电阻" ? "mΩ" : "ms"
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                Layout.alignment: Qt.AlignTop
+                                Layout.fillHeight: true
                                 touchMode: page.touchMode
                                 Label {
                                     Layout.fillWidth: true
@@ -480,7 +490,7 @@ Rectangle {
                                                 index % (groupCount + 2) === groupCount + 1
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 0
-                                            Layout.minimumHeight: Math.round(metrics.tableRowHeight * 0.68)
+                                            Layout.minimumHeight: Math.round(metrics.tableRowHeight * 0.85)
                                             Layout.preferredHeight: Math.max(Layout.minimumHeight, item?.implicitHeight ?? 0)
                                             sourceComponent: typeof modelData === "string" ? rowName : measurement
                                             Component {
@@ -600,8 +610,12 @@ Rectangle {
                 }
             }
         }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: metrics.border
+        }
         RowLayout {
-            id: actions
             Layout.alignment: Qt.AlignRight
             spacing: metrics.gap
             IndustrialButton {

@@ -8,34 +8,59 @@ Rectangle {
     property bool operationsAllowed: true
     property bool touchMode: false
     property var information: []
+    readonly property string feedback: tabs.currentIndex === 0 ? configuration.feedback
+                                     : tabs.currentIndex === 1 && !users.form ? users.feedback : ""
     signal sectionRequested(int section)
     UiMetrics { id: metrics; touch: page.touchMode }
     color: metrics.surface
-    ColumnLayout {
+    IndustrialSurface {
+        id: settingsFrame
         anchors.fill: parent
         anchors.margins: metrics.gap
+        touchMode: page.touchMode
+        inset: true
+    }
+    ColumnLayout {
+        anchors.fill: settingsFrame
+        anchors.margins: metrics.gap
         spacing: metrics.gap
-        RowLayout {
+        IndustrialSurface {
             Layout.fillWidth: true
-            SettingsNavigation {
-                id: tabs
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(46, metrics.navigationHeight)
-                touchMode: page.touchMode
-                onSectionRequested: section => page.sectionRequested(section)
-            }
-            RowLayout {
-                id: saveArea
-                visible: tabs.currentIndex === 0 && page.operationsAllowed
-                    && page.width >= (page.touchMode ? 720 : 620)
+            implicitHeight: toolbar.implicitHeight + 2 * toolbarInset
+            readonly property int toolbarInset: tabs.currentIndex === 0 ? metrics.gap : 0
+            color: tabs.currentIndex === 0 ? metrics.card : "transparent"
+            border.width: tabs.currentIndex === 0 ? 1 : 0
+            radius: 8
+            touchMode: page.touchMode
+            GridLayout {
+                id: toolbar
+                anchors.fill: parent
+                anchors.margins: parent.toolbarInset
+                columns: width >= (page.touchMode ? 720 : 620) ? 2 : 1
+                columnSpacing: metrics.gap
+                rowSpacing: metrics.gap
+
+                SettingsNavigation {
+                    id: tabs
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: metrics.navigationHeight
+                    touchMode: page.touchMode
+                    onSectionRequested: section => page.sectionRequested(section)
+                }
+                RowLayout {
+                    id: saveArea
+                    Layout.alignment: Qt.AlignRight
+                    visible: tabs.currentIndex === 0 && page.operationsAllowed
+                }
             }
         }
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
-            SystemConfiguration { saveHost: saveArea.visible ? saveArea : null; operationsAllowed: page.operationsAllowed; objectName: "systemConfiguration"; touchMode: page.touchMode }
-            UserManagement { enabled: page.operationsAllowed; objectName: "userManagement"; touchMode: page.touchMode }
+            SystemConfiguration { id: configuration; saveHost: saveArea.visible ? saveArea : null; operationsAllowed: page.operationsAllowed; objectName: "systemConfiguration"; touchMode: page.touchMode }
+            UserManagement { id: users; enabled: page.operationsAllowed; objectName: "userManagement"; touchMode: page.touchMode }
             SystemInformation { touchMode: page.touchMode; entries: page.information }
         }
     }

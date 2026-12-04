@@ -131,8 +131,7 @@ Rectangle {
                         }
                         background: Rectangle {
                             radius: 4
-                            color: modeButton.selected ? metrics.accent
-                                   : modeButton.hovered ? metrics.card : "transparent"
+                            color: modeButton.selected ? metrics.accent : "transparent"
                             border.width: modeButton.visualFocus ? 1 : 0
                             border.color: modeButton.selected ? metrics.canvas : metrics.accent
                         }

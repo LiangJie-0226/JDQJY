@@ -19,9 +19,24 @@ Rectangle {
     property string errorText: ""
     property bool editing: true
     property bool previewActionsEnabled: false
+    property Item focusedParameter: null
+    readonly property var modes: ["RATED", "AGING", "STEP_UP"]
+    property var executionDraft: defaultExecution()
+    signal modeChanged()
+
+    function defaultExecution() {
+        return { mode: "RATED", ratedVoltageMv: 24000, cycleCount: 1, cycleDelayMs: 3000,
+                 startVoltageMv: 10000, maxVoltageMv: 29000, stepVoltageMv: 500 }
+    }
+
+    function setExecutionValue(key, value) {
+        const draft = Object.assign({}, executionDraft)
+        draft[key] = value
+        executionDraft = draft
+    }
+
     property string executionMode: ""
-    property string executionVoltage: ""
-    property bool stepUp: false
+    property var executionParameters: []
     readonly property bool compactEditor: keyboard.inset > 0 && height - keyboard.inset < 190
     signal xmlSelected(url path)
     signal clearRequested()
@@ -32,7 +47,7 @@ Rectangle {
     UiMetrics { id: metrics; touch: page.touchMode }
     readonly property Item focusedField: nameField.activeFocus ? nameField : versionField.activeFocus ? versionField
                                        : descriptionField.activeFocus ? descriptionField
-                                       : scopeField.activeFocus ? scopeField : null
+                                       : scopeField.activeFocus ? scopeField : page.focusedParameter
     KeyboardAvoidance {
         id: keyboard
         objectName: "testCaseKeyboardAvoidance"
@@ -62,29 +77,94 @@ Rectangle {
         readOnly: !page.editing
         onActiveFocusChanged: if (activeFocus) Qt.callLater(page.revealFocusedField)
     }
+    component Parameter: ColumnLayout {
+        id: parameter
+        required property string label
+        required property string parameterKey
+        property int minimum: 1
+        property int maximum: 60000
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 1
+        Caption { text: parameter.label }
+        Field {
+            id: input
+            onActiveFocusChanged: {
+                if (activeFocus) {
+                    page.focusedParameter = input
+                    Qt.callLater(page.revealFocusedField)
+                } else if (page.focusedParameter === input) {
+                    page.focusedParameter = null
+                }
+            }
+            Accessible.name: parameter.label
+            text: String(page.executionDraft[parameter.parameterKey])
+            inputMethodHints: Qt.ImhDigitsOnly
+            validator: IntValidator { bottom: parameter.minimum; top: parameter.maximum }
+            onTextEdited: page.setExecutionValue(parameter.parameterKey, text)
+        }
+    }
     component Caption: Label {
         color: metrics.secondaryText
         font.pixelSize: metrics.bodySize
     }
-    component PreviewRow: GridLayout {
+    component PreviewGroup: ColumnLayout {
+        id: group
+        required property string heading
+        default property alias entries: rows.data
+        Layout.fillWidth: true
+        spacing: metrics.gap
+        RowLayout {
+            spacing: metrics.gap
+            Rectangle {
+                Layout.preferredWidth: 4
+                Layout.preferredHeight: groupTitle.implicitHeight
+                color: metrics.accent
+            }
+            Label {
+                id: groupTitle
+                text: group.heading
+                color: metrics.text
+                font.pixelSize: metrics.titleSize
+                font.bold: true
+            }
+        }
+        ColumnLayout {
+            id: rows
+            Layout.fillWidth: true
+            spacing: 0
+        }
+    }
+
+    component PreviewRow: RowLayout {
         id: detail
         required property string label
         property string value: ""
+        property bool enabledStatus: false
         Layout.fillWidth: true
-        columns: width >= 320 ? 2 : 1
-        columnSpacing: metrics.gap
-        rowSpacing: 2
-        Caption {
-            Layout.preferredWidth: detail.columns === 2 ? 122 : -1
-            text: detail.label
+        spacing: 0
+
+        Frame {
+            Layout.fillHeight: true
+            Layout.preferredWidth: Math.max(94, detail.width * 0.21)
+            Layout.maximumWidth: detail.width * 0.45
+            padding: metrics.gap
+            background: Rectangle { color: metrics.card; border.color: metrics.border }
+            contentItem: Caption { text: detail.label; wrapMode: Text.WrapAnywhere }
         }
-        Label {
+        Frame {
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.minimumWidth: 0
-            text: detail.value.trim() || "—"
-            color: metrics.text
-            font.pixelSize: metrics.bodySize
-            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            padding: metrics.gap
+            background: Rectangle { color: metrics.surface; border.color: metrics.border }
+            contentItem: Label {
+                text: (detail.enabledStatus ? "●  " : "") + (detail.value.trim() || "—")
+                horizontalAlignment: Text.AlignLeft
+                color: metrics.text
+                font.pixelSize: metrics.bodySize
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            }
         }
     }
 
@@ -136,7 +216,7 @@ Rectangle {
                 primary: true
                 text: "保存"
                 icon.source: "../icons/check.svg"
-                enabled: page.caseName.trim().length > 0
+                enabled: page.caseName.trim().length > 0 && page.version.trim().length > 0
                 onClicked: page.saveRequested()
             }
         }
@@ -157,34 +237,37 @@ Rectangle {
             ColumnLayout {
                 width: scroll.availableWidth
                 spacing: metrics.gap
-                IndustrialPanel {
-                    Layout.fillWidth: true
+                PreviewGroup {
                     visible: !page.editing
-                    touchMode: page.touchMode
                     heading: "基本信息"
                     PreviewRow { label: "案例名称"; value: page.caseName }
-                    PreviewRow { label: "版本"; value: page.version }
+                    PreviewRow { label: "版本"; value: /^v/i.test(page.version) ? page.version : "v" + page.version }
                     PreviewRow { label: "执行模式"; value: page.executionMode }
-                    PreviewRow { label: "状态"; value: page.enabledCase ? "启用" : "停用" }
+                    PreviewRow { label: "状态"; value: page.enabledCase ? "启用" : "停用"; enabledStatus: page.enabledCase }
                     PreviewRow { label: "描述"; value: page.description }
                 }
-                IndustrialPanel {
-                    Layout.fillWidth: true
+                PreviewGroup {
                     visible: !page.editing
-                    touchMode: page.touchMode
                     heading: "执行参数"
                     PreviewRow {
-                        label: page.stepUp ? "步进电压范围（mV）" : "额定电压（mV）"
-                        value: page.executionVoltage
+                        visible: page.executionParameters.length === 0
+                        label: "执行参数"
+                        value: "—"
+                    }
+                    Repeater {
+                        model: page.executionParameters
+                        PreviewRow {
+                            required property var modelData
+                            label: modelData.label
+                            value: modelData.value
+                        }
                     }
                 }
-                IndustrialPanel {
-                    Layout.fillWidth: true
+                PreviewGroup {
                     visible: !page.editing
-                    touchMode: page.touchMode
                     heading: "XML 文件"
                     PreviewRow { label: "文件名"; value: page.xmlName }
-                    PreviewRow { label: "XML 范围说明"; value: page.scope }
+                    PreviewRow { label: "范围"; value: page.scope }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -210,6 +293,26 @@ Rectangle {
                             Caption { text: "版本" }
                             Field { id: versionField; Accessible.name: "版本" }
                         }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 1
+                            Caption { text: "执行模式" }
+                            IndustrialComboBox {
+                                touchMode: page.touchMode
+                                Layout.fillWidth: true
+                                Accessible.name: "执行模式"
+                                model: ["额定电压综合测试", "老化测试", "步进升压测试"]
+                                currentIndex: page.modes.indexOf(page.executionDraft.mode)
+                                onActivated: index => {
+                                    const selectedMode = page.modes[index]
+                                    if (selectedMode !== page.executionDraft.mode) {
+                                        page.setExecutionValue("mode", selectedMode)
+                                        page.modeChanged()
+                                    }
+                                }
+                            }
+                        }
                     }
                     Caption { text: "描述" }
                     IndustrialTextArea {
@@ -226,24 +329,28 @@ Rectangle {
                     }
                     Caption { text: "XML 范围说明" }
                     Field { id: scopeField; Accessible.name: "XML 范围说明" }
-                    RowLayout {
+                    GridLayout {
                         Layout.fillWidth: true
+                        columns: width >= 420 ? 2 : 1
+                        columnSpacing: metrics.gap
+                        rowSpacing: metrics.gap
+                        Parameter { label: "额定电压（mV）"; parameterKey: "ratedVoltageMv"; visible: page.executionDraft.mode !== "STEP_UP" }
+                        Parameter { label: "轮次"; parameterKey: "cycleCount"; maximum: 65535; visible: page.executionDraft.mode === "AGING" }
+                        Parameter { label: "轮间隔（ms）"; parameterKey: "cycleDelayMs"; minimum: 0; maximum: 120000; visible: page.executionDraft.mode === "AGING" }
+                        Parameter { label: "起始电压（mV）"; parameterKey: "startVoltageMv"; minimum: 0; visible: page.executionDraft.mode === "STEP_UP" }
+                        Parameter { label: "最高电压（mV）"; parameterKey: "maxVoltageMv"; visible: page.executionDraft.mode === "STEP_UP" }
+                        Parameter { label: "步长（mV）"; parameterKey: "stepVoltageMv"; visible: page.executionDraft.mode === "STEP_UP" }
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: metrics.controlSpacing
                         IndustrialCheckBox {
                             id: activeField
                             touchMode: page.touchMode
                             text: "启用"
                             enabled: page.editing
-                            Layout.minimumHeight: metrics.controlHeight
+                            height: metrics.controlHeight
                         }
-                        Caption {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            text: "XML 文件：" + (page.xmlName || "无")
-                            wrapMode: Text.WrapAnywhere
-                        }
-                    }
-                    RowLayout {
-                        visible: page.editing
                         IndustrialButton {
                             touchMode: page.touchMode
                             text: "选择 XML"
@@ -257,10 +364,17 @@ Rectangle {
                         }
                         IndustrialButton {
                             touchMode: page.touchMode
-                            text: "清除"
+                            text: "清除附加 XML"
                             icon.source: dismissIcon
-                            enabled: page.xmlName.length > 0
+                            visible: page.xmlName.length > 0
                             onClicked: page.clearRequested()
+                        }
+                        Caption {
+                            width: Math.min(implicitWidth, parent.width)
+                            height: metrics.controlHeight
+                            verticalAlignment: Text.AlignVCenter
+                            text: page.xmlName || "XML 文件：无"
+                            elide: Text.ElideRight
                         }
                     }
                 }

@@ -8,6 +8,7 @@
  */
 #include "TemplateEditDialog.h"
 #include <QStringList>
+#include <QDomDocument>
 #include <QJSValue>
 #include <QQuickItem>
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include "model/TemplateItemConfig.h"
 #include "model/TestCase.h"
 #include "service/TemplateService.h"
+#include "service/TestCaseService.h"
 
 #include <QMap>
 #include <QHash>
@@ -52,6 +54,14 @@ static const TestItemDef TEST_ITEMS[12] = {
 };
 static const int DEFAULT_REQUIRED = 0x35;   // bits 0,2,4,5
 
+// 按原型顺序显示线圈、触点、吸合、释放和步进电压指标，位号仍用于存储。
+static int metricDisplayOrder(int bit)
+{
+    static const QList<int> order{0, 1, 5, 6, 9, 8, 7, 10, 11, 2, 3, 4};
+    const auto index = order.indexOf(bit);
+    return index < 0 ? order.size() : index;
+}
+
 static const TestItemDef *findTestItemDef(int bit)
 {
     if (bit >= 0 && bit < 12) return &TEST_ITEMS[bit];
@@ -81,6 +91,7 @@ void TemplateEditDialog::buildUi(const RelayTemplate *initial)
     m_cases = m_editor->findChild<QQuickItem *>("modelCases");
     if (!isReady())
         return;
+    m_templateId = initial ? initial->id() : -1;
     buildTabBasic(initial);
     buildTabItems(initial);
     buildTabCases(initial);
@@ -101,9 +112,23 @@ void TemplateEditDialog::saveEditor()
         m_editor->setProperty("feedback", message);
     };
     auto *basic = m_basic;
-    if (!basic || basic->property("code").toString().trimmed().isEmpty()) {
-        warn(tr("型号编码不能为空。"));
+    const QString code = basic ? basic->property("code").toString().trimmed() : QString();
+    if (code.isEmpty() || basic->property("modelName").toString().trimmed().isEmpty()) {
+        warn(tr("型号和显示名称不能为空。"));
         return;
+    }
+    if (m_svc) {
+        const int count = m_svc->totalCountFiltered(code, QString(), 0);
+        const auto matches = count > 0 ? m_svc->pageFiltered(code, QString(), 0, 1, count, this)
+                                       : QList<RelayTemplate *>{};
+        const bool duplicate = std::any_of(matches.cbegin(), matches.cend(), [&](const RelayTemplate *model) {
+            return model->id() != m_templateId && model->code().compare(code, Qt::CaseInsensitive) == 0;
+        });
+        qDeleteAll(matches);
+        if (duplicate) {
+            warn(tr("型号编码已存在。"));
+            return;
+        }
     }
     if (basic->property("voltageType").toString().isEmpty()) {
         warn(tr("请选择电压类型。"));
@@ -163,7 +188,7 @@ void TemplateEditDialog::buildTabBasic(const RelayTemplate *initial)
         {"code", initial ? initial->code() : QString()},
         {"modelName", initial ? initial->modelName() : QString()},
         {"initialVoltageType", initial ? initial->voltageType() : QStringLiteral("DC24V")},
-        {"contacts", initial ? initial->contactGroups() : 4},
+        {"initialContacts", initial ? initial->contactGroups() : 4},
         {"initialRatedVoltage", initial ? initial->ratedVoltage() : 24.0},
         {"initialRatedCurrent", initial ? initial->ratedCurrent() : 0.0},
         {"manufacturer", initial ? initial->manufacturer() : QString()},
@@ -214,10 +239,18 @@ void TemplateEditDialog::buildTabItems(const RelayTemplate *initial)
     if (m_metricRows.isEmpty()) {
         for (const auto &entry : m_metricDefinitions) {
             auto row = entry.toMap();
-            row["requiredMetric"] = bool(DEFAULT_REQUIRED & (1 << row.value("bit").toInt()));
+            row["requiredMetric"] = initial && bool(DEFAULT_REQUIRED & (1 << row.value("bit").toInt()));
+            if (!initial) {
+                row["minimum"] = QString();
+                row["maximum"] = QString();
+            }
             m_metricRows.append(row);
         }
     }
+    std::stable_sort(m_metricRows.begin(), m_metricRows.end(), [](const QVariant &left, const QVariant &right) {
+        return metricDisplayOrder(left.toMap().value("bit").toInt())
+            < metricDisplayOrder(right.toMap().value("bit").toInt());
+    });
     if (auto *page = m_items) {
         connect(page, SIGNAL(addRequested(int)), this, SLOT(addMetric(int)));
         connect(page, SIGNAL(removeRequested(int)), this, SLOT(removeMetric(int)));
@@ -289,7 +322,16 @@ void TemplateEditDialog::buildTabCases(const RelayTemplate *initial)
         const auto all = m_svc->allTestCases(this);
         const auto linked = initial && initial->id() >= 0 ? m_svc->linkedCaseIds(initial->id()) : QList<int>{};
         for (const auto *item : all) {
-            m_caseNames.insert(item->id(), QStringLiteral("%1 · v%2").arg(item->name(), item->version()));
+            m_caseNames.insert(item->id(), item->name());
+            QDomDocument doc;
+            if (doc.setContent(TestCaseService::loadXmlFile(item->xmlPath()))) {
+                const QString mode = doc.documentElement().firstChildElement(QStringLiteral("RelayTestRule"))
+                    .attribute(QStringLiteral("mode"));
+                if (mode == QStringLiteral("STEP_UP"))
+                    m_stepUpCases.insert(item->id());
+                else if (mode == QStringLiteral("RATED") || mode == QStringLiteral("AGING"))
+                    m_ratedOrAgingCases.insert(item->id());
+            }
             if (linked.contains(item->id()))
                 m_caseMetrics.insert(item->id(), m_svc->caseMetricSelections(initial->id(), item->id()));
         }
@@ -308,10 +350,12 @@ void TemplateEditDialog::changeCaseLink(int caseId, bool linked)
     if (!m_caseNames.contains(caseId))
         return;
     if (linked && !m_caseMetrics.contains(caseId))
-        m_caseMetrics.insert(caseId, {});
+        m_caseMetrics.insert(caseId, availableCaseMetrics(caseId));
     else if (!linked)
         m_caseMetrics.remove(caseId);
-    showCaseMetrics(linked ? caseId : (m_caseMetrics.isEmpty() ? -1 : m_caseMetrics.firstKey()));
+    const int selectedCase = m_caseMetrics.contains(m_currentMetricCaseId) ? m_currentMetricCaseId
+        : m_caseMetrics.isEmpty() ? -1 : m_caseMetrics.firstKey();
+    showCaseMetrics(selectedCase);
 }
 
 void TemplateEditDialog::changeCaseMetric(int bit, bool checked)
@@ -322,7 +366,7 @@ void TemplateEditDialog::changeCaseMetric(int bit, bool checked)
     auto &selected = it.value();
     selected.removeIf([bit](const auto &metric) { return metric.itemBit == bit; });
     if (checked) {
-        for (const auto &metric : availableCaseMetrics()) {
+        for (const auto &metric : availableCaseMetrics(m_currentMetricCaseId)) {
             if (metric.itemBit == bit)
                 selected.append(metric);
         }
@@ -330,7 +374,7 @@ void TemplateEditDialog::changeCaseMetric(int bit, bool checked)
     showCaseMetrics(m_currentMetricCaseId);
 }
 
-QList<TemplateCaseMetricSelection> TemplateEditDialog::availableCaseMetrics() const
+QList<TemplateCaseMetricSelection> TemplateEditDialog::availableCaseMetrics(int caseId) const
 {
     QList<TemplateCaseMetricSelection> result;
     for (const auto &entry : m_metricRows) {
@@ -339,6 +383,10 @@ QList<TemplateCaseMetricSelection> TemplateEditDialog::availableCaseMetrics() co
             continue;
         TemplateCaseMetricSelection selection;
         selection.itemBit = row.value("bit").toInt();
+        const bool voltageMetric = selection.itemBit >= 2 && selection.itemBit <= 4;
+        if ((m_stepUpCases.contains(caseId) && !voltageMetric)
+            || (m_ratedOrAgingCases.contains(caseId) && voltageMetric))
+            continue;
         selection.channel = row.value("channel").toString().trimmed().toUpper();
         selection.name = row.value("name").toString();
         result.append(selection);
@@ -361,29 +409,35 @@ void TemplateEditDialog::showCaseMetrics(int caseId)
             candidates.append(option);
             continue;
         }
-        // 读取当前型号与案例的关联，保留同一指标下单独配置的触点通道。
+        // 界面按指标计数，关联数据仍保留独立的 NC / NO 通道。
         QStringList labels;
         QSet<int> metricBits;
-        for (const auto &metric : selections.value()) {
-            metricBits.insert(metric.itemBit);
-            labels.append(metric.channel.isEmpty() ? metric.name
-                : QStringLiteral("%1（%2）").arg(metric.name, metric.channel));
+        for (const auto &metric : availableCaseMetrics(it.key())) {
+            const bool selected = std::any_of(selections->cbegin(), selections->cend(), [&](const auto &saved) {
+                return saved.itemBit == metric.itemBit && saved.channel == metric.channel;
+            });
+            if (selected && !metricBits.contains(metric.itemBit)) {
+                labels.append(metric.name);
+                metricBits.insert(metric.itemBit);
+            }
         }
-        labels.removeDuplicates();
         option.insert("metricLabels", labels);
         option.insert("metricCount", metricBits.size());
         links.append(option);
     }
     QVariantList metrics;
-    QMap<int, QString> names;
+    QSet<int> displayed;
     QSet<int> checked;
-    for (const auto &metric : availableCaseMetrics())
-        names.insert(metric.itemBit, metric.name);
     for (const auto &selection : m_caseMetrics.value(m_currentMetricCaseId))
         checked.insert(selection.itemBit);
     if (m_currentMetricCaseId > 0) {
-        for (auto it = names.cbegin(); it != names.cend(); ++it)
-            metrics.append(QVariantMap{{"bit", it.key()}, {"label", it.value()}, {"selected", checked.contains(it.key())}});
+        for (const auto &metric : availableCaseMetrics(m_currentMetricCaseId)) {
+            if (displayed.contains(metric.itemBit))
+                continue;
+            displayed.insert(metric.itemBit);
+            metrics.append(QVariantMap{{"bit", metric.itemBit}, {"label", metric.name},
+                                       {"selected", checked.contains(metric.itemBit)}});
+        }
     }
     page->setProperty("linkedCases", links);
     page->setProperty("availableCases", candidates);
@@ -393,8 +447,8 @@ void TemplateEditDialog::showCaseMetrics(int caseId)
 
 bool TemplateEditDialog::validateCaseMetrics(QString *message)
 {
-    const auto available = availableCaseMetrics();
     for (auto it = m_caseMetrics.cbegin(); it != m_caseMetrics.cend(); ++it) {
+        const auto available = availableCaseMetrics(it.key());
         bool hasAvailableSelection = false;
         for (const auto &selected : it.value()) {
             for (const auto &candidate : available) {
@@ -466,8 +520,8 @@ bool TemplateEditDialog::saveConfiguration(TemplateService *service, RelayTempla
         items.append(item);
     }
     QMap<int, QList<TemplateCaseMetricSelection>> cases;
-    const auto available = availableCaseMetrics();
     for (int caseId : m_caseMetrics.keys()) {
+        const auto available = availableCaseMetrics(caseId);
         QList<TemplateCaseMetricSelection> normalized;
         for (const auto &selected : m_caseMetrics.value(caseId)) {
             for (const auto &candidate : available) {

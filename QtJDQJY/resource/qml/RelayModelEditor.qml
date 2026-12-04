@@ -6,6 +6,9 @@ import "common"
 
 IndustrialSurface {
     id: editor
+    color: metrics.surface
+    radius: 5
+    clip: true
     property string feedback: ""
     property string heading: ""
     property bool readOnly: false
@@ -54,7 +57,7 @@ IndustrialSurface {
 
     component ModelTab: IndustrialTab {
         touchMode: editor.touchMode
-        width: Math.min(144, Math.max(0, (tabs.availableWidth - 2 * tabs.spacing) / 3))
+        width: Math.min(editor.touchMode ? 144 : 115, Math.max(0, (tabs.availableWidth - 2 * tabs.spacing) / 3))
         display: width >= 108 ? AbstractButton.TextBesideIcon : AbstractButton.TextOnly
         leftPadding: width < 108 ? 4 : metrics.controlPadding
         rightPadding: leftPadding
@@ -62,18 +65,18 @@ IndustrialSurface {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: metrics.gap
+        anchors.margins: 1
         anchors.bottomMargin: metrics.gap + keyboard.inset
-        spacing: 6
+        spacing: metrics.gap
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: metrics.controlHeight + metrics.gap
+            implicitHeight: (editor.touchMode ? metrics.controlHeight : 42) + 2 * (metrics.gap + 3)
             visible: !editor.compactEditor
             color: metrics.card
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: metrics.gap
-                anchors.rightMargin: metrics.gap
+                anchors.leftMargin: metrics.gap + 4
+                anchors.rightMargin: metrics.gap + 4
                 spacing: metrics.gap
                 Label {
                     Layout.fillWidth: true
@@ -88,7 +91,8 @@ IndustrialSurface {
                     visible: editor.readOnly
                     touchMode: editor.touchMode
                     primary: true
-                    text: "编辑"
+                    Layout.minimumHeight: editor.touchMode ? metrics.controlHeight : 42
+                    text: "编辑型号"
                     icon.source: "../icons/action-edit.svg"
                     onClicked: editor.editRequested()
                 }
@@ -97,7 +101,7 @@ IndustrialSurface {
                     touchMode: editor.touchMode
                     text: "取消"
                     icon.source: dismissIcon
-                    Layout.minimumHeight: metrics.controlHeight
+                    Layout.minimumHeight: editor.touchMode ? metrics.controlHeight : 42
                     onClicked: editor.cancelRequested()
                 }
                 IndustrialButton {
@@ -106,7 +110,7 @@ IndustrialSurface {
                     primary: true
                     text: "保存"
                     icon.source: "../icons/check.svg"
-                    Layout.minimumHeight: metrics.controlHeight
+                    Layout.minimumHeight: editor.touchMode ? metrics.controlHeight : 42
                     onClicked: {
                         Qt.inputMethod.hide()
                         editor.saveRequested()
@@ -119,7 +123,9 @@ IndustrialSurface {
             id: tabs
             visible: !editor.compactEditor
             Layout.fillWidth: true
-            Layout.preferredHeight: metrics.navigationHeight
+            Layout.leftMargin: metrics.gap + 4
+            Layout.rightMargin: metrics.gap + 4
+            Layout.preferredHeight: metrics.navigationHeight + 2
             spacing: 3
             background: Item {
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
@@ -132,6 +138,8 @@ IndustrialSurface {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.leftMargin: metrics.gap + 4
+            Layout.rightMargin: metrics.gap + 4
             currentIndex: tabs.currentIndex
             RelayModelBasics {
                 objectName: "modelBasics"

@@ -42,11 +42,13 @@ Rectangle {
     }
     ColumnLayout {
         visible: !page.form
+        spacing: page.tableLayout ? 0 : metrics.gap
         anchors.fill: parent
         anchors.margins: metrics.gap
         IndustrialPanel {
             Layout.fillWidth: true
             touchMode: page.touchMode
+            bottomPadding: page.tableLayout && page.users.length > 0 ? 0 : metrics.gap
             RowLayout {
                 Layout.fillWidth: true
                 Label {
@@ -72,16 +74,21 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: page.tableLayout && page.users.length > 0
                 columns: 5
-                columnSpacing: metrics.gap
+                columnSpacing: 0
                 uniformCellWidths: true
                 Repeater {
                     model: ["账号", "显示名称", "角色", "最近登录", "操作"]
-                    Label {
+                    Frame {
+                        id: headingCell
                         required property string modelData
                         Layout.fillWidth: true
-                        text: modelData
-                        color: metrics.secondaryText
-                        font.bold: true
+                        padding: metrics.gap
+                        background: Rectangle { color: metrics.card; border.color: metrics.border }
+                        contentItem: Label {
+                            text: headingCell.modelData
+                            color: metrics.secondaryText
+                            font.bold: true
+                        }
                     }
                 }
             }
@@ -89,9 +96,11 @@ Rectangle {
         ListView {
             id: list
             Layout.fillWidth: true
+            Layout.leftMargin: page.tableLayout ? metrics.gap : 0
+            Layout.rightMargin: Layout.leftMargin
             Layout.fillHeight: true
             model: page.users
-            spacing: metrics.gap
+            spacing: page.tableLayout ? 0 : metrics.gap
             clip: true
             ScrollBar.vertical: ScrollBar {}
             delegate: Frame {
@@ -99,16 +108,37 @@ Rectangle {
                 required property var modelData
                 width: list.width
                 padding: metrics.gap
-                background: IndustrialSurface { touchMode: page.touchMode }
+                leftPadding: page.tableLayout ? 0 : metrics.gap
+                rightPadding: leftPadding
+                background: Rectangle {
+                    color: metrics.surface
+                    radius: page.tableLayout ? 0 : metrics.controlRadius
+                    border.color: metrics.border
+                    border.width: 1
+                    Repeater {
+                        model: page.tableLayout ? 4 : 0
+                        Rectangle {
+                            required property int index
+                            parent: row.background
+                            x: row.width * (index + 1) / 5
+                            width: 1
+                            height: row.height
+                            color: metrics.border
+                        }
+                    }
+
+                }
                 contentItem: GridLayout {
                     width: row.availableWidth
                     columns: page.tableLayout ? 5 : 2
                     uniformCellWidths: true
-                    columnSpacing: metrics.gap
+                    columnSpacing: page.tableLayout ? 0 : metrics.gap
                     rowSpacing: metrics.gap
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
+                        leftPadding: page.tableLayout ? metrics.gap : 0
+                        rightPadding: leftPadding
                         text: row.modelData.username
                         color: metrics.text
                         font.bold: true
@@ -117,6 +147,8 @@ Rectangle {
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
+                        leftPadding: page.tableLayout ? metrics.gap : 0
+                        rightPadding: leftPadding
                         text: row.modelData.name
                         color: metrics.text
                         wrapMode: Text.WrapAnywhere
@@ -127,6 +159,7 @@ Rectangle {
                         ResultBadge {
                             id: roleBadge
                             anchors.verticalCenter: parent.verticalCenter
+                            x: page.tableLayout ? metrics.gap : 0
                             touchMode: page.touchMode
                             text: row.modelData.role
                             tone: row.modelData.role === "管理员" ? "active" : "neutral"
@@ -136,12 +169,15 @@ Rectangle {
                         Layout.fillWidth: true
                         wrapMode: Text.WrapAnywhere
                         Layout.minimumWidth: 0
+                        leftPadding: page.tableLayout ? metrics.gap : 0
+                        rightPadding: leftPadding
                         text: (page.tableLayout ? "" : "最近登录 ") + (row.modelData.lastLogin || "—")
                         color: metrics.secondaryText
                     }
                     RowLayout {
                         Layout.columnSpan: page.tableLayout ? 1 : 2
                         Layout.fillWidth: true
+                        Layout.leftMargin: page.tableLayout ? metrics.gap : 0
                         ResultBadge {
                             visible: row.modelData.username === "admin"
                             touchMode: page.touchMode
@@ -168,7 +204,7 @@ Rectangle {
                             Accessible.name: text + " " + row.modelData.username
                             ToolTip.visible: page.tableLayout && hovered
                             ToolTip.text: text
-                            icon.color: enabled ? metrics.error : palette.buttonText
+                            destructive: true
                             enabled: row.modelData.removable
                             onClicked: { confirm.account = row.modelData; confirm.open() }
                         }
@@ -181,7 +217,7 @@ Rectangle {
             Layout.fillWidth: true
             wrapMode: Text.WrapAnywhere
             visible: text.length > 0
-            text: page.feedback || (page.users.length ? "" : "暂无用户")
+            text: page.users.length ? "" : "暂无用户"
             color: metrics.secondaryText
         }
     }

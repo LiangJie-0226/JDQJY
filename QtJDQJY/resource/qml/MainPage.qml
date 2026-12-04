@@ -8,12 +8,9 @@ Rectangle {
     property bool touchMode: false
     property int currentPage: 0
     property bool homeOpen: true
-    readonly property bool workbenchOverviewOpen: !homeOpen && currentPage === 0
-    readonly property bool framed: homeOpen || workbenchOverviewOpen
     // 小屏是否紧凑取决于可用尺寸，鼠标和触摸操作使用同一布局规则。
     readonly property bool compactScreen: metrics.compactViewport(width, height)
-    readonly property bool compactWorkbench: workbenchOverviewOpen && compactScreen
-    readonly property int outerMargin: !framed ? 0 : compactScreen ? 8 : width < 1200 ? 14 : 22
+    readonly property int outerMargin: Math.round(Math.max(6, Math.min(width * 0.006, 12)))
     UiMetrics { id: metrics; touch: shell.touchMode }
     color: metrics.canvas
 
@@ -25,16 +22,16 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.topMargin: shell.outerMargin
         anchors.bottomMargin: shell.outerMargin
-        width: shell.framed ? Math.max(0, Math.min(1440, shell.width - 2 * shell.outerMargin)) : shell.width
-        radius: shell.framed ? 11 : 0
+        width: Math.max(0, shell.width - 2 * shell.outerMargin)
+        radius: 12
         touchMode: shell.touchMode
         color: metrics.canvas
-        border.width: shell.framed ? 1 : 0
+        border.width: 1
     }
 
     ColumnLayout {
         anchors.fill: outerCard
-        anchors.margins: shell.framed ? 1 : 0
+        anchors.margins: 1
         spacing: 0
         MainHeader {
             id: header
@@ -69,19 +66,19 @@ Rectangle {
                 StackLayout {
                     currentIndex: shell.currentPage
                     WorkbenchPage { operationsAllowed: header.loggedIn; id: workbench; objectName: "workbenchPage"; touchMode: shell.touchMode }
-                    HistoryReports { operationsAllowed: header.loggedIn; objectName: "historyPage"; touchMode: shell.touchMode }
-                    RelayModels { operationsAllowed: header.loggedIn; objectName: "modelsPage"; touchMode: shell.touchMode }
-                    TestCases { operationsAllowed: header.loggedIn; objectName: "testCasesPage"; touchMode: shell.touchMode }
+                    HistoryReports { id: historyPage; operationsAllowed: header.loggedIn; objectName: "historyPage"; touchMode: shell.touchMode }
+                    RelayModels { id: modelsPage; operationsAllowed: header.loggedIn; objectName: "modelsPage"; touchMode: shell.touchMode }
+                    TestCases { id: casesPage; operationsAllowed: header.loggedIn; objectName: "testCasesPage"; touchMode: shell.touchMode }
                     SettingsPage { operationsAllowed: header.loggedIn && header.settingsAllowed; id: settingsPage; objectName: "settingsPage"; touchMode: shell.touchMode }
                     CommunicationLog { operationsAllowed: header.loggedIn; objectName: "communicationLogPage"; touchMode: shell.touchMode }
                 }
             }
             MainStatus {
                 objectName: "mainStatus"
+                pageMessage: shell.homeOpen ? "" : ({ 1: historyPage.feedback, 2: modelsPage.feedback, 3: casesPage.feedback, 4: settingsPage.feedback })[shell.currentPage] || ""
                 Layout.fillWidth: true
                 touchMode: shell.touchMode
-                bottomCornerRadius: shell.framed
-                    ? Math.max(0, outerCard.radius - outerCard.border.width) : 0
+                bottomCornerRadius: Math.max(0, outerCard.radius - outerCard.border.width)
                 connectedStations: workbench.stationSummary.length > 0
                                    ? workbench.stationSummary.filter(item => item.stateKey !== "offline").length : -1
             }

@@ -27,10 +27,29 @@ Item {
         return result
     }
 
-    readonly property bool tabular: !compactEditor && list.availableWidth >= (touchMode ? 690 : 590)
-    readonly property int unitWidth: touchMode ? 48 : 38
-    readonly property int limitWidth: touchMode ? 94 : 78
-    readonly property int toggleWidth: touchMode ? 64 : 48
+    readonly property bool tabular: !compactEditor && list.availableWidth >= (touchMode ? 620 : 530)
+    readonly property int unitWidth: Math.max(touchMode ? 48 : 38, Math.round(list.availableWidth * 0.068))
+    readonly property int limitWidth: Math.round(list.availableWidth * 0.28)
+    readonly property int toggleWidth: Math.max(touchMode ? 64 : 44, Math.round(list.availableWidth * 0.08))
+    readonly property int rowHeight: touchMode ? 42 : 30
+    readonly property int cellGap: 8
+
+    component GridLines: Item {
+        Repeater {
+            model: [page.toggleWidth, 2 * page.toggleWidth,
+                    2 * page.toggleWidth + page.limitWidth,
+                    2 * page.toggleWidth + 2 * page.limitWidth,
+                    2 * page.toggleWidth + 2 * page.limitWidth + page.unitWidth]
+            delegate: Rectangle {
+                required property int modelData
+                x: parent.width - 4 - modelData - page.cellGap * (index + 0.5)
+                required property int index
+                width: 1
+                height: parent.height
+                color: metrics.border
+            }
+        }
+    }
 
     component HeaderCell: Label {
         font.pixelSize: metrics.captionSize
@@ -41,21 +60,29 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: page.compactEditor ? 0 : metrics.gap
-        RowLayout {
+        spacing: 0
+        Frame {
             visible: page.tabular
             Layout.fillWidth: true
-            Layout.preferredWidth: Math.max(0, list.availableWidth - 2 * metrics.gap)
-            Layout.preferredHeight: page.touchMode ? 36 : 30
-            Layout.leftMargin: metrics.gap
-            Layout.rightMargin: metrics.gap
-            spacing: metrics.gap
+            Layout.preferredHeight: page.touchMode ? 36 : 34
+            leftPadding: 8
+            rightPadding: 4
+            topPadding: 0
+            bottomPadding: 0
+            background: Rectangle {
+                color: metrics.card
+                border.color: metrics.border
+                GridLines { anchors.fill: parent }
+            }
+            contentItem: RowLayout {
+                spacing: page.cellGap
             HeaderCell { text: "指标"; Layout.fillWidth: true; Layout.minimumWidth: 0; horizontalAlignment: Text.AlignLeft }
             HeaderCell { text: "单位"; Layout.preferredWidth: page.unitWidth; Layout.minimumWidth: page.unitWidth; Layout.maximumWidth: page.unitWidth }
             HeaderCell { text: "下限"; Layout.preferredWidth: page.limitWidth; Layout.minimumWidth: page.limitWidth; Layout.maximumWidth: page.limitWidth }
             HeaderCell { text: "上限"; Layout.preferredWidth: page.limitWidth; Layout.minimumWidth: page.limitWidth; Layout.maximumWidth: page.limitWidth }
             HeaderCell { text: "启用"; Layout.preferredWidth: page.toggleWidth; Layout.minimumWidth: page.toggleWidth; Layout.maximumWidth: page.toggleWidth }
             HeaderCell { text: "必测"; Layout.preferredWidth: page.toggleWidth; Layout.minimumWidth: page.toggleWidth; Layout.maximumWidth: page.toggleWidth }
+        }
         }
         ScrollView {
             id: list
@@ -83,13 +110,18 @@ Item {
                             page.rowEdited(index, active.checked, mandatory.checked, lower.text, upper.text)
                         }
                         padding: metrics.gap
-                        topPadding: page.tabular ? 6 : padding
-                        bottomPadding: page.tabular ? 6 : padding
+                        leftPadding: page.tabular ? 8 : padding
+                        rightPadding: page.tabular ? 4 : padding
+                        topPadding: page.tabular ? 4 : padding
+                        bottomPadding: page.tabular ? 4 : padding
                         background: Rectangle {
-                            color: row.index % 2 ? metrics.surface : metrics.card
+                            color: metrics.surface
                             border.color: metrics.border
                             border.width: page.tabular ? 0 : 1
                             radius: page.tabular ? 0 : metrics.controlRadius
+                            GridLines { anchors.fill: parent; visible: page.tabular }
+                            Rectangle { visible: page.tabular; width: 1; height: parent.height; color: metrics.border }
+                            Rectangle { visible: page.tabular; anchors.right: parent.right; width: 1; height: parent.height; color: metrics.border }
                             Rectangle {
                                 visible: page.tabular
                                 anchors.bottom: parent.bottom
@@ -100,7 +132,7 @@ Item {
                         }
                         contentItem: GridLayout {
                             columns: page.tabular ? 6 : 2
-                            columnSpacing: metrics.gap
+                            columnSpacing: page.tabular ? page.cellGap : metrics.gap
                             rowSpacing: metrics.gap
                             ColumnLayout {
                                 Layout.row: 0
@@ -113,18 +145,11 @@ Item {
                                     Layout.fillWidth: true
                                     text: row.modelData.label + (page.tabular ? "" : " · " + row.modelData.unit)
                                     color: metrics.text
-                                    font.pixelSize: Math.max(16, metrics.bodySize)
+                                    font.pixelSize: metrics.bodySize
                                     font.weight: Font.Medium
                                     wrapMode: Text.Wrap
                                 }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: [row.modelData.range, row.modelData.precision].filter(Boolean).join(" · ")
-                                    visible: text.length > 0
-                                    color: metrics.secondaryText
-                                    font.pixelSize: metrics.captionSize
-                                    wrapMode: Text.Wrap
-                                }
+
                             }
                             Label {
                                 visible: page.tabular
@@ -157,8 +182,7 @@ Item {
                                 id: lower
                                 readOnly: page.readOnly
                                 focusPolicy: page.readOnly ? Qt.NoFocus : Qt.StrongFocus
-                                horizontalAlignment: TextInput.AlignRight
-                                Component.onCompleted: background.visible = Qt.binding(() => !page.readOnly || !page.tabular)
+                                horizontalAlignment: page.tabular ? TextInput.AlignHCenter : TextInput.AlignRight
                                 touchMode: page.touchMode
                                 Layout.row: page.tabular ? 0 : 2
                                 Layout.column: page.tabular ? 2 : 0
@@ -166,7 +190,7 @@ Item {
                                 Layout.maximumWidth: page.tabular ? page.limitWidth : Infinity
                                 Layout.fillWidth: !page.tabular
                                 Layout.minimumWidth: page.tabular ? page.limitWidth : 0
-                                Layout.preferredHeight: metrics.controlHeight
+                                Layout.preferredHeight: page.tabular ? page.rowHeight : metrics.controlHeight
                                 text: row.modelData.minimum
                                 placeholderText: "—"
                                 Accessible.name: row.modelData.label + "下限"
@@ -177,8 +201,7 @@ Item {
                                 id: upper
                                 readOnly: page.readOnly
                                 focusPolicy: page.readOnly ? Qt.NoFocus : Qt.StrongFocus
-                                horizontalAlignment: TextInput.AlignRight
-                                Component.onCompleted: background.visible = Qt.binding(() => !page.readOnly || !page.tabular)
+                                horizontalAlignment: page.tabular ? TextInput.AlignHCenter : TextInput.AlignRight
                                 touchMode: page.touchMode
                                 Layout.row: page.tabular ? 0 : 2
                                 Layout.column: page.tabular ? 3 : 1
@@ -186,7 +209,7 @@ Item {
                                 Layout.maximumWidth: page.tabular ? page.limitWidth : Infinity
                                 Layout.fillWidth: !page.tabular
                                 Layout.minimumWidth: page.tabular ? page.limitWidth : 0
-                                Layout.preferredHeight: metrics.controlHeight
+                                Layout.preferredHeight: page.tabular ? page.rowHeight : metrics.controlHeight
                                 text: row.modelData.maximum
                                 placeholderText: "—"
                                 Accessible.name: row.modelData.label + "上限"
@@ -202,6 +225,7 @@ Item {
                                 Layout.preferredWidth: page.tabular ? page.toggleWidth : -1
                                 Layout.minimumWidth: page.tabular ? page.toggleWidth : 0
                                 Layout.maximumWidth: page.tabular ? page.toggleWidth : Infinity
+                                Layout.preferredHeight: page.tabular ? page.rowHeight : implicitHeight
                                 leftPadding: page.tabular ? (page.toggleWidth - implicitIndicatorWidth) / 2 : 6
                                 text: page.tabular ? "" : "启用"
                                 Accessible.name: row.modelData.label + "启用"
@@ -219,6 +243,7 @@ Item {
                                 Layout.preferredWidth: page.tabular ? page.toggleWidth : -1
                                 Layout.minimumWidth: page.tabular ? page.toggleWidth : 0
                                 Layout.maximumWidth: page.tabular ? page.toggleWidth : Infinity
+                                Layout.preferredHeight: page.tabular ? page.rowHeight : implicitHeight
                                 leftPadding: page.tabular ? (page.toggleWidth - implicitIndicatorWidth) / 2 : 6
                                 text: page.tabular ? "" : "必测"
                                 Accessible.name: row.modelData.label + "必测"

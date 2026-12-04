@@ -4,6 +4,9 @@ import QtQuick.Controls.Basic
 
 Button {
     id: button
+    hoverEnabled: true
+    readonly property color primaryHoverColor: Qt.rgba(
+        metrics.accent.r * 0.89 + 0.11, metrics.accent.g * 0.89 + 0.11, metrics.accent.b * 0.89 + 0.11, 1)
     property bool touchMode: false
     property bool primary: false
     property bool destructive: false
@@ -20,7 +23,7 @@ Button {
     font.pixelSize: metrics.bodySize
     font.bold: primary || destructive || selected
     palette.buttonText: !enabled ? (metrics.dark ? "#7e92ac" : "#657689")
-                        : destructive ? "#ffffff" : primary ? (metrics.dark ? "#061826" : "#ffffff")
+                        : destructive ? metrics.error : primary ? (metrics.dark ? "#08111f" : "#ffffff")
                         : selected ? metrics.accent : metrics.text
     icon.color: palette.buttonText
     icon.width: metrics.controlIconSize
@@ -28,12 +31,14 @@ Button {
     background: Rectangle {
         radius: metrics.controlRadius
         color: !button.enabled ? (metrics.dark ? "#102036" : "#e8edf3")
-               : button.destructive ? (button.down ? "#8d253c" : "#a52c47")
-               : button.primary ? (metrics.dark ? (button.down ? "#29a5ce" : "#52d7f1")
-                                                 : (button.down ? "#1155a0" : "#1467bf"))
-               : button.selected ? (metrics.dark ? "#163854" : "#e0effd")
-               : button.hovered || button.down ? metrics.card : metrics.surface
-        border.color: button.visualFocus || button.selected ? metrics.accent : metrics.border
+               : button.primary ? (button.down ? Qt.darker(metrics.accent, 1.2)
+                                  : button.hovered ? button.primaryHoverColor : metrics.accent)
+               : button.selected ? (metrics.dark ? "#203d5c" : "#edf3f8")
+               : metrics.dark ? "#0b1626" : "#ffffff"
+        border.color: button.visualFocus ? metrics.accent
+                      : !button.enabled ? metrics.border
+                      : button.hovered && button.destructive ? metrics.error
+                      : button.hovered || button.primary || button.selected ? metrics.accent : metrics.border
         border.width: button.visualFocus ? 2 : 1
     }
 }

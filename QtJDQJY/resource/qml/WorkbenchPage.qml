@@ -55,7 +55,7 @@ Rectangle {
         focus: true
         closePolicy: Popup.CloseOnEscape
         padding: 1
-        width: Math.min(page.touchMode ? 800 : 720, Math.max(0, parent.width - 32))
+        width: Math.min(820, Math.max(0, parent.width - 24))
         height: Math.min(configuration.implicitHeight + topPadding + bottomPadding,
                          Math.max(0, parent.height - 32))
         Overlay.modal: Rectangle { color: "#9908111f" }

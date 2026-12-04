@@ -678,7 +678,7 @@ const settingGroups=[
  ['程控电源',[['simulation','启用模拟电源',true],['com','共享电源串口'],['baud','程控电源波特率',['9600','19200','38400','57600','115200']],['tolerance','到压容差（V）',.001,5,.001],['timeout','到压超时（ms）',1000,120000],['poll','读压周期（ms）',50,5000],['samples','连续稳定次数',1,20]]],
  ['报告存储',[['reports','报告输出目录']]],
  ['历史归档',[['archiveEnabled','空闲自动归档',true],['archiveDays','主库明细保留天数',1,3650],['archiveDir','归档目录'],['archiveBackup','归档备份目录']]],
- ['应用行为',[['autoLogin','自动登录',true],['language','界面语言',[['zh_CN','简体中文'],['en_US','英语']]],['theme','主题名称',[['dark_industrial','深色工业'],['light','浅色']]]]]
+ ['应用行为',[['autoLogin','自动登录',true],['theme','主题名称',[['dark_industrial','深色工业'],['light','浅色']]]]]
 ];
 const settingEdits=new Map();
 function settingField([key,label,min,max,step]){const v=settingEdits.get(key)??data.settings[key];

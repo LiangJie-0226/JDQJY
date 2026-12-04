@@ -8,6 +8,7 @@ import "common"
 Rectangle {
     id: page
     property bool touchMode: false
+    implicitHeight: body.implicitHeight + login.implicitHeight + form.spacing + 48
     UiMetrics { id: metrics; touch: page.touchMode }
     property alias username: account.text
     property alias remember: rememberAccount.checked
@@ -67,25 +68,22 @@ Rectangle {
     }
 
     Rectangle {
-        x: form.x - pageMargin
-        y: form.y - pageMargin
-        width: form.width + pageMargin * 2
-        height: form.height + pageMargin * 2
+        anchors.fill: parent
+        anchors.margins: 8
         radius: 12
         color: metrics.surface
         border.color: metrics.border
         visible: page.keyboardInset === 0
-        readonly property int pageMargin: 16
     }
     ColumnLayout {
         id: form
-        readonly property int margin: page.keyboardInset > 0 ? metrics.gap : 30
-        width: Math.max(0, Math.min(388, page.width - margin * 2))
+        readonly property int margin: page.keyboardInset > 0 ? metrics.gap : 24
+        width: Math.max(0, Math.min(428, page.width - margin * 2))
         height: Math.max(0, Math.min(body.implicitHeight + login.implicitHeight + spacing,
                                     page.height - page.keyboardInset - margin * 2))
         x: (page.width - width) / 2
         y: (page.height - page.keyboardInset - height) / 2
-        spacing: 6
+        spacing: metrics.gap
         ScrollView {
             id: scroll
             onHeightChanged: Qt.callLater(page.revealInput)
@@ -191,6 +189,7 @@ Rectangle {
             touchMode: page.touchMode
             primary: true
             text: "登录"
+            icon.source: "../icons/check.svg"
             Layout.fillWidth: true
             Layout.minimumHeight: metrics.controlHeight
             enabled: account.text.trim().length > 0 && password.length > 0

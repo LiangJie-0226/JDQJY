@@ -117,9 +117,9 @@ HistoryWhereClause buildHistoryWhere(const QString &relaySn,
         clause.binds << DaoHelper::likeOf(taskNo);
     }
     if (!reportNo.isEmpty()) {
-        clause.conds << QStringLiteral("(st.report_no LIKE ? OR st.relay_sn LIKE ?)");
+        clause.conds << QStringLiteral("(st.report_no LIKE ? OR st.relay_sn LIKE ? OR ct.task_no LIKE ?)");
         const QString pattern = DaoHelper::likeOf(reportNo);
-        clause.binds << pattern << pattern;
+        clause.binds << pattern << pattern << pattern;
     }
     if (!modelKeyword.isEmpty()) {
         clause.conds << QStringLiteral(

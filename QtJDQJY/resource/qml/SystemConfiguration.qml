@@ -35,26 +35,69 @@ Rectangle {
         return "data:image/svg+xml," + encodeURIComponent(svg)
     }
 
-    component ConfigGroup: IndustrialPanel {
+    component ConfigGroup: Frame {
         id: group
         property var definitions: []
-        touchMode: page.touchMode
+        property string heading: ""
+        property string hint: ""
+        property string iconName: ""
+        property url iconSource: iconName.length ? "../icons/" + iconName : ""
         visible: definitions.length > 0
-        Repeater {
-            model: group.definitions
-            SettingsField {
-                enabled: page.operationsAllowed
-                required property var modelData
+        padding: 1
+        background: IndustrialSurface { touchMode: page.touchMode; inset: true }
+        contentItem: ColumnLayout {
+            spacing: 0
+            Rectangle {
                 Layout.fillWidth: true
-                definition: modelData
-                touchMode: page.touchMode
-                currentValue: page.edits[definition.key] ?? definition.value
-                onValueEdited: value => page.edit(definition.key, value)
-                onEditorFocused: editor => {
-                    page.focusedInput = editor
-                    Qt.callLater(page.revealInput)
+                implicitHeight: Math.max(metrics.controlHeight, header.implicitHeight + metrics.gap)
+                color: metrics.card
+                RowLayout {
+                    id: header
+                    anchors.fill: parent
+                    anchors.leftMargin: metrics.gap
+                    anchors.rightMargin: metrics.gap
+                    spacing: metrics.controlSpacing
+                    Image {
+                        source: group.iconSource
+                        Layout.preferredWidth: metrics.controlIconSize
+                        Layout.preferredHeight: metrics.controlIconSize
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: group.heading
+                        color: metrics.text
+                        font.bold: true
+                    }
+                    Label {
+                        visible: group.hint.length > 0
+                        text: group.hint
+                        color: metrics.secondaryText
+                        font.pixelSize: metrics.captionSize
+                    }
                 }
-                onBrowseRequested: page.browseRequested(definition.key, definition.directory, String(currentValue ?? ""))
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.margins: metrics.gap
+                spacing: metrics.controlSpacing
+                Repeater {
+                    model: group.definitions
+                    SettingsField {
+                        enabled: page.operationsAllowed
+                        required property var modelData
+                        Layout.fillWidth: true
+                        definition: modelData
+                        touchMode: page.touchMode
+                        currentValue: page.edits[definition.key] ?? definition.value
+                        onValueEdited: value => page.edit(definition.key, value)
+                        onEditorFocused: editor => {
+                            page.focusedInput = editor
+                            Qt.callLater(page.revealInput)
+                        }
+                        onBrowseRequested: page.browseRequested(definition.key, definition.directory, String(currentValue ?? ""))
+                    }
+                }
             }
         }
     }
@@ -78,13 +121,13 @@ Rectangle {
         spacing: metrics.gap
         RowLayout {
             id: inlineActions
-            visible: !page.saveHost || page.feedback.length > 0
+            visible: !page.saveHost
             Layout.fillWidth: true
             Label {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: page.feedback || (!page.saveHost && page.operationsAllowed && Object.keys(page.edits).length === 0
-                                        ? "修改配置后可保存" : "")
+                text: page.operationsAllowed && Object.keys(page.edits).length === 0
+                                        ? "修改配置后可保存" : ""
                 color: metrics.secondaryText
                 wrapMode: Text.WrapAnywhere
             }
@@ -161,7 +204,8 @@ Rectangle {
                             heading: "应用行为"
                             iconName: "home-gear.svg"
                             definitions: page.fields.filter(entry => entry.group === "应用行为"
-                                && entry.key !== "system_config/lockIntervalSeconds")
+                                && entry.key !== "system_config/lockIntervalSeconds"
+                                && entry.key !== "system_config/language")
                         }
                         ConfigGroup {
                             Layout.fillWidth: true

@@ -24,6 +24,7 @@
 class QQuickItem;
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include "model/TemplateCaseMetricSelection.h"
 
 class RelayTemplate;
@@ -90,7 +91,7 @@ private:
     /** @brief 从指标表聚合 12 bit 必测掩码。 */
 
     /** @brief 收集当前已启用指标，供案例指标勾选使用。 */
-    QList<TemplateCaseMetricSelection> availableCaseMetrics() const;
+    QList<TemplateCaseMetricSelection> availableCaseMetrics(int caseId) const;
     /** @brief 校验每个关联案例至少绑定一个已启用指标；message 返回首个错误。 */
     bool validateCaseMetrics(QString *message);
 
@@ -107,6 +108,9 @@ private:
     // 标签页③：关联案例
     QQuickItem *m_cases = nullptr;
     QMap<int, QString> m_caseNames;
+    QSet<int> m_ratedOrAgingCases;
+    QSet<int> m_stepUpCases;
+    int m_templateId = -1;
     QMap<int, QList<TemplateCaseMetricSelection>> m_caseMetrics;  ///< 案例ID → 指标选择
     int m_currentMetricCaseId = -1;              ///< 当前正在编辑指标的案例 ID
     TemplateService *m_svc           = nullptr;  ///< 用于查询案例与子表

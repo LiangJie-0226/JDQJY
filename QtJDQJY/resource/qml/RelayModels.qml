@@ -21,13 +21,14 @@ Rectangle {
     }
     readonly property bool compact: metrics.compactViewport(width, height)
     // 缩放窗口或打开软键盘时重新判断，不让编辑表单挤入过窄的侧栏。
-    readonly property bool splitView: metrics.canSplit(workspace.width, workspace.height) && !Qt.inputMethod.visible
+    readonly property bool splitView: workspace.width >= (touchMode ? 1120 : 880)
+        && workspace.height >= metrics.controlHeight * 6 + metrics.gap * 5 && !Qt.inputMethod.visible
     readonly property Item editorItem: inlineEditor.item
     readonly property Item previewItem: previewLoader.item
     property int currentSection: 0
     property alias keyword: searchBox.text
-    readonly property string voltageFilter: voltage.currentIndex > 0 ? voltage.currentText : ""
-    readonly property int contactFilter: contacts.currentIndex
+    readonly property string voltageFilter: ""
+    readonly property int contactFilter: 0
     property var models: []
     property int currentPage: 1
     property int pageCount: 1
@@ -79,16 +80,9 @@ Rectangle {
 
     component Action: IndustrialButton {
         touchMode: page.touchMode
-        implicitHeight: page.compact && page.touchMode ? 44 : metrics.controlHeight
+        implicitHeight: page.touchMode ? metrics.controlHeight : 42
         Layout.minimumHeight: implicitHeight
         font.pixelSize: metrics.bodySize
-    }
-    component FilterPicker: IndustrialComboBox {
-        touchMode: page.touchMode
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        Layout.preferredHeight: page.compact && page.touchMode ? 44 : metrics.controlHeight
-        onActivated: page.searchRequested()
     }
     component TextLine: Label {
         Layout.fillWidth: true
@@ -117,10 +111,10 @@ Rectangle {
     GridLayout {
         id: workspace
         anchors.fill: parent
-        anchors.margins: metrics.gap
+        anchors.margins: metrics.gap + 6
         columns: page.splitView ? 2 : 1
         columnSpacing: metrics.gap
-        readonly property int listWidth: Math.round(Math.max(280, (width - columnSpacing) * 0.26))
+        readonly property int listWidth: Math.round(Math.max(300, (width - columnSpacing) * 0.32))
         rowSpacing: metrics.gap
         IndustrialSurface {
             Layout.fillWidth: true
@@ -132,15 +126,27 @@ Rectangle {
             Layout.preferredHeight: page.splitView || !page.selectedModel ? -1 : workspace.height * 0.42
             visible: !page.editorOpen || page.splitView
             touchMode: page.touchMode
+            color: metrics.surface
+            radius: 5
             ColumnLayout {
             anchors.fill: parent
-            anchors.margins: metrics.gap
-            spacing: page.compact ? 6 : metrics.gap
+            anchors.margins: 1
+            anchors.topMargin: metrics.gap + 4
+            spacing: metrics.gap + 4
             RowLayout {
                 Layout.fillWidth: true
-                TextLine { text: "型号列表"; font.pixelSize: metrics.titleSize; font.bold: true }
+                Layout.leftMargin: metrics.gap + 4
+                Layout.rightMargin: metrics.gap + 4
+                Label {
+                    text: "型号列表"
+                    color: metrics.text
+                    font.pixelSize: metrics.titleSize + 3
+                    font.bold: true
+                }
                 Label { text: "（" + page.totalCount + " 条）"; color: metrics.secondaryText; font.pixelSize: metrics.captionSize }
+                Item { Layout.fillWidth: true }
                 Action {
+                    primary: true
                     text: "新增型号"
                     icon.source: page.actionIcon("M12 5v14M5 12h14")
                     enabled: page.operationsAllowed && !page.editorOpen
@@ -152,50 +158,26 @@ Rectangle {
             }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                Layout.leftMargin: metrics.gap + 4
+                Layout.rightMargin: metrics.gap + 4
+                spacing: metrics.controlSpacing
                 IndustrialTextField {
                     id: searchBox
                     touchMode: page.touchMode
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.preferredHeight: metrics.controlHeight
+                    Layout.preferredHeight: page.touchMode ? metrics.controlHeight : 42
                     placeholderText: "搜索型号"
                     onAccepted: page.submitSearch()
                 }
                 Action {
+                    primary: true
                     text: "查询"
                     display: AbstractButton.IconOnly
                     icon.source: page.actionIcon("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14m5-2 5 5")
                     ToolTip.visible: hovered
                     ToolTip.text: text
                     onClicked: page.submitSearch()
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 6
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    spacing: 3
-                    TextLine { text: "额定电压"; color: metrics.secondaryText; font.pixelSize: metrics.captionSize }
-                    FilterPicker {
-                        id: voltage
-                        model: ["全部", "DC24V", "DC48V", "DC110V", "DC220V", "AC24V", "AC110V", "AC220V"]
-                        Accessible.name: "筛选额定电压"
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    spacing: 3
-                    TextLine { text: "触点"; color: metrics.secondaryText; font.pixelSize: metrics.captionSize }
-                    FilterPicker {
-                        id: contacts
-                        model: ["全部", "1 对触点", "2 对触点", "3 对触点", "4 对触点",
-                                "5 对触点", "6 对触点", "7 对触点", "8 对触点"]
-                        Accessible.name: "筛选触点对数"
-                    }
                 }
             }
             ListView {
@@ -210,12 +192,14 @@ Rectangle {
                 delegate: Frame {
                     id: row
                     required property var modelData
+                    required property int index
                     width: listing.width
-                    padding: page.touchMode ? metrics.gap : 6
+                    padding: metrics.gap + 4
                     readonly property bool picked: row.modelData.modelId === page.selectedModelId
                     background: Rectangle {
-                        color: row.picked ? (metrics.dark ? "#293a5e" : "#e0effd") : metrics.surface
-                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
+                        color: row.picked ? (metrics.dark ? "#1d3b57" : "#e0effd") : metrics.surface
+                        Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: row.picked ? metrics.accent : metrics.border }
+                        Rectangle { visible: row.index === listing.count - 1; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
                         Rectangle { visible: row.picked; width: 3; height: parent.height; color: metrics.accent }
                     }
                     TapHandler {
@@ -232,7 +216,8 @@ Rectangle {
                                 spacing: 3
                                 TextLine {
                                     text: row.modelData.code
-                                    font.weight: Font.Medium
+                                    font.bold: true
+                                    font.pixelSize: metrics.bodySize + 2
                                     wrapMode: Text.NoWrap
                                     elide: Text.ElideRight
                                     ToolTip.visible: codeHover.hovered && truncated
@@ -249,25 +234,12 @@ Rectangle {
                                 }
                             }
                             Action {
-                                text: "编辑"
-                                enabled: page.operationsAllowed && !page.editorOpen
-                                display: AbstractButton.IconOnly
-                                Layout.preferredWidth: page.touchMode ? 48 : 32
-                                icon.source: "../icons/action-edit.svg"
-                                ToolTip.visible: hovered
-                                ToolTip.text: text
-                                onClicked: {
-                                    page.selectedModelId = row.modelData.modelId
-                                    page.editRequested(row.modelData.modelId)
-                                }
-                            }
-                            Action {
                                 text: "删除"
                                 enabled: page.operationsAllowed && !page.editorOpen
                                 display: AbstractButton.IconOnly
-                                Layout.preferredWidth: page.touchMode ? 48 : 32
+                                Layout.preferredWidth: metrics.controlHeight
                                 icon.source: "../icons/action-delete.svg"
-                                icon.color: metrics.error
+                                destructive: true
                                 ToolTip.visible: hovered
                                 ToolTip.text: text
                                 onClicked: { deletion.selectedModel = row.modelData; deletion.open() }
@@ -282,7 +254,7 @@ Rectangle {
                 }
             }
             TextLine {
-                text: page.feedback || (page.totalCount === 0 ? "暂无继电器型号" : "")
+                text: page.totalCount === 0 ? "暂无继电器型号" : ""
                 visible: text.length > 0
                 color: metrics.secondaryText
             }
@@ -291,6 +263,7 @@ Rectangle {
                 visible: page.pageCount > 1
                 Action {
                     text: "上一页"
+                    icon.source: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 12H5m6-6-6 6 6 6" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>')
                     enabled: page.currentPage > 1
                     onClicked: page.pageRequested(page.currentPage - 1)
                 }
@@ -300,6 +273,7 @@ Rectangle {
                 }
                 Action {
                     text: "下一页"
+                    icon.source: "../icons/home-arrow.svg"
                     enabled: page.currentPage < page.pageCount
                     onClicked: page.pageRequested(page.currentPage + 1)
                 }

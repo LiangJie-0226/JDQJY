@@ -98,6 +98,9 @@ void TemplateView::openEditor(int templateId)
         m_view->setProperty("feedback", tr("无法读取该型号。"));
         return;
     }
+    m_view->setProperty("feedback", QString());
+    if (templateId < 0)
+        m_view->setProperty("currentSection", 0);
     m_view->setProperty("editorTitle", templateId < 0
         ? tr("新增型号") : tr("编辑型号 · %1").arg(model->code()));
     m_view->setProperty("editorOpen", true);
@@ -122,9 +125,12 @@ void TemplateView::openEditor(int templateId)
         editor->fillTo(record);
         QString error;
         if (!editor->saveConfiguration(m_svc, record, templateId < 0, &error)) {
-            form->setProperty("feedback", error.isEmpty() ? tr("无法保存型号，请检查日志。") : error);
+            const QString message = error.isEmpty() ? tr("无法保存型号，请检查日志。") : error;
+            form->setProperty("feedback", message);
+            m_view->setProperty("feedback", message);
             return;
         }
+        m_view->setProperty("selectedModelId", record->id());
         closeEditor();
         m_view->setProperty("feedback", tr("型号配置已保存。"));
     });

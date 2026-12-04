@@ -130,7 +130,8 @@ bool TemplateCaseLinkRepo::replaceMetricSelections(
             " FROM template_item WHERE item_bit=?");
         query.addBindValue(templateId);
         query.addBindValue(caseId);
-        query.addBindValue(selection.channel);
+        // 与型号指标表使用相同的无通道表示，确保关联可以按通道匹配。
+        query.addBindValue(selection.channel.isNull() ? QStringLiteral("") : selection.channel);
         query.addBindValue(selection.itemBit);
         if (!query.exec()) {
             DaoHelper::logQueryError(QStringLiteral("REPLACE_CASE_METRIC"),

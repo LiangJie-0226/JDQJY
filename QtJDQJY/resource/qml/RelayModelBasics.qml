@@ -13,7 +13,8 @@ ScrollView {
     property alias modelName: nameField.text
     property string initialVoltageType: "DC24V"
     readonly property string voltageType: voltagePicker.currentText
-    property alias contacts: contactField.value
+    property int initialContacts: 4
+    readonly property int contacts: contactField.currentIndex + 1
     property real initialRatedVoltage: 24
     readonly property real ratedVoltage: Number.fromLocaleString(Qt.locale(), voltageField.text)
     property real initialRatedCurrent: 0
@@ -73,67 +74,30 @@ ScrollView {
                 touchMode: page.touchMode
                 Layout.fillWidth: true
                 Layout.preferredHeight: metrics.controlHeight
-                model: ["DC24V", "DC48V", "DC110V", "DC220V", "AC24V", "AC110V", "AC220V"]
+                model: {
+                    const voltages = ["DC24V", "DC48V", "DC110V", "DC220V", "AC24V", "AC110V", "AC220V"]
+                    if (page.initialVoltageType && !voltages.includes(page.initialVoltageType))
+                        voltages.push(page.initialVoltageType)
+                    return voltages
+                }
                 currentIndex: Math.max(0, find(page.initialVoltageType))
-                onActivated: voltageField.text = [24, 48, 110, 220, 24, 110, 220][currentIndex].toString()
             }
         }
         FieldGroup {
             Caption { text: "触点对数" }
-            SpinBox {
+            IndustrialComboBox {
                 id: contactField
                 enabled: !page.readOnly
+                touchMode: page.touchMode
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                textFromValue: value => qsTr("%1 对").arg(value)
-                from: 1
-                to: 8
-                Accessible.name: "触点对数"
                 Layout.preferredHeight: metrics.controlHeight
-                font.pixelSize: metrics.bodySize
-                palette.base: metrics.canvas
-                palette.button: metrics.surface
-                palette.mid: metrics.border
-                palette.text: metrics.text
-                palette.buttonText: metrics.text
-                palette.highlight: metrics.accent
-                background: IndustrialSurface {
-                    touchMode: page.touchMode
-                    inset: true
-                    highlighted: contactField.visualFocus
-                    implicitWidth: metrics.controlHeight * 3
-                    implicitHeight: metrics.controlHeight
-                }
-                down.indicator: StepButton { increase: false }
-                up.indicator: StepButton { increase: true }
-
-                component StepButton: IndustrialSurface {
-                    id: indicator
-                    required property bool increase
-                    readonly property bool onRight: increase !== contactField.mirrored
-                    touchMode: page.touchMode
-                    implicitWidth: metrics.controlHeight
-                    width: implicitWidth
-                    height: contactField.height
-                    x: onRight ? contactField.width - width : 0
-                    opacity: enabled ? 1 : 0.6
-                    highlighted: indicator.increase ? contactField.up.pressed : contactField.down.pressed
-                    Label {
-                        anchors.centerIn: parent
-                        text: indicator.increase ? "+" : "−"
-                        color: indicator.enabled ? metrics.text : metrics.secondaryText
-                        font.pixelSize: metrics.titleSize
-                    }
-                }
+                Accessible.name: "触点对数"
+                model: Array.from({ length: 8 }, (_, index) => qsTr("%1 对").arg(index + 1))
+                currentIndex: page.initialContacts - 1
             }
         }
         FieldGroup {
-            visible: page.readOnly
-            Caption { text: "触点类型" }
-            Field { text: qsTr("转换触点（CO）"); Accessible.name: "触点类型" }
-        }
-        FieldGroup {
-            visible: !page.readOnly
             Caption { text: "额定电压（V）" }
             Field {
                 id: voltageField
@@ -144,7 +108,6 @@ ScrollView {
             }
         }
         FieldGroup {
-            visible: !page.readOnly
             Caption { text: "额定电流（A）" }
             Field {
                 id: currentField
@@ -155,7 +118,6 @@ ScrollView {
             }
         }
         FieldGroup {
-            visible: !page.readOnly
             Caption { text: "状态" }
             IndustrialCheckBox {
                 id: activeField

@@ -16,14 +16,15 @@ ScrollView {
     contentWidth: availableWidth
     contentHeight: dashboard.height
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    ScrollBar.vertical.policy: ScrollBar.AlwaysOff
 
     ColumnLayout {
         id: dashboard
-        width: Math.max(0, Math.min(1600, home.availableWidth - 2 * (home.compact ? 8 : 16)))
+        width: Math.max(0, home.availableWidth - 2 * metrics.gap)
         x: Math.max(0, (home.availableWidth - width) / 2)
         height: launcher.wide ? Math.max(implicitHeight, home.availableHeight) : implicitHeight
-        spacing: home.compact ? 10 : 16
-        Item { Layout.preferredHeight: home.compact ? 0 : 10 }
+        spacing: Math.round(Math.max(12, Math.min(home.availableWidth * 0.014, 24)))
+        Item { id: topInset; Layout.preferredHeight: metrics.gap }
         IndustrialPanel {
             id: statusPanel
             Layout.fillWidth: true
@@ -95,13 +96,15 @@ ScrollView {
             readonly property int fittingColumns: Math.max(1, Math.floor((dashboard.width + columnSpacing)
                                                          / (metrics.bodySize * 15 + columnSpacing)))
             // 宽屏三列等宽，工作台占左列两行；窄屏主入口横跨一行。
-            columns: fittingColumns >= 3 ? 3 : fittingColumns >= 2 ? 2 : 1
+            columns: home.availableWidth > 880 && fittingColumns >= 3 ? 3 : home.availableWidth > 520 ? 2 : 1
             uniformCellWidths: true
             rowSpacing: dashboard.spacing
             columnSpacing: dashboard.spacing
             readonly property bool wide: columns === 3
             readonly property int cardHeight: wide ? Math.max(home.touchMode ? 124 : 104,
-                Math.min(216, (home.availableHeight - 200) / 2)) : (home.touchMode ? 96 : 76)
+                Math.floor((home.availableHeight - topInset.Layout.preferredHeight
+                            - (statusPanel.visible ? statusPanel.implicitHeight : 0)
+                            - bottomInset.Layout.preferredHeight - (statusPanel.visible ? 3 : 2) * dashboard.spacing - launcher.rowSpacing) / 2)) : (home.touchMode ? 96 : 76)
 
             Repeater {
                 model: [
@@ -152,7 +155,7 @@ ScrollView {
                             }
                         }
                         Image {
-                            visible: !tile.primary && !home.compact && tile.enabled
+                            visible: !tile.primary && tile.enabled
                             source: "../icons/home-arrow.svg"
                             width: 20
                             height: 20
@@ -171,8 +174,13 @@ ScrollView {
                             source: "../icons/" + tile.modelData.icon
                             sourceSize.width: 96
                             sourceSize.height: 96
-                            Layout.preferredWidth: tile.primary && launcher.wide ? 60 : 28
-                            Layout.preferredHeight: Layout.preferredWidth
+                            readonly property real glyphSize: tile.primary && launcher.wide
+                                ? Math.max(42, Math.min(home.availableWidth * 0.05, 80)) : 28
+                            Layout.preferredWidth: glyphSize
+                            Layout.preferredHeight: glyphSize
+                            Layout.minimumWidth: glyphSize
+                            Layout.minimumHeight: glyphSize
+                            fillMode: Image.PreserveAspectFit
                             Layout.alignment: Qt.AlignHCenter
                             opacity: tile.enabled ? 1 : 0.55
                         }
@@ -218,6 +226,6 @@ ScrollView {
                 }
             }
         }
-        Item { Layout.preferredHeight: 10 }
+        Item { id: bottomInset; Layout.preferredHeight: metrics.gap }
     }
 }

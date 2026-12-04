@@ -180,7 +180,7 @@ ScrollView {
                             stateKey: card.stateKey || (card.running ? "running" : card.connected ? "online" : "offline")
                             captionOverride: overview.singleMode || !card.connected ? ""
                                              : card.status.startsWith("已停止·") ? "已停止"
-                                             : card.running ? "试验中"
+                                             : card.running ? "执行中"
                                              : stateKey === "pending" ? "准备中"
                                              : card.hasResult ? "已完成"
                                              : (stateKey === "ready" && card.recognized && card.serial.length > 0)
@@ -289,7 +289,7 @@ ScrollView {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: !card.recognized ? "等待板卡接入" : card.running ? "试验中" : card.status
+                                    text: !card.recognized ? "等待板卡接入" : card.running ? "执行中" : card.status
                                     color: card.exceededMetrics.length > 0 ? metrics.error : metrics.text
                                     font.bold: true
                                     wrapMode: Text.Wrap
@@ -419,7 +419,7 @@ ScrollView {
                         visible: !overview.singleMode
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.minimumHeight: overview.compact && card.connected ? 0 : implicitHeight
+                        Layout.minimumHeight: overview.compact ? 0 : implicitHeight
                         spacing: overview.compact ? 0 : metrics.gap
                         Item { Layout.fillHeight: true }
                         GridLayout {
@@ -492,7 +492,7 @@ ScrollView {
                         }
                         IndustrialButton {
                             touchMode: overview.touchMode
-                            text: overview.singleMode ? "测量详情" : "测量"
+                            text: "测量"
                             icon.source: "../icons/action-view.svg"
                             display: actions.iconOnly ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             Accessible.name: text

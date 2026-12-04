@@ -103,7 +103,8 @@ bool TemplateMetricRepo::replaceByTemplate(
         const QVariantList bindings {
             templateId,
             config->defId(),
-            config->channel(),
+            // 普通指标没有通道，数据库用空字符串而不是 SQL NULL 保存。
+            config->channel().isNull() ? QStringLiteral("") : config->channel(),
             config->hasMin() ? QVariant(config->stdMin()) : QVariant(),
             config->hasMax() ? QVariant(config->stdMax()) : QVariant(),
             DaoHelper::bool01(config->enabled()),

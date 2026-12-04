@@ -12,14 +12,17 @@ TabButton {
     spacing: metrics.controlSpacing
     font.pixelSize: metrics.bodySize
     font.bold: checked
-    palette.windowText: metrics.accent
-    palette.brightText: metrics.text
-    icon.color: checked ? palette.windowText : palette.brightText
+    // Basic TabButton 分别从 windowText 和 brightText 读取选中与未选中文字。
+    palette.windowText: tab.enabled ? metrics.text : metrics.secondaryText
+    palette.brightText: tab.enabled ? metrics.text : metrics.secondaryText
+    icon.color: tab.checked && tab.enabled ? metrics.accent : tab.palette.windowText
     icon.width: metrics.controlIconSize
     icon.height: metrics.controlIconSize
     background: IndustrialSurface {
         touchMode: tab.touchMode
         radius: metrics.controlRadius
-        highlighted: tab.checked || tab.visualFocus
+        highlighted: tab.checked
+        border.color: tab.checked || tab.visualFocus || tab.hovered ? metrics.accent : metrics.border
+        border.width: tab.visualFocus ? 2 : 1
     }
 }

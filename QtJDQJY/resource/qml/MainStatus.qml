@@ -9,6 +9,7 @@ IndustrialSurface {
     id: bar
     property string clockText: ""
     property string message: ""
+    property string pageMessage: ""
     property bool simulatedPower: false
     property int connectedStations: -1
     property real bottomCornerRadius: 0
@@ -52,7 +53,7 @@ IndustrialSurface {
             font.bold: true
         }
         StatusLabel {
-            text: bar.message
+            text: bar.pageMessage || bar.message
             horizontalAlignment: Text.AlignLeft
             ToolTip.visible: feedbackHover.hovered && truncated
             ToolTip.text: text
@@ -60,10 +61,12 @@ IndustrialSurface {
         }
         StatusLabel {
             Layout.fillWidth: false
+            Layout.minimumWidth: implicitWidth
             text: bar.clockText.replace(/^时间\s*/, "") || "—"
         }
         StatusLabel {
             Layout.fillWidth: false
+            Layout.minimumWidth: implicitWidth
             text: (bar.narrow ? qsTr("在线 %1") : qsTr("工位在线 %1")).arg(bar.connectedStations < 0 ? "—" : bar.connectedStations + "/8")
             color: bar.connectedStations > 0 ? metrics.success : metrics.secondaryText
         }

@@ -121,6 +121,89 @@ QColor outcomeColor(const MeasureRecord *record)
 }
 
 
+QMap<int, QVariantList> formatRounds(const TaskMetricSnapshot &snapshot,
+                                      const QMap<int, QList<MeasureRecord>> &recordsByCycle,
+                                      const QSet<int> &changedCycles, bool running)
+{
+    const auto tr = [](const char *text) { return TaskMetricDialog::tr(text); };
+    QMap<int, QVariantList> cycles;
+    // 按轮次索引已上报的指标，避免为每条预留规则反复扫描和转换整轮明细。
+    QHash<int, QHash<int, QSet<QString>>> reportedChannels;
+    for (int cycle : changedCycles) cycles.insert(cycle, {});
+    const auto standard = [&snapshot](int bit, const QString &channel, const QString &unit, int linkId)
+        -> std::pair<QString, QString> {
+        if (const auto *rule = matchingStandard(snapshot.profile.metrics, bit, channel, unit, linkId))
+            return {ruleRangeText(*rule), {}};
+        if (const auto *rule = matchingStandard(snapshot.modelStandards, bit, channel, unit, -1))
+            return {ruleRangeText(*rule), QObject::tr("参考标准来源：当前型号指标库")};
+        if (const auto *rule = matchingStandard(snapshot.defaultStandards, bit, channel, unit, -1))
+            return {ruleRangeText(*rule), QObject::tr("参考标准来源：指标库默认值")};
+        return {QStringLiteral("—"), {}};
+    };
+    for (int cycle : changedCycles) {
+        const auto cycleRecords = recordsByCycle.constFind(cycle);
+        if (cycleRecords == recordsByCycle.cend())
+            continue;
+        for (const auto &record : cycleRecords.value()) {
+            reportedChannels[cycle][record.itemBit()].insert(record.channel());
+            // 已上报的结果只显示判定时随记录保存的限值。
+            RelayMetricRule appliedRule{};
+            appliedRule.unit = record.unit();
+            appliedRule.hasMin = record.minimum().has_value();
+            appliedRule.hasMax = record.maximum().has_value();
+            appliedRule.minValue = record.minimum().value_or(0.0);
+            appliedRule.maxValue = record.maximum().value_or(0.0);
+            const QString range = appliedRule.hasMin || appliedRule.hasMax
+                ? ruleRangeText(appliedRule) : tr("无判定限值");
+            const QString formula = metricFormula(record.itemBit());
+            const QString value = record.valid()
+                ? QStringLiteral("%1 %2").arg(record.value(), 0, 'f', 3).arg(record.unit())
+                : tr("无效");
+            cycles[record.cycleNo()].append(QVariantMap{
+                {"itemBit", record.itemBit()},
+                {"label", record.itemName()}, {"channel", record.channel()}, {"value", value},
+                {"outcome", outcomeText(&record)}, {"outcomeColor", outcomeColor(&record)},
+                {"rule", range},
+                {"formula", formula},
+                {"fault", record.faultFlags() ? decodeFaultFlags(record.faultFlags(), record.itemBit()) : QString()}
+            });
+        }
+    }
+    // 用快照预留测量项的位置，等待上报期间不生成实测值。
+    for (const auto &rule : snapshot.profile.metrics) {
+        const bool stepVoltage = rule.itemBit >= 2 && rule.itemBit <= 4;
+        if (snapshot.records.isEmpty() && !running && !stepVoltage)
+            continue;
+        if (cycles.isEmpty())
+            cycles.insert(1, QVariantList());
+        QStringList channels{rule.channel};
+        if (rule.itemBit == 5 && (rule.channel == QStringLiteral("NC")
+                                 || rule.channel == QStringLiteral("NO"))) {
+            channels.clear();
+            for (int group = 1; group <= snapshot.profile.contactGroups; ++group)
+                channels.append(rule.channel + QString::number(group));
+        }
+        for (auto it = cycles.begin(); it != cycles.end(); ++it) {
+            auto &records = it.value();
+            for (const QString &channel : channels) {
+                auto &seen = reportedChannels[it.key()][rule.itemBit];
+                const bool reported = stepVoltage || channel.isEmpty()
+                    ? !seen.isEmpty() : seen.contains(channel);
+                if (!reported) {
+                    const auto [range, source] = standard(rule.itemBit, channel, rule.unit, rule.linkId);
+                    records.append(QVariantMap{
+                        {"itemBit", rule.itemBit}, {"label", rule.name}, {"channel", channel},
+                        {"value", QStringLiteral("—")},
+                        {"rule", range},
+                        {"formula", source}
+                    });
+                    seen.insert(channel);
+                }
+            }
+        }
+    }
+    return cycles;
+}
 }
 
 TaskMetricDialog::TaskMetricDialog(TaskMetricService *service,
@@ -262,29 +345,50 @@ void TaskMetricDialog::loadHistory()
     const QString databasePath = Database::instance()->filePath();
     const QString archivePath = m_archivePath;
     const QString subTaskId = m_subTaskId;
-    struct Result { bool ok = false; QString error; TaskMetricSnapshot snapshot; };
+    struct Result {
+        bool ok = false;
+        QString error;
+        TaskMetricSnapshot snapshot;
+        QMap<int, QList<MeasureRecord>> recordsByCycle;
+        QMap<int, QVariantList> rounds;
+    };
     auto result = std::make_shared<Result>();
     if (auto *page = rootObject()) {
         page->setProperty("loadingReport", true);
         page->setProperty("liveText", tr("正在读取报告…"));
     }
     auto *worker = QThread::create([databasePath, archivePath, subTaskId, result] {
-        if (!archivePath.isEmpty()) {
-            result->ok = ArchiveService::load(archivePath, subTaskId, &result->snapshot, &result->error);
+        const auto load = [&] {
+            if (!archivePath.isEmpty()) {
+                result->ok = ArchiveService::load(archivePath, subTaskId, &result->snapshot, &result->error);
+                return;
+            }
+            Database database(QUuid::createUuid().toString());
+            if (!database.openReadOnly(databasePath)) {
+                result->error = database.lastError();
+                if (result->error.isEmpty()) result->error = QStringLiteral("主库路径未配置或不可读取");
+                return;
+            }
+            QString resolved;
+            if (!ArchiveService::resolve(subTaskId, &resolved, &result->error, &database)) return;
+            TaskMetricService service;
+            result->ok = resolved.isEmpty()
+                ? service.load(subTaskId, &result->snapshot, &result->error, &database)
+                : ArchiveService::load(resolved, subTaskId, &result->snapshot, &result->error);
+        };
+        load();
+        if (!result->ok)
             return;
+
+        // 历史报告一次性整理全部轮次，避免完成读取后占用界面线程。
+        QSet<int> cycles;
+        for (const auto &record : std::as_const(result->snapshot.records)) {
+            result->recordsByCycle[record.cycleNo()].append(record);
+            cycles.insert(record.cycleNo());
         }
-        Database database(QUuid::createUuid().toString());
-        if (!database.openReadOnly(databasePath)) {
-            result->error = database.lastError();
-            if (result->error.isEmpty()) result->error = QStringLiteral("主库路径未配置或不可读取");
-            return;
-        }
-        QString resolved;
-        if (!ArchiveService::resolve(subTaskId, &resolved, &result->error, &database)) return;
-        TaskMetricService service;
-        result->ok = resolved.isEmpty()
-            ? service.load(subTaskId, &result->snapshot, &result->error, &database)
-            : ArchiveService::load(resolved, subTaskId, &result->snapshot, &result->error);
+        if (cycles.isEmpty())
+            cycles.insert(1);
+        result->rounds = formatRounds(result->snapshot, result->recordsByCycle, cycles, false);
     });
     // The worker captures values only. Closing the dialog disconnects this completion
     // without waiting for file I/O; application shutdown still joins outstanding reads.
@@ -296,14 +400,15 @@ void TaskMetricDialog::loadHistory()
         page->setProperty("errorText", result->error);
         if (!result->ok) return;
         m_snapshot = std::move(result->snapshot);
-        renderSnapshot();
+        m_cycleRecords = std::move(result->recordsByCycle);
+        renderSnapshot(&result->rounds);
     });
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, worker, [worker] { worker->wait(); });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
 }
 
-void TaskMetricDialog::renderSnapshot()
+void TaskMetricDialog::renderSnapshot(const QMap<int, QVariantList> *preparedRounds)
 {
     auto *page = rootObject();
     if (!page) return;
@@ -338,6 +443,12 @@ void TaskMetricDialog::renderSnapshot()
         m_refreshTimer->stop();
     }
     page->setProperty("showEmptyMessage", !m_running && snapshot.records.isEmpty());
+    if (preparedRounds) {
+        m_lastRecordCount = snapshot.records.size();
+        m_lastContactGroups = snapshot.profile.contactGroups;
+        updateRoundView(*preparedRounds, true);
+        return;
+    }
     if (!initial && !completed && !aborted && snapshot.records.size() == m_lastRecordCount)
         return;
     const bool rebuild = initial || completed || aborted
@@ -355,82 +466,14 @@ void TaskMetricDialog::renderSnapshot()
     if (m_cycleRecords.isEmpty()) changedCycles.insert(1);
     m_lastRecordCount = snapshot.records.size();
     m_lastContactGroups = snapshot.profile.contactGroups;
-    QMap<int, QVariantList> cycles;
-    // 按轮次索引已上报的指标，避免为每条预留规则反复扫描和转换整轮明细。
-    QHash<int, QHash<int, QSet<QString>>> reportedChannels;
-    for (int cycle : changedCycles) cycles.insert(cycle, {});
-    const auto standard = [&snapshot](int bit, const QString &channel, const QString &unit, int linkId)
-        -> std::pair<QString, QString> {
-        if (const auto *rule = matchingStandard(snapshot.profile.metrics, bit, channel, unit, linkId))
-            return {ruleRangeText(*rule), {}};
-        if (const auto *rule = matchingStandard(snapshot.modelStandards, bit, channel, unit, -1))
-            return {ruleRangeText(*rule), QObject::tr("参考标准来源：当前型号指标库")};
-        if (const auto *rule = matchingStandard(snapshot.defaultStandards, bit, channel, unit, -1))
-            return {ruleRangeText(*rule), QObject::tr("参考标准来源：指标库默认值")};
-        return {QStringLiteral("—"), {}};
-    };
-    for (int cycle : changedCycles) {
-    const auto cycleRecords = m_cycleRecords.constFind(cycle);
-    if (cycleRecords == m_cycleRecords.cend())
-        continue;
-    for (const auto &record : cycleRecords.value()) {
-        reportedChannels[cycle][record.itemBit()].insert(record.channel());
-        // 已上报的结果只显示判定时随记录保存的限值。
-        RelayMetricRule appliedRule{};
-        appliedRule.unit = record.unit();
-        appliedRule.hasMin = record.minimum().has_value();
-        appliedRule.hasMax = record.maximum().has_value();
-        appliedRule.minValue = record.minimum().value_or(0.0);
-        appliedRule.maxValue = record.maximum().value_or(0.0);
-        const QString range = appliedRule.hasMin || appliedRule.hasMax
-            ? ruleRangeText(appliedRule) : tr("无判定限值");
-        const QString formula = metricFormula(record.itemBit());
-        const QString value = record.valid()
-            ? QStringLiteral("%1 %2").arg(record.value(), 0, 'f', 3).arg(record.unit())
-            : tr("无效");
-        cycles[record.cycleNo()].append(QVariantMap{
-            {"itemBit", record.itemBit()},
-            {"label", record.itemName()}, {"channel", record.channel()}, {"value", value},
-            {"outcome", outcomeText(&record)}, {"outcomeColor", outcomeColor(&record)},
-            {"rule", range},
-            {"formula", formula},
-            {"fault", record.faultFlags() ? decodeFaultFlags(record.faultFlags(), record.itemBit()) : QString()}
-        });
-    }
-    }
-    // 用快照预留测量项的位置，等待上报期间不生成实测值。
-    for (const auto &rule : snapshot.profile.metrics) {
-        const bool stepVoltage = rule.itemBit >= 2 && rule.itemBit <= 4;
-        if (snapshot.records.isEmpty() && !m_running && !stepVoltage)
-            continue;
-        if (cycles.isEmpty())
-            cycles.insert(1, QVariantList());
-        QStringList channels{rule.channel};
-        if (rule.itemBit == 5 && (rule.channel == QStringLiteral("NC")
-                                 || rule.channel == QStringLiteral("NO"))) {
-            channels.clear();
-            for (int group = 1; group <= snapshot.profile.contactGroups; ++group)
-                channels.append(rule.channel + QString::number(group));
-        }
-        for (auto it = cycles.begin(); it != cycles.end(); ++it) {
-            auto &records = it.value();
-            for (const QString &channel : channels) {
-                auto &seen = reportedChannels[it.key()][rule.itemBit];
-                const bool reported = stepVoltage || channel.isEmpty()
-                    ? !seen.isEmpty() : seen.contains(channel);
-                if (!reported) {
-                    const auto [range, source] = standard(rule.itemBit, channel, rule.unit, rule.linkId);
-                    records.append(QVariantMap{
-                        {"itemBit", rule.itemBit}, {"label", rule.name}, {"channel", channel},
-                        {"value", QStringLiteral("—")},
-                        {"rule", range},
-                        {"formula", source}
-                    });
-                    seen.insert(channel);
-                }
-            }
-        }
-    }
+    updateRoundView(formatRounds(snapshot, m_cycleRecords, changedCycles, m_running), rebuild);
+}
+
+void TaskMetricDialog::updateRoundView(const QMap<int, QVariantList> &cycles, bool rebuild)
+{
+    auto *page = rootObject();
+    if (!page)
+        return;
     m_roundModel.updateRounds(cycles, rebuild);
     // The compact single-round sizing helper uses only this small compatibility snapshot.
     if (m_roundModel.rowCount() == 1 && !cycles.isEmpty()) {

@@ -54,7 +54,8 @@ private slots:
 private:
     void reloadRecords();
     void loadHistory();
-    void renderSnapshot();
+    void renderSnapshot(const QMap<int, QVariantList> *preparedRounds = nullptr);
+    void updateRoundView(const QMap<int, QVariantList> &cycles, bool rebuild);
 
     TaskMetricService *m_service = nullptr;
     QString m_subTaskId;

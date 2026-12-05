@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QMap>
 #include <QVariantMap>
+#include <algorithm>
 
 // Each row is one round; changing a round preserves other delegates and scroll state.
 class MetricRoundModel final : public QAbstractListModel
@@ -25,17 +26,33 @@ public:
         return {{Qt::UserRole, "roundEntry"}, {Qt::UserRole + 1, "label"}};
     }
     void updateRounds(const QMap<int, QVariantList> &cycles, bool reset) {
-        if (reset) { beginResetModel(); m_rows.clear(); }
+        if (reset) {
+            beginResetModel();
+            m_rows.clear();
+            m_rows.reserve(cycles.size());
+        }
         for (auto it = cycles.cbegin(); it != cycles.cend(); ++it) {
-            const QVariantMap row{{"cycle", it.key()}, {"label", tr("第%1轮").arg(it.key())}, {"records", it.value()}};
-            int position = 0;
-            while (position < m_rows.size() && m_rows.at(position).value("cycle").toInt() < it.key()) ++position;
-            if (position < m_rows.size() && m_rows.at(position).value("cycle").toInt() == it.key()) {
-                if (m_rows.at(position) != row) { m_rows[position] = row; if (!reset) emit dataChanged(index(position), index(position), {Qt::UserRole}); }
+            const int cycle = it.key();
+            const QVariantMap row{{"cycle", cycle}, {"label", tr("第%1轮").arg(cycle)}, {"records", it.value()}};
+            // QMap 已按轮次排序，整表加载时顺序追加即可。
+            if (reset) {
+                m_rows.append(row);
+                continue;
+            }
+            const auto existing = std::lower_bound(m_rows.cbegin(), m_rows.cend(), cycle,
+                [](const QVariantMap &entry, int number) {
+                    return entry.value(QStringLiteral("cycle")).toInt() < number;
+                });
+            const int position = int(existing - m_rows.cbegin());
+            if (existing != m_rows.cend() && existing->value(QStringLiteral("cycle")).toInt() == cycle) {
+                if (*existing != row) {
+                    m_rows[position] = row;
+                    emit dataChanged(index(position), index(position), {Qt::UserRole});
+                }
             } else {
-                if (!reset) beginInsertRows({}, position, position);
+                beginInsertRows({}, position, position);
                 m_rows.insert(position, row);
-                if (!reset) endInsertRows();
+                endInsertRows();
             }
         }
         if (reset) endResetModel();

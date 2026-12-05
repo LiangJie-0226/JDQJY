@@ -168,6 +168,8 @@ Rectangle {
                     Layout.minimumWidth: 0
                     Layout.preferredHeight: page.touchMode ? metrics.controlHeight : 42
                     placeholderText: "搜索型号"
+                    clearable: true
+                    onCleared: page.submitSearch()
                     onAccepted: page.submitSearch()
                 }
                 Action {

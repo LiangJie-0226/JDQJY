@@ -13,6 +13,7 @@
 #include "service/HistoryService.h"
 #include "service/RelayTestProfileService.h"
 #include "service/ReportService.h"
+#include "service/TaskRecoveryStore.h"
 #include "ui/view/TaskMetricDialog.h"
 
 #include <QDateTime>
@@ -22,8 +23,104 @@
 #include <QMap>
 
 namespace {
-const QString dateFormat = QStringLiteral("yyyy-MM-dd HH:mm");
+const auto historyQueryName = QStringLiteral("historyQueryWorker");
 
+struct HistoryPage {
+    QVariantList reports;
+    QVariantList batches;
+    int page = 1;
+    int pages = 1;
+    int count = 0;
+    bool ok = false;
+};
+
+void readHistoryPage(HistoryQuery query, HistoryPage &result)
+{
+    const auto tr = [](const char *text) { return HistoryView::tr(text); };
+    HistoryService service;
+    const int count = service.totalCount(query, true);
+    const int pages = qMax(1, (count + query.pageSize - 1) / query.pageSize);
+    query.page = qBound(1, query.page, pages);
+    QVariantList items;
+    QMap<QString,QVariantMap> batches; QStringList batchOrder;
+    for (const HistoryRecord &record : service.search(query, true)) {
+        const QString model = record.modelCodeSnapshot.isEmpty()
+            ? (record.modelCode.isEmpty() ? record.modelName : record.modelCode) : record.modelCodeSnapshot;
+        const QString caseName = record.testCaseNameSnapshot.isEmpty()
+            ? record.testCaseName : record.testCaseNameSnapshot;
+        const QString version = record.testCaseVersionSnapshot.isEmpty()
+            ? record.testCaseVersion : record.testCaseVersionSnapshot;
+        RelayTestProfile profile;
+        const bool frozen = TaskRecoveryStore::loadProfile(record.subTaskId, &profile);
+        const bool aging = frozen ? profile.caseRule.mode == RelayCaseRule::Mode::Aging
+                                  : caseName.contains(tr("老化"));
+        const bool stepUp = frozen ? profile.caseRule.mode == RelayCaseRule::Mode::StepUp
+                                   : caseName.contains(tr("步进"));
+        const QString testType = aging ? tr("老化测试") : stepUp ? tr("步进升压测试")
+            : frozen ? tr("额定电压综合测试") : caseName;
+        items.append(QVariantMap{
+            {"calibStatus",record.calibStatus},{"batchId",record.calibTaskId},{"slot",record.slot+1},{"id", record.subTaskId}, {"reportNo", record.reportNo}, {"taskNo", record.taskNo}, {"result", record.result},
+            {"suggestedFile", QUrl::fromLocalFile(QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+                .filePath((record.reportNo.isEmpty() ? QStringLiteral("relay-report") : record.reportNo) + QStringLiteral(".pdf")))},
+            {"model", model}, {"caseName", version.isEmpty() ? caseName : tr("%1 v%2").arg(caseName, version)},
+            {"testType", testType}, {"aging", aging},
+            {"completedRounds", record.completedCycleCount}, {"plannedRounds", record.plannedCycleCount},
+            {"serial", record.relaySn}, {"cycles", tr("%1 / %2").arg(record.completedCycleCount).arg(record.plannedCycleCount)},
+            {"archived", record.archived},
+            {"started", record.startedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))},
+            {"finished", record.finishedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))}
+        });
+    }
+    // 筛选命中任一子报告后，主任务仍展示全部工位及全批汇总。
+    for(const auto &entry:items) {
+        const auto child=entry.toMap(); const auto id=child.value("batchId").toString();
+        if(!batches.contains(id)) {
+            batchOrder.append(id);
+            batches[id]={{"id",id},{"calibStatus",child.value("calibStatus")},{"taskNo",child.value("taskNo")},{"representativeId",child.value("id")},
+                {"archived",child.value("archived")},{"children",QVariantList{}},{"models",QStringList{}},
+                {"aging",false},{"canResume",false},{"testTypes",QStringList{}},
+                {"cases",QStringList{}},{"pass",0},{"fail",0},{"aborted",0},{"pending",0}};
+        }
+        auto &batch=batches[id]; auto children=batch.value("children").toList(); children.append(child); batch["children"]=children;
+        for(const auto &pair:{qMakePair(QString("models"),QString("model")),qMakePair(QString("cases"),QString("caseName"))}) {
+            auto list=batch.value(pair.first).toStringList(); const auto text=child.value(pair.second).toString();
+            if(!list.contains(text)) list.append(text);
+            batch[pair.first]=list;
+        }
+        auto testTypes = batch.value("testTypes").toStringList();
+        const auto testType = child.value("testType").toString();
+        if (!testType.isEmpty() && !testTypes.contains(testType))
+            testTypes.append(testType);
+        batch["testTypes"] = testTypes;
+        const auto result=child.value("result").toString();
+        if (child.value("aging").toBool()) {
+            batch["aging"] = true;
+            if (result != "PENDING" && child.value("completedRounds").toInt() < child.value("plannedRounds").toInt())
+                batch["canResume"] = true;
+        }
+        const auto key=result=="PASS" ? "pass" : result=="FAIL" ? "fail" : result=="ABORTED" ? "aborted" : "pending";
+        batch[key]=batch.value(key).toInt()+1;
+        const auto started=child.value("started").toString(),finished=child.value("finished").toString();
+        if(!started.isEmpty() && (batch.value("started").toString().isEmpty() || started<batch.value("started").toString())) batch["started"]=started;
+        if(finished>batch.value("finished").toString()) batch["finished"]=finished;
+    }
+    QVariantList grouped;
+    for(const auto &id:batchOrder) {
+        auto batch=batches[id]; const auto children=batch.value("children").toList();
+        batch["stationCount"]=children.size(); batch["completed"]=children.size()-batch.value("pending").toInt();
+        batch["model"]=batch.value("models").toStringList().size()>1 ? tr("多型号") : batch.value("models").toStringList().join(" / ");
+        batch["testType"] = batch.value("testTypes").toStringList().join(" / ");
+        batch["caseName"]=batch.value("cases").toStringList().join(" / ");
+        batch["state"]=batch.value("pending").toInt()>0 ? (batch.value("calibStatus").toString()=="RUNNING" ? tr("执行中") : tr("待结束")) : batch.value("fail").toInt()>0 ? tr("含不通过")
+            : batch.value("aborted").toInt()>0 ? tr("含中止") : tr("全部通过");
+        grouped.append(batch);
+    }
+    result.reports = std::move(items);
+    result.batches = std::move(grouped);
+    result.page = query.page;
+    result.pages = pages;
+    result.count = count;
+}
 }
 
 HistoryView::HistoryView(HistoryService *historyService,
@@ -104,94 +201,53 @@ void HistoryView::reload()
     if (!page || !m_historyService)
         return;
 
-    HistoryQuery query;
-    query.reportNo = page->property("reportFilter").toString().trimmed();
-    query.modelKeyword = page->property("modelFilter").toString();
-    query.dutLot = page->property("batchFilter").toString().trimmed();
-    query.result = page->property("resultFilter").toString();
-    const auto parseBound = [](const QString &text, bool endOfRange) {
-        const auto date = QDate::fromString(text, Qt::ISODate);
-        if (date.isValid())
-            return QDateTime(date, endOfRange ? QTime(23, 59, 59, 999) : QTime(0, 0));
-        const auto timestamp = QDateTime::fromString(text, dateFormat);
-        return endOfRange && timestamp.isValid() ? timestamp.addMSecs(59999) : timestamp;
-    };
-    const QString from = page->property("fromFilter").toString().trimmed();
-    const QString to = page->property("toFilter").toString().trimmed();
-    query.from = parseBound(from, false);
-    query.to = parseBound(to, true);
-    if ((!from.isEmpty() && !query.from.isValid()) || (!to.isEmpty() && !query.to.isValid())
-        || (query.from.isValid() && query.to.isValid() && query.from > query.to)) {
-        page->setProperty("feedback", tr("请输入有效的起止日期，格式为 YYYY-MM-DD。"));
+    // 查询期间只保留最新请求，避免连续翻页或搜索堆积。
+    if (auto *worker = findChild<QThread *>(historyQueryName, Qt::FindDirectChildrenOnly)) {
+        worker->setProperty("reloadPending", true);
         return;
     }
-    const int pageSize = qBound(10, Settings::instance()->value("system_config/historyPageSize",20).toInt(),200);
-    query.pageSize = pageSize;
-    const int count = m_historyService->totalCount(query, true);
-    const int pages = qMax(1, (count + pageSize - 1) / pageSize);
-    query.page = m_page = qBound(1, m_page, pages);
 
-    QVariantList items;
-    QMap<QString,QVariantMap> batches; QStringList batchOrder;
-    for (const HistoryRecord &record : m_historyService->search(query, true)) {
-        const QString model = record.modelCodeSnapshot.isEmpty()
-            ? (record.modelCode.isEmpty() ? record.modelName : record.modelCode) : record.modelCodeSnapshot;
-        const QString caseName = record.testCaseNameSnapshot.isEmpty()
-            ? record.testCaseName : record.testCaseNameSnapshot;
-        const QString version = record.testCaseVersionSnapshot.isEmpty()
-            ? record.testCaseVersion : record.testCaseVersionSnapshot;
-        items.append(QVariantMap{
-            {"calibStatus",record.calibStatus},{"batchId",record.calibTaskId},{"slot",record.slot+1},{"id", record.subTaskId}, {"reportNo", record.reportNo}, {"taskNo", record.taskNo}, {"result", record.result},
-            {"suggestedFile", QUrl::fromLocalFile(QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
-                .filePath((record.reportNo.isEmpty() ? QStringLiteral("relay-report") : record.reportNo) + QStringLiteral(".pdf")))},
-            {"model", model}, {"caseName", version.isEmpty() ? caseName : tr("%1 v%2").arg(caseName, version)},
-            {"completedRounds", record.completedCycleCount}, {"plannedRounds", record.plannedCycleCount},
-            {"serial", record.relaySn}, {"cycles", tr("%1/%2").arg(record.completedCycleCount).arg(record.plannedCycleCount)},
-            {"archived", record.archived},
-            {"started", record.startedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))},
-            {"finished", record.finishedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))}
+    HistoryQuery query;
+    query.reportNo = page->property("reportFilter").toString().trimmed();
+    query.pageSize = qBound(10, Settings::instance()->value("system_config/historyPageSize",20).toInt(),200);
+    query.page = m_page;
+    const QString path = Database::instance()->filePath();
+    auto result = std::make_shared<HistoryPage>();
+    auto *worker = QThread::create([path, query, result] {
+        result->ok = Database::withReadOnlyConnection(path, [&] {
+            readHistoryPage(query, *result);
         });
-    }
-    // 筛选命中任一子报告后，主任务仍展示全部工位及全批汇总。
-    for(const auto &entry:items) {
-        const auto child=entry.toMap(); const auto id=child.value("batchId").toString();
-        if(!batches.contains(id)) {
-            batchOrder.append(id);
-            batches[id]={{"id",id},{"calibStatus",child.value("calibStatus")},{"taskNo",child.value("taskNo")},{"representativeId",child.value("id")},
-                {"archived",child.value("archived")},{"children",QVariantList{}},{"models",QStringList{}},
-                {"cases",QStringList{}},{"pass",0},{"fail",0},{"aborted",0},{"pending",0}};
+    });
+    worker->setParent(this);
+    worker->setObjectName(historyQueryName);
+    connect(worker, &QThread::finished, this, [this, worker, result, pageSize = query.pageSize] {
+        const bool pending = worker->property("reloadPending").toBool();
+        worker->setObjectName(QString());
+        worker->deleteLater();
+        if (pending) {
+            reload();
+            return;
         }
-        auto &batch=batches[id]; auto children=batch.value("children").toList(); children.append(child); batch["children"]=children;
-        for(const auto &pair:{qMakePair(QString("models"),QString("model")),qMakePair(QString("cases"),QString("caseName"))}) {
-            auto list=batch.value(pair.first).toStringList(); const auto text=child.value(pair.second).toString();
-            if(!list.contains(text)) list.append(text);
-            batch[pair.first]=list;
+        auto *page = m_view.data();
+        if (!page)
+            return;
+        if (!result->ok) {
+            page->setProperty("feedback", tr("无法读取试验记录。"));
+            return;
         }
-        const auto result=child.value("result").toString();
-        const auto key=result=="PASS" ? "pass" : result=="FAIL" ? "fail" : result=="ABORTED" ? "aborted" : "pending";
-        batch[key]=batch.value(key).toInt()+1;
-        const auto started=child.value("started").toString(),finished=child.value("finished").toString();
-        if(!started.isEmpty() && (batch.value("started").toString().isEmpty() || started<batch.value("started").toString())) batch["started"]=started;
-        if(finished>batch.value("finished").toString()) batch["finished"]=finished;
-    }
-    QVariantList grouped;
-    for(const auto &id:batchOrder) {
-        auto batch=batches[id]; const auto children=batch.value("children").toList();
-        batch["stationCount"]=children.size(); batch["completed"]=children.size()-batch.value("pending").toInt();
-        batch["model"]=batch.value("models").toStringList().size()>1 ? tr("多型号") : batch.value("models").toStringList().join(" / ");
-        batch["caseName"]=batch.value("cases").toStringList().join(" / ");
-        batch["state"]=batch.value("pending").toInt()>0 ? (batch.value("calibStatus").toString()=="RUNNING" ? tr("执行中") : tr("待结束")) : batch.value("fail").toInt()>0 ? tr("含不通过")
-            : batch.value("aborted").toInt()>0 ? tr("含中止") : tr("全部通过");
-        grouped.append(batch);
-    }
-    page->setProperty("batchMode",true);
-    page->setProperty("batches",grouped);
-    page->setProperty("reports", items);
-    page->setProperty("currentPage", m_page);
-    page->setProperty("pageCount", pages);
-    page->setProperty("totalCount", count);
-    page->setProperty("feedback", QString());
-    QTimer::singleShot(0,this,&HistoryView::scheduleArchive);
+        m_page = result->page;
+        page->setProperty("batchMode", true);
+        page->setProperty("batches", result->batches);
+        page->setProperty("reports", result->reports);
+        page->setProperty("currentPage", m_page);
+        page->setProperty("pageSize", pageSize);
+        page->setProperty("pageCount", result->pages);
+        page->setProperty("totalCount", result->count);
+        if (!m_archiveThread)
+            page->setProperty("feedback", QString());
+        QTimer::singleShot(0, this, &HistoryView::scheduleArchive);
+    });
+    worker->start();
 }
 
 void HistoryView::openDetail(const QString &subTaskId)
@@ -281,6 +337,8 @@ void HistoryView::deleteBatch(const QString &batchId)
 
 HistoryView::~HistoryView()
 {
+    if (auto *worker = findChild<QThread *>(historyQueryName, Qt::FindDirectChildrenOnly))
+        worker->wait();
     if (m_archiveThread)
         m_archiveThread->wait();
 }

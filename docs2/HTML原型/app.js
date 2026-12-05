@@ -44,6 +44,40 @@ let logTab='packets', selectedLog=null, follow=true, noticeTimer;
 const filters={models:{q:''},cases:{q:''},reports:{q:''}};
 const runs=new Map(), packets=[], events=[];
 let logSequence=0;
+function nextBatchNumber(date=new Date()){
+ const day=String(date.getFullYear())+two(date.getMonth()+1)+two(date.getDate());
+ const prefix='JDQ-'+day+'-';
+ const used=[...data.reports,...data.archives,...runs.values()].reduce((max,record)=>
+  record.batch.startsWith(prefix)?Math.max(max,Number(record.batch.slice(prefix.length))||0):max,0);
+ data.batchSequences??={};
+ const next=Math.max(used,data.batchSequences[day]||0)+1;
+ data.batchSequences[day]=next;
+ return prefix+String(next).padStart(3,'0');
+}
+function migrateLegacyBatchNumbers(){
+ const records=[...data.reports,...data.archives];
+ const legacy=new Map();
+ for(const record of records){
+  const match=/^BAT-(\d+)$/.exec(record.batch);
+  if(!match||legacy.has(record.batch))continue;
+  const timestamp=Number(match[1]);
+  const date=new Date(timestamp);
+  if(!Number.isFinite(date.getTime()))continue;
+  legacy.set(record.batch,{timestamp,date});
+ }
+ if(!legacy.size)return;
+ const renamed=new Map();
+ // 同一旧批次的报告和归档共用新编号，按原创建时间依次分配流水号。
+ for(const [batch,{date}] of [...legacy].sort((a,b)=>a[1].timestamp-b[1].timestamp)){
+  renamed.set(batch,nextBatchNumber(date));
+ }
+ for(const record of records){
+  const replacement=renamed.get(record.batch);
+  if(replacement)record.batch=replacement;
+ }
+ save();
+}
+const reportNumber=record=>record.batch.startsWith('JDQ-')?record.batch+'-'+two(record.slot):record.id??'—';
 const clock=()=>new Date().toLocaleTimeString('zh-CN',{hour12:false});
 const stamp=()=>new Date().toLocaleString('zh-CN',{hour12:false});
 function notify(message){$('notice').textContent=message;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4100);}
@@ -273,14 +307,14 @@ function start(){
  const plan=c=>JSON.stringify(c.mode==='STEP_UP'?[c.mode,c.start,c.max,c.step]:c.mode==='AGING'?[c.mode,c.voltage,c.count,c.delay]:[c.mode,c.voltage]);
  const firstPlan=plan(byId('cases',chosen[0].caseId));
  if(chosen.some(s=>plan(byId('cases',s.caseId))!==firstPlan))return notify('共享电源批次须使用相同模式、电压、时序和执行计划。');
- const batch='BAT-'+Date.now();
+ const batch=queuedRetry?queuedRetry.reports[0].batch:nextBatchNumber();
  for(const s of chosen){
   const m=clone(byId('models',s.model)),c=clone(byId('cases',s.caseId));
   const r={slot:s.n,serial:s.serial,m,c,batch,started:stamp(),epoch:Date.now(),total:c.mode==='AGING'?c.count:1,state:'准备中',completed:0,rounds:[],stage:0,failed:0,voltage:0,failure:''};
-  if(queuedRetry?.resume){const previous=queuedRetry.reports.find(report=>report.slot===s.n);if(previous&&previous.completed<r.total){r.completed=previous.completed;r.rounds=clone(previous.rounds.slice(0,previous.completed));}}
+  if(queuedRetry){const previous=queuedRetry.reports.find(report=>report.slot===s.n);if(previous&&previous.completed<r.total){r.resumeReportId=previous.id;r.started=previous.started;r.completed=previous.completed;r.rounds=clone(previous.rounds.slice(0,previous.completed));}}
   runs.set(s.n,r);simLog('TX',s.n,'启动试验 · 模拟');
  }
- queuedRetry=null;paint();notify('已启动 '+chosen.length+' 个工位的模拟试验。');
+ queuedRetry=null;save();paint();notify('已启动 '+chosen.length+' 个工位的模拟试验。');
 }
 function simulateRound(r){return Object.fromEntries(metricKeys(r.m,r.c).map(k=>[k,[]]));}
 function sample(r,k,i){
@@ -295,7 +329,8 @@ function finish(r,failure=''){
  const results=r.rounds.flatMap(round=>Object.entries(round));
  r.failed=results.reduce((sum,[k,values])=>sum+values.filter((x,i)=>{const rule=measurementRule(r.m,k,i);return rule.enabled&&violates(x,rule);}).length,0);
  const requiredFail=results.some(([k,values])=>values.some((x,i)=>{const rule=measurementRule(r.m,k,i);return rule.enabled&&rule.required&&violates(x,rule);}));
- const id=Date.now()*10+r.slot;
+ const id=r.resumeReportId??Date.now()*10+r.slot;
+ if(r.resumeReportId!=null)data.reports=data.reports.filter(report=>report.id!==id);
  data.reports.unshift({...clone(r),id,outcome:failure?'异常':requiredFail?'不通过':'通过'});
  simLog('RX',r.slot,failure?'试验异常 · '+failure:'试验完成 · '+(requiredFail?'不通过':'通过'),1);save();
 }
@@ -441,8 +476,10 @@ function refreshMeasurement(){
 function reportOutcome(r){return r.failure==='操作员停止试验'?'中止':r.outcome==='不通过'?'未通过':r.outcome||'未判定';}
 function reports(){
  const q=filters.reports.q.toLowerCase();
- const records=[...[...runs.values()].filter(active),...data.reports];
- const matches=records.filter(r=>!q||r.batch.toLowerCase().includes(q)||String(r.id??'').includes(q));
+ const running=[...runs.values()].filter(active);
+ const resumed=new Set(running.map(run=>run.resumeReportId));
+ const records=[...running,...data.reports.filter(report=>!resumed.has(report.id))];
+ const matches=records.filter(r=>!q||r.batch.toLowerCase().includes(q)||String(reportNumber(r)).toLowerCase().includes(q));
  const search='<form class="report-number-search" data-form="report-filter">'+
   field('编号','q',filters.reports.q,{placeholder:'输入任务编号',compact:true})+
   button('查询','','',{submit:true,tone:'primary'})+'</form>';
@@ -462,33 +499,34 @@ function reportBatches(matches,records){
   if(!batches.has(report.batch))batches.set(report.batch,[]);
   batches.get(report.batch).push(report);
  }
- const rows=[...batches].flatMap(([batch,visible])=>{
+ const parentColumns=['序号','编号','试验类型','工位数量','开始时间','结束时间','操作'];
+ const rows=[...batches].flatMap(([batch,visible],index)=>{
   const all=records.filter(report=>report.batch===batch);
   const pending=all.some(active);
   const archived=data.archives.some(entry=>entry.batch===batch);
-  const head=all[0],opened=openedReportBatches.has(batch),completed=all.every(report=>report.state==='已完成');
+  const head=all[0],opened=openedReportBatches.has(batch),aging=head.c.mode==='AGING';
   const controls=button(opened?'收起':'工位','report-batch-toggle',batch,{glyph:'action-view'})
    .replace('<button ','<button aria-expanded="'+opened+'" ')+
-   button('整批重试','report-retry',batch,{glyph:'action-reset',disabled:archived||pending>0})+
-   (head.c.mode==='AGING'?button('续试','report-resume',batch,{glyph:'action-play',disabled:archived||pending>0||!all.some(report=>report.completed<report.total)}):'')+
+   (aging?button('续试','report-resume',batch,{glyph:'action-play',disabled:archived||pending>0||!all.some(report=>report.completed<report.total)}):'')+
    (archived?button('查看归档','archive-open',batch,{glyph:'tab-report'}):button('归档','archive-save',batch,{glyph:'tab-report',disabled:pending>0}))+
    button('删除','report-batch-delete',batch,{glyph:'action-delete',tone:'danger',disabled:pending>0});
-  const parent=tr([esc(batch),esc(head.m.code),all.length,esc(head.started),esc(pending?'—':head.ended),
-   taskStatus(pending,completed),
+  const parent=tr([index+1,esc(batch),esc(modeNames[head.c.mode]||'—'),all.length,esc(head.started),esc(pending?'—':head.ended||'—'),
    row(controls,'report-batch-actions')]);
-  const children=opened?'<tr><td colspan="7"><div class="report-batch-children">'+
-   table(['工位','编号','状态','轮询次数','操作'],visible.slice().sort((a,b)=>a.slot-b.slot).map(report=>
-    tr(['工位 '+two(report.slot),report.id??'—',taskStatus(active(report),report.state==='已完成'),report.completed+' / '+report.total,
+  const childColumns=['工位','编号','设备型号','状态',...(aging?['轮询次数']:[]),'操作'];
+  const children=opened?'<tr><td colspan="'+parentColumns.length+'"><div class="report-batch-children">'+
+   table(childColumns,visible.slice().sort((a,b)=>a.slot-b.slot).map(report=>
+    tr(['工位 '+two(report.slot),esc(reportNumber(report)),esc(report.m.code||'—'),taskStatus(active(report),report.state==='已完成'),
+     ...(aging?[report.completed+' / '+report.total]:[]),
      report.id?row(button('详情','report',report.id,{glyph:'action-view'})+button('PDF','report-print',report.id,{glyph:'action-export'}),'report-batch-actions'):'—']))
    )+'</div></td></tr>':'';
   return [parent,children];
  });
- return table(['编号','型号','工位数量','开始时间','结束时间','状态','操作'],rows,'report-batch-table');
+ return table(parentColumns,rows,'report-batch-table');
 }
 function openArchive(batch=''){
  const reports=data.archives.filter(entry=>!batch||entry.batch===batch);
  const content=reports.length?table(['报告编号','批次号','实验类型','型号','结果','归档时间','操作'],reports.map(entry=>
-  tr([entry.id,esc(entry.batch),esc(modeNames[entry.c.mode]||'—'),esc(entry.m.code),badge(reportOutcome(entry)),esc(entry.archivedAt||'—'),
+  tr([esc(reportNumber(entry)),esc(entry.batch),esc(modeNames[entry.c.mode]||'—'),esc(entry.m.code),badge(reportOutcome(entry)),esc(entry.archivedAt||'—'),
    row(button('详情','archive-details',entry.id,{glyph:'action-view'})+button('导出 PDF','archive-print',entry.id,{glyph:'action-export'}),'report-batch-actions')]))):
   empty('暂无模拟归档。试验结束后可在报告列表归档。');
  const dialog=document.createElement('dialog');
@@ -500,13 +538,13 @@ function openArchive(batch=''){
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
  document.body.append(dialog);dialog.showModal();
 }
-function openReportRetry(batch,resume){
- const candidates=data.reports.filter(report=>report.batch===batch&&(!resume||report.completed<report.total)).sort((a,b)=>a.slot-b.slot);
+function openReportRetry(batch){
+ const candidates=data.reports.filter(report=>report.batch===batch&&report.c.mode==='AGING'&&report.completed<report.total).sort((a,b)=>a.slot-b.slot);
  if(!candidates.length)return;
  const dialog=document.createElement('dialog');
  dialog.className='archive-dialog';
  dialog.setAttribute('aria-labelledby','report-retry-title');
- dialog.innerHTML='<form class="stack"><h2 id="report-retry-title">'+(resume?'继续试验':'重新试验')+'</h2>'+
+ dialog.innerHTML='<form class="stack"><h2 id="report-retry-title">继续试验</h2>'+
   table(['选择','工位','上次结果','上次完成时间'],candidates.map(report=>tr([
    check('选择工位 '+two(report.slot),'slot-'+report.slot,false,true),'工位 '+two(report.slot),badge(reportOutcome(report)),esc(report.ended)])))+
   row('<span class="grow" aria-live="polite">已选 0 个工位</span>'+button('取消')+
@@ -524,7 +562,7 @@ function openReportRetry(batch,resume){
   const reports=selected();
   if(!reports.length||[...runs.values()].some(active))return notify('请先停止正在执行的试验。');
   if(reports.some(report=>!station(report.slot)?.online||!byId('models',report.m.id)||!byId('cases',report.c.id)))return notify('所选工位离线，或原型号、案例已不存在。');
-  queuedRetry={resume,reports:clone(reports)};
+  queuedRetry={reports:clone(reports)};
   for(const report of reports)Object.assign(station(report.slot),{model:report.m.id,caseId:report.c.id,serial:report.serial});
   slot=reports[0].slot;mode=reports.length>1?'multi':'single';batchCaseId=reports[0].c.id;save();
   dialog.close();route('workbench');notify('已载入 '+reports.length+' 个工位，请点击开始试验。');
@@ -822,8 +860,7 @@ const actions={
  report:v=>{reportId=Number(v);route('measurement');},
  'report-print':v=>{actions.report(v);requestAnimationFrame(()=>window.print());},
  print:()=>window.print(),
- 'report-retry':batch=>openReportRetry(batch,false),
- 'report-resume':batch=>openReportRetry(batch,true),
+ 'report-resume':batch=>openReportRetry(batch),
  'report-batch-toggle':batch=>{if(!openedReportBatches.delete(batch))openedReportBatches.add(batch);paint();},
  'report-batch-delete':async batch=>{
   if([...runs.values()].some(run=>run.batch===batch&&active(run))||!await confirmDelete('确定删除模拟主任务 '+batch+'？'))return;
@@ -960,4 +997,5 @@ window.addEventListener('hashchange',()=>{const requested=location.hash.slice(1)
 
 const ICONS = {"action-delete":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\">\n  <path d=\"M4 7h16\" stroke=\"#54d6ff\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>\n  <path d=\"M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7\" stroke=\"#54d6ff\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/>\n  <path d=\"M6.5 7l.8 11.1c.1 1 .9 1.9 2 1.9h5.4c1.1 0 1.9-.8 2-1.9L17.5 7\" stroke=\"#54d6ff\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/>\n  <path d=\"M10 11v5M14 11v5\" stroke=\"#54d6ff\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>\n</svg>\n","action-edit":"<!-- 作者 Liangjie，2026-11-26。列表行编辑操作。 -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#7fb8d8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z\"/>\n</svg>\n","action-export":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\">\n  <path d=\"M12 3v11m0 0 4-4m-4 4-4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4\" stroke=\"#54d6ff\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n</svg>\n","action-view":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\">\n  <path d=\"M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z\" stroke=\"#54d6ff\" stroke-width=\"1.8\"/>\n  <circle cx=\"12\" cy=\"12\" r=\"2.8\" stroke=\"#54d6ff\" stroke-width=\"1.8\"/>\n</svg>\n","check":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 14 14\">\n  <path d=\"M3 7.2 5.7 10 11 4.4\" fill=\"none\" stroke=\"#08111f\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n</svg>\n","eye-closed":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\" fill=\"none\">\r\n  <!-- 眼眶 -->\r\n  <path d=\"M2 10 C6 4 14 4 18 10 C14 16 6 16 2 10 Z\"\r\n        stroke=\"#8ea6c7\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>\r\n  <!-- 瞳孔 -->\r\n  <circle cx=\"10\" cy=\"10\" r=\"3\" fill=\"#8ea6c7\"/>\r\n  <!-- 斜线：表示密码已遮盖 -->\r\n  <line x1=\"3\" y1=\"17\" x2=\"17\" y2=\"3\"\r\n        stroke=\"#ff5378\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>\r\n</svg>\r\n","eye-open":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\" fill=\"none\">\r\n  <!-- 眼眶：上下两段贝塞尔曲线围成杏形 -->\r\n  <path d=\"M2 10 C6 4 14 4 18 10 C14 16 6 16 2 10 Z\"\r\n        stroke=\"#8ea6c7\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>\r\n  <!-- 瞳孔 -->\r\n  <circle cx=\"10\" cy=\"10\" r=\"3\" fill=\"#8ea6c7\"/>\r\n</svg>\r\n","home-arrow":"<!-- 作者 Liangjie，2026-11-26。首页功能入口。 -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#edf6ff\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 12h15m-6-6 6 6-6 6\"/></svg>\r\n","home-gear":"<!-- 作者 Liangjie，2026-11-26。首页功能入口。 -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#edf6ff\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m10 2-.7 3-1.8.8-2.7-1.6L2 7l1.6 2.7L3 12l-1 2 2 3 3-.5 2 1.5.7 3h4.6l.7-3 2-1.5 3 .5 2-3-1-2-.6-2.3L22 7l-2.8-2.8-2.7 1.6-1.8-.8-.7-3z\"/><circle cx=\"12\" cy=\"11.5\" r=\"3.2\"/></svg>\r\n","home-lab":"<!-- 作者 Liangjie，2026-11-26。首页功能入口。 -->\r\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#37e8fb\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 3h6m-5 0v6l-5.3 9a2 2 0 0 0 1.7 3h11.2a2 2 0 0 0 1.7-3L14 9V3M8 15h8\"/><circle cx=\"11\" cy=\"17.5\" r=\".55\"/><circle cx=\"14.5\" cy=\"18.5\" r=\".55\"/></svg>\r\n","home-layers":"<!-- 作者 Liangjie，2026-11-26。首页功能入口。 -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#edf6ff\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m12 2 10 5-10 5L2 7zm-10 10 10 5 10-5M2 17l10 5 10-5\"/></svg>\r\n","logout":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#ff9aae\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M10 17l5-5-5-5\"/><path d=\"M15 12H3\"/><path d=\"M21 19V5a2 2 0 0 0-2-2h-5\"/><path d=\"M14 21h5a2 2 0 0 0 2-2\"/></svg>\r\n","nav-about":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8ea6c7\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" y1=\"16\" x2=\"12\" y2=\"12\"/><line x1=\"12\" y1=\"8\" x2=\"12.01\" y2=\"8\"/></svg>\r\n","nav-config":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8ea6c7\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"4\" y1=\"21\" x2=\"4\" y2=\"14\"/><line x1=\"4\" y1=\"10\" x2=\"4\" y2=\"3\"/><line x1=\"12\" y1=\"21\" x2=\"12\" y2=\"12\"/><line x1=\"12\" y1=\"8\" x2=\"12\" y2=\"3\"/><line x1=\"20\" y1=\"21\" x2=\"20\" y2=\"16\"/><line x1=\"20\" y1=\"12\" x2=\"20\" y2=\"3\"/><line x1=\"1\" y1=\"14\" x2=\"7\" y2=\"14\"/><line x1=\"9\" y1=\"8\" x2=\"15\" y2=\"8\"/><line x1=\"17\" y1=\"16\" x2=\"23\" y2=\"16\"/></svg>\r\n","nav-home":"<!-- 作者 Liangjie，2026-11-26。返回主界面。 -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#7fb8d8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"M3 10 12 3l9 7v10H3zm6 10v-7h6v7\"/>\n</svg>\n","nav-users":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8ea6c7\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M23 21v-2a4 4 0 0 0-3-3.87\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/></svg>\r\n","tab-relay":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#7fb8d8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"4\" width=\"14\" height=\"16\" rx=\"2\"/><path d=\"M9 8h6\"/><path d=\"M9 12h2\"/><path d=\"M13 12h2\"/><path d=\"M9 16h2\"/><path d=\"M13 16h2\"/><path d=\"M3 8h2\"/><path d=\"M3 16h2\"/><path d=\"M19 8h2\"/><path d=\"M19 16h2\"/></svg>\r\n","tab-report":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#7fb8d8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><path d=\"M14 2v6h6\"/><path d=\"M8 17v-3\"/><path d=\"M12 17v-6\"/><path d=\"M16 17v-4\"/></svg>\r\n","tab-system":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#7fb8d8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 6h10\"/><path d=\"M18 6h2\"/><path d=\"M4 12h2\"/><path d=\"M10 12h10\"/><path d=\"M4 18h8\"/><path d=\"M16 18h4\"/><circle cx=\"16\" cy=\"6\" r=\"2\"/><circle cx=\"8\" cy=\"12\" r=\"2\"/><circle cx=\"14\" cy=\"18\" r=\"2\"/></svg>\r\n","tab-task":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#7fb8d8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M7 13h3l2-5 3 8 2-5h2\"/><path d=\"M9 21h6\"/><path d=\"M12 17v4\"/></svg>\r\n","tab-testcase":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#7fb8d8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 3h6l1 2h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3z\"/><path d=\"M9 3h6\"/><path d=\"m8 13 2 2 4-5\"/><path d=\"M15 15h2\"/></svg>\r\n"};
 const CASE_XML = {"RATED":"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<TCGL schemaVersion=\"1.0\">\r\n    <!-- Header仅用于Qt界面显示、案例检索和版本管理，不直接下发MCU。 -->\r\n    <Header basic=\"继电器智能校验装置测试案例\"\r\n            name=\"额定电压综合测试\"\r\n            desc=\"在24V额定电压下完成线圈、触点、吸合和释放动态测试\"\r\n            scope=\"55.34.9.024.0040,MY4N-02-DC24\"\r\n            tcType=\"2\" tcVersion=\"1.0\" tool=\"继电器智能校验装置\"/>\r\n    <Preparation>\r\n        <step id=\"1\" content=\"匹配Finder或OMRON DC24V四组转换触点型号并读取各自指标\"/>\r\n        <step id=\"2\" content=\"确认程控电源、MCU、ADC、比较器和BACP通信正常\"/>\r\n        <step id=\"3\" content=\"确认K0、NMOS及100mA触点测试电流源均断开\"/>\r\n        <step id=\"4\" content=\"确认4组NC闭合且NO断开\"/>\r\n    </Preparation>\r\n    <!--\r\n      RATED是单次固定电压测试，只配置ratedVoltageMv，单位mV。\r\n      测试指标由型号与案例的数据库关联配置，XML只定义执行流程。\r\n      指标上下限由Qt从数据库读取，不在本XML中重复保存。\r\n    -->\r\n    <RelayTestRule mode=\"RATED\"\r\n                   ratedVoltageMv=\"24000\"/>\r\n    <!--\r\n      Workflow用于描述跨Qt和MCU的标准执行顺序；action只供界面显示，不作为可执行协议内容。\r\n      owner=Qt表示程控电源等上位机动作，owner=MCU表示板端实时动作，Qt+MCU表示双方协同。\r\n      初始24V由Qt在任务启动前设置并确认回读稳定；随后按配置、计划、综合校验、启动顺序推进。\r\n      POWER_APPLIED(0x25)只响应任务运行期间MCU发出的POWER_REQUEST，不用于初始电压预置。\r\n    -->\r\n    <Workflow mode=\"RATED\">\r\n        <Step order=\"1\" code=\"SAFE_CHECK\" owner=\"MCU\" action=\"确认K0和NMOS断开并检查初始触点\"/>\r\n        <Step order=\"2\" code=\"SET_POWER\" owner=\"Qt\" voltageSource=\"ratedVoltageMv\" action=\"程控电源直接设置24V并使用系统保护限值\"/>\r\n        <Step order=\"3\" code=\"ARM_ACQUISITION\" owner=\"MCU\" action=\"确认外部100mA触点恒流源已就绪，并启动统一计时、ADC DMA和比较器捕获；MCU不控制恒流源启停\"/>\r\n        <Step order=\"4\" code=\"SET_K0\" owner=\"MCU\" state=\"1\" action=\"闭合K0\"/>\r\n        <Step order=\"5\" code=\"SET_NMOS\" owner=\"MCU\" state=\"1\" timestamp=\"t0\" action=\"闭合NMOS并记录线圈上电时刻\"/>\r\n        <Step order=\"6\" code=\"MEASURE_PICKUP\" owner=\"MCU\" action=\"计算线圈、4组触点、吸合断开、吸合和吸合回跳指标\"/>\r\n        <Step order=\"7\" code=\"SET_NMOS\" owner=\"MCU\" state=\"0\" timestamp=\"t2\" action=\"断开NMOS并记录线圈断电时刻\"/>\r\n        <Step order=\"8\" code=\"MEASURE_RELEASE\" owner=\"MCU\" action=\"计算释放断开、释放和释放回跳指标\"/>\r\n        <Step order=\"9\" code=\"SAFE_FINISH\" owner=\"Qt+MCU\" action=\"关闭100mA电流源、电源归零、断开K0并汇总结果\"/>\r\n    </Workflow>\r\n    <!--\r\n      channel=\"NC,NO\"会被Qt展开为channel=1和channel=2两条接触电阻配置。\r\n      MCU通过METRIC_RESULT(0x34)上报结果；物理量在协议内使用整数基础单位，避免浮点和字符串。\r\n    -->\r\n    <!-- 正常完成、停止、超时或故障均执行：MCU断开NMOS/K0，Qt将电源归零；外部触点恒流源由现场安全措施关闭。 -->\r\n    <SafetyFinalize order=\"NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF\"/>\r\n</TCGL>\r\n","AGING":"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<TCGL schemaVersion=\"1.0\">\r\n    <Header basic=\"继电器智能校验装置测试案例\"\r\n            name=\"老化测试\"\r\n            desc=\"在24V额定电压下循环吸合与释放并统计性能漂移\"\r\n            scope=\"55.34.9.024.0040,MY4N-02-DC24\"\r\n            tcType=\"2\" tcVersion=\"1.0\" tool=\"继电器智能校验装置\"/>\r\n    <Preparation>\r\n        <step id=\"1\" content=\"匹配Finder或OMRON DC24V四组转换触点型号并读取各自指标\"/>\r\n        <step id=\"2\" content=\"确认程控电源、MCU、ADC、比较器和BACP通信正常\"/>\r\n        <step id=\"3\" content=\"确认K0、NMOS及100mA触点测试电流源均断开\"/>\r\n        <step id=\"4\" content=\"确认4组NC闭合且NO断开\"/>\r\n    </Preparation>\r\n    <RelayTestRule mode=\"AGING\"\r\n                   ratedVoltageMv=\"24000\"\r\n                   cycleCount=\"10\"\r\n                   cycleDelayMs=\"3000\"/>\r\n    <Workflow mode=\"AGING\">\r\n        <Step \r\n              order=\"1\" \r\n              code=\"SET_POWER\" \r\n              owner=\"Qt\"\r\n              targetSource=\"ratedVoltageMv\"\r\n              action=\"任务启动前将程控电源升到24V并确认回读稳定；该初始预置不发送POWER_APPLIED\"/>\r\n        <Step order=\"2\" \r\n              code=\"SET_K0\" \r\n              owner=\"MCU\" \r\n              state=\"1\"\r\n              action=\"收到电源到位确认后闭合K0，并在整个老化试验中保持\"/>\r\n        <Cycle countSource=\"cycleCount\">\r\n            <Step order=\"3\"\r\n                  code=\"SET_NMOS\"\r\n                  owner=\"MCU\"\r\n                  state=\"1\"\r\n                  action=\"闭合NMOS，MCU内部记录线圈上电时刻\"/>\r\n            <Step order=\"4\"\r\n                  code=\"MEASURE_METRICS\"\r\n                  owner=\"MCU\"\r\n                  action=\"NMOS闭合后计算并上报本轮线圈、触点和动作时间指标\"/>\r\n            <Step order=\"5\"\r\n                  code=\"SET_NMOS\"\r\n                  owner=\"MCU\"\r\n                  state=\"0\"\r\n                  action=\"断开NMOS，MCU内部完成释放事件捕获和本轮收尾；随后进入下一轮\"/>\r\n        </Cycle>\r\n    </Workflow>\r\n  \r\n    <Statistics items=\"successRate,min,max,average,outOfLimitCount,firstFaultCycle,lastFaultCycle\"/>\r\n    <!-- CONTACT_SOURCE_OFF表示现场外部安全动作，MCU只监测恒流源，不控制其启停。 -->\r\n    <SafetyFinalize order=\"NMOS_OFF,CONTACT_SOURCE_OFF,POWER_ZERO,K0_OFF\"/>\r\n</TCGL>\r\n","STEP_UP":"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<TCGL schemaVersion=\"1.0\">\r\n    <!-- Header仅用于Qt界面显示、案例检索和版本管理，不直接下发MCU。 -->\r\n    <Header basic=\"继电器智能校验装置测试案例\"\r\n            name=\"DC24V四组转换触点步进升压测试\"\r\n            desc=\"步进升压测量吸合电压，额定预励磁后带电降压测量保持及释放电压\"\r\n            scope=\"55.34.9.024.0040,MY4N-02-DC24\"\r\n            tcType=\"2\" tcVersion=\"1.0\" tool=\"继电器智能校验装置\"/>\r\n    <Preparation>\r\n        <step id=\"1\" content=\"匹配Finder或OMRON DC24V四组转换触点型号并读取各自指标\"/>\r\n        <step id=\"2\" content=\"确认程控电源、MCU、ADC、比较器和BACP通信正常\"/>\r\n        <step id=\"3\" content=\"确认K0、NMOS及100mA触点测试电流源均断开\"/>\r\n        <step id=\"4\" content=\"确认4组NC闭合且NO断开\"/>\r\n    </Preparation>\r\n    <!--\r\n      STEP_UP只配置步进扫描实际需要的起始电压、最高电压和步长，单位均为mV。\r\n      测试指标由型号与案例的数据库关联配置，XML只定义执行流程。\r\n    -->\r\n    <RelayTestRule mode=\"STEP_UP\"\r\n                   startVoltageMv=\"10000\" maxVoltageMv=\"29000\"\r\n                   stepVoltageMv=\"500\"/>\r\n    <!--\r\n      Workflow描述Qt与MCU协同顺序；action只用于界面提示，不作为脚本或协议负载执行。\r\n      voltageSource/startSource/stepSource/maxSource引用RelayTestRule中的同名属性。\r\n      Qt负责程控电源步进，MCU负责K0、NMOS、ADC和触点边沿捕获。\r\n    -->\r\n    <Workflow mode=\"STEP_UP\">\r\n        <Step order=\"1\" code=\"SAFE_CHECK\" owner=\"MCU\" action=\"确认K0和NMOS断开并检查初始触点\"/>\r\n        <Step order=\"2\" code=\"SET_POWER\" owner=\"Qt\" voltageSource=\"startVoltageMv\" action=\"程控电源设置起始电压并使用系统保护限值\"/>\r\n        <Step order=\"3\" code=\"ARM_ACQUISITION\" owner=\"MCU\" action=\"启动统一计时、ADC DMA和比较器边沿捕获\"/>\r\n        <Step order=\"4\" code=\"SET_K0\" owner=\"MCU\" state=\"1\" action=\"闭合K0\"/>\r\n        <Step order=\"5\" code=\"SET_NMOS\" owner=\"MCU\" state=\"1\" action=\"闭合NMOS\"/>\r\n        <Step order=\"6\" code=\"LOOP_STEP_VOLTAGE\" owner=\"Qt+MCU\" startSource=\"startVoltageMv\" stepSource=\"stepVoltageMv\" maxSource=\"maxVoltageMv\" action=\"Qt按步长逐点升压全程至最高电压，MCU轮询触点比较器：四组全NO稳态记录AMC CH1为吸合电压；升到最高电压后保持不变，等固件发布全部指标并TEST_FINISHED后Qt才断开程控电源（无降压段时释放/保持电压valid=0）\"/>\r\n        <Step order=\"7\" code=\"CAPTURE_PICKUP_VOLTAGE\" owner=\"MCU\" action=\"四组触点全部稳定切换到NO瞬间记录AMC131M02 CH1实际线圈电压为吸合电压\"/>\r\n        <Step order=\"8\" code=\"SET_NMOS\" owner=\"MCU\" state=\"0\" action=\"释放取值完成后断开NMOS\"/>\r\n        <Step order=\"9\" code=\"CAPTURE_RELEASE_VOLTAGE\" owner=\"MCU\" action=\"降0V回落斜坡期间四组触点全部恢复NC稳态时记录AMC131M02 CH1实际线圈电压为释放电压\"/>\r\n        <Step order=\"10\" code=\"CALCULATE_HOLD_VOLTAGE\" owner=\"MCU\" formula=\"lastStableBeforeRelease\" action=\"保持电压直接取[释放电压,吸合电压]区间双帧发布\"/>\r\n        <Step order=\"11\" code=\"SAFE_FINISH\" owner=\"Qt+MCU\" action=\"电源归零、断开K0并汇总结果\"/>\r\n    </Workflow>\r\n    <!--\r\n      itemBit=2、3、4分别对应吸合电压、保持电压和释放电压，也对应metricMask的bit2至bit4。\r\n      name只供显示和数据库一致性检查；阈值及单位由Qt从数据库读取后写入0x20指标配置。\r\n      MCU以PH13下降沿/上升沿触发判定，电压取值始终来自AMC131M02 CH1线圈实测，\r\n      通过METRIC_RESULT(0x34)上报；保持电压直接取[释放,吸合]区间（通道0xFE/0xFD双帧）。\r\n    -->\r\n    <!-- 正常完成、停止、超时或故障均执行：NMOS断开、程控电源归零、K0断开。 -->\r\n    <SafetyFinalize order=\"NMOS_OFF,POWER_ZERO,K0_OFF\"/>\r\n</TCGL>\r\n"};
+migrateLegacyBatchNumbers();
 openRoute(); setInterval(tick, 650); setInterval(updateStatus, 1000);

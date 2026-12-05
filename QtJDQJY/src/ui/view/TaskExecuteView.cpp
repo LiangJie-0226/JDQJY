@@ -27,6 +27,7 @@
 #include <QQuickItem>
 #include <QGuiApplication>
 #include <QInputMethod>
+#include <QTimer>
 
 #include <QDate>
 #include <QDateTime>
@@ -290,8 +291,7 @@ void TaskExecuteView::buildUi(QQuickItem *page)
  */
 void TaskExecuteView::handleModeButtonClicked()
 {
-    m_reportRetrySlots.clear();
-    m_originalReports.clear();
+    // 单台和多工位仅切换视图，保留已载入的工位及其原报告。
     m_singleMode = !m_singleMode;
     setToolbarProperty("modeText", m_singleMode
         ? QStringLiteral("▦ 切换8工位")
@@ -340,9 +340,9 @@ void TaskExecuteView::handleStopRequested()
             continue;
         rows.append(QVariantMap{
             {"slot", slot},
-            {"label", tr("工位 %1 · SN %2 · 已完成 %3/%4 轮")
-                          .arg(slot + 1).arg(context.dutSerial)
-                          .arg(context.completedRounds).arg(qMax(1, context.taskRounds))}});
+            {"serial", context.dutSerial},
+            {"completed", context.completedRounds},
+            {"planned", qMax(1, context.taskRounds)}});
         selected.append(slot);
     }
     if (rows.isEmpty())
@@ -377,7 +377,7 @@ void TaskExecuteView::confirmStopRequested(const QVariant &selected)
 
 /**
  * @brief 计算本次点击“开始任务”时应该进入同一批次的卡槽集合。
- * @return 单台模式只包含当前卡槽；8工位模式包含全部已识别、在线且配置有效的空闲卡槽。
+ * @return 报告复测仅包含已载入工位；常规试验按单台或多工位模式选择。
  */
 QList<int> TaskExecuteView::participatingSlots() const
 {
@@ -393,8 +393,9 @@ QList<int> TaskExecuteView::participatingSlots() const
         if(!context.connected || !context.recognized || !context.profileLoaded
             || context.dutSerial.trimmed().isEmpty()) return slotIndices;
     }
-    const int first = m_singleMode ? m_currentSlot : 0;
-    const int last = m_singleMode ? m_currentSlot + 1 : m_slotContexts.size();
+    const bool singleStation = m_singleMode && m_reportRetrySlots.isEmpty();
+    const int first = singleStation ? m_currentSlot : 0;
+    const int last = singleStation ? m_currentSlot + 1 : m_slotContexts.size();
     for (int slot = first; slot < last; ++slot) {
         const SlotExecutionContext &context = m_slotContexts.at(slot);
         if ((!m_reportRetrySlots.isEmpty() && !m_reportRetrySlots.contains(slot))) continue;
@@ -737,8 +738,21 @@ void TaskExecuteView::refreshOverview()
                 && !context.running && !context.startPending}
         });
     }
-    if (overview->property("stations").toList() != items)
-        overview->setProperty("stations", items);
+    QMetaObject::invokeMethod(overview, "syncStations", Q_ARG(QVariant, QVariant(items)));
+}
+
+void TaskExecuteView::refreshStationProgress(int slot)
+{
+    if (!m_overview || (m_singleMode && slot != m_currentSlot))
+        return;
+    const auto &context = m_slotContexts.at(slot);
+    const auto status = !m_reportRetrySlots.isEmpty() && !m_reportRetrySlots.contains(slot) && !context.running
+        ? tr("未参与本次批次复测") : context.status;
+    QMetaObject::invokeMethod(m_overview, "updateStationProgress",
+                              Q_ARG(QVariant, QVariant(slot)),
+                              Q_ARG(QVariant, QVariant(context.subTaskId.isEmpty() ? 0 : context.completedRounds)),
+                              Q_ARG(QVariant, QVariant(context.progressPermille)),
+                              Q_ARG(QVariant, QVariant(status)));
 }
 
 void TaskExecuteView::openOverviewDetails(int slot)
@@ -1366,21 +1380,39 @@ void TaskExecuteView::onStateChanged(int slot,
     SlotExecutionContext &context = m_slotContexts[slot];
     if (!context.running && state >= 1U && state <= 8U)
         return;
+    const int previousRounds = context.completedRounds;
+    const QString previousStatus = context.status;
     if (context.running) {
         // 状态帧的轮次是 MCU 已完成轮数，阶段进度与试验总轮次无关。
         const int plannedCycles = qMax(1, context.taskRounds);
         context.completedRounds = qBound(context.completedRounds, int(cycleIndex), plannedCycles);
         context.progressPermille = context.completedRounds * 1000 / plannedCycles;
     }
-    refreshOverview();
-
     if (state == 9U) {
-        setStationStatus(slot, context.running ? QStringLiteral("正在提交结果") : QStringLiteral("已完成"));
+        context.status = context.running ? QStringLiteral("正在提交结果") : QStringLiteral("已完成");
     } else if (state == 10U) {
-        setStationStatus(slot, QStringLiteral("故障告警"));
+        context.status = QStringLiteral("故障告警");
     } else if (state >= 1U && state <= 8U) {
         const QString step = executionStepText(slot, state);
-        setStationStatus(slot, step.isEmpty() ? QStringLiteral("执行中 · 第%1轮").arg(qMax<quint16>(1U, cycleIndex))
-                           : step);
+        context.status = step.isEmpty() ? QStringLiteral("执行中 · 第%1轮").arg(qMax<quint16>(1U, cycleIndex))
+                                        : step;
+    }
+    if (previousRounds == context.completedRounds && previousStatus == context.status)
+        return;
+    if (state == 9U || state == 10U) {
+        m_pendingStationProgress.remove(slot);
+        refreshStationProgress(slot);
+        return;
+    }
+    // 高频状态帧只刷新变化的工位，避免重复整理工具栏与其他工位。
+    m_pendingStationProgress.insert(slot);
+    if (!m_stationProgressScheduled) {
+        m_stationProgressScheduled = true;
+        QTimer::singleShot(0, this, [this] {
+            m_stationProgressScheduled = false;
+            const auto pending = std::exchange(m_pendingStationProgress, QSet<int>{});
+            for (int station : pending)
+                refreshStationProgress(station);
+        });
     }
 }

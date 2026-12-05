@@ -10,7 +10,6 @@ ScrollView {
     property bool operationsAllowed: true
     property bool touchMode: false
     property bool singleMode: false
-    property var stations: []
     readonly property bool compact: availableWidth >= 900 && availableHeight < 620
     readonly property bool tightCards: compact && availableHeight < 500
     readonly property int cardInset: tightCards ? 4 : compact ? 8 : metrics.gap
@@ -18,7 +17,7 @@ ScrollView {
     readonly property int columnCount: singleMode ? 1 : tightCards ? 4
         : availableWidth > 1100 ? 4 : availableWidth > 880 ? 3 : availableWidth > 620 ? 2 : 1
     ListModel { id: stationRows }
-    onStationsChanged: {
+    function syncStations(stations) {
         for (let i = 0; i < stations.length; ++i) {
             if (i < stationRows.count)
                 stationRows.set(i, stations[i])
@@ -27,6 +26,12 @@ ScrollView {
         }
         if (stationRows.count > stations.length)
             stationRows.remove(stations.length, stationRows.count - stations.length)
+    }
+    function updateStationProgress(slot, rounds, progress, status) {
+        const row = singleMode ? 0 : slot
+        if (row >= stationRows.count || stationRows.get(row).slotIndex !== slot)
+            return
+        stationRows.set(row, {completedRounds: rounds, progress: progress, status: status})
     }
     signal configurationRequested(int slot)
     signal detailsRequested(int slot)

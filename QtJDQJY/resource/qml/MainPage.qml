@@ -43,7 +43,8 @@ Rectangle {
             id: header
             objectName: "mainHeader"
             Layout.fillWidth: true
-            Layout.preferredHeight: shell.compactScreen ? (shell.touchMode ? 56 : 46) : shell.touchMode ? 68 : 50
+            Layout.preferredHeight: shell.homeOpen ? (shell.compactScreen ? 54 : 72)
+                : shell.compactScreen ? (shell.touchMode ? 56 : 46) : shell.touchMode ? 68 : 50
             touchMode: shell.touchMode
             currentPage: shell.currentPage
             homeOpen: shell.homeOpen
@@ -81,6 +82,7 @@ Rectangle {
             }
             MainStatus {
                 objectName: "mainStatus"
+                Layout.preferredHeight: shell.homeOpen ? 36 : implicitHeight
                 pageMessage: shell.homeOpen ? "" : ({ 1: historyPage.feedback, 2: modelsPage.feedback, 3: casesPage.feedback, 4: settingsPage.feedback })[shell.currentPage] || ""
                 Layout.fillWidth: true
                 touchMode: shell.touchMode

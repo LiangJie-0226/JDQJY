@@ -263,6 +263,7 @@ bool Schema::ensureInitialized(const QString &dbPath, QString *error)
     // Do not change the SQL-resource signature: doing so would rebuild existing development databases.
     const QStringList recoveryDdl {
         QStringLiteral("CREATE TABLE IF NOT EXISTS task_execution_snapshot (sub_task_id TEXT PRIMARY KEY NOT NULL REFERENCES sub_task(sub_task_id) ON DELETE CASCADE, profile BLOB NOT NULL, completed_rounds INTEGER NOT NULL DEFAULT 0 CHECK(completed_rounds>=0))"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS task_daily_sequence (day TEXT PRIMARY KEY, last_number INTEGER NOT NULL CHECK(last_number>0))"),
         QStringLiteral("CREATE TABLE IF NOT EXISTS task_resume_offset (sub_task_id TEXT PRIMARY KEY REFERENCES sub_task(sub_task_id) ON DELETE CASCADE, rounds INTEGER NOT NULL CHECK(rounds>=0))"),
         QStringLiteral("CREATE TABLE IF NOT EXISTS measurement_recovery_meta (id INTEGER PRIMARY KEY CHECK(id=1),format_version INTEGER NOT NULL,database_uuid TEXT NOT NULL)"),
         QStringLiteral("INSERT OR IGNORE INTO measurement_recovery_meta VALUES(1,1,lower(hex(randomblob(16))))"),

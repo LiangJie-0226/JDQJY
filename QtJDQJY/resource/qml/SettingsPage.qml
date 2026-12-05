@@ -27,9 +27,9 @@ Rectangle {
         IndustrialSurface {
             Layout.fillWidth: true
             implicitHeight: toolbar.implicitHeight + 2 * toolbarInset
-            readonly property int toolbarInset: tabs.currentIndex === 0 ? metrics.gap : 0
-            color: tabs.currentIndex === 0 ? metrics.card : "transparent"
-            border.width: tabs.currentIndex === 0 ? 1 : 0
+            readonly property int toolbarInset: metrics.gap
+            color: metrics.card
+            border.width: 1
             radius: 8
             touchMode: page.touchMode
             GridLayout {
@@ -48,10 +48,17 @@ Rectangle {
                     touchMode: page.touchMode
                     onSectionRequested: section => page.sectionRequested(section)
                 }
-                RowLayout {
-                    id: saveArea
+                Item {
+                    // 预留保存按钮空间，切换页签时保持工具栏尺寸。
                     Layout.alignment: Qt.AlignRight
-                    visible: tabs.currentIndex === 0 && page.operationsAllowed
+                    implicitWidth: page.touchMode ? 130 : 100
+                    implicitHeight: metrics.navigationHeight
+                    RowLayout {
+                        id: saveArea
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: tabs.currentIndex === 0 && page.operationsAllowed
+                    }
                 }
             }
         }
@@ -59,7 +66,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
-            SystemConfiguration { id: configuration; saveHost: saveArea.visible ? saveArea : null; operationsAllowed: page.operationsAllowed; objectName: "systemConfiguration"; touchMode: page.touchMode }
+            SystemConfiguration { id: configuration; saveHost: saveArea; operationsAllowed: page.operationsAllowed; objectName: "systemConfiguration"; touchMode: page.touchMode }
             UserManagement { id: users; enabled: page.operationsAllowed; objectName: "userManagement"; touchMode: page.touchMode }
             SystemInformation { touchMode: page.touchMode; entries: page.information }
         }

@@ -63,7 +63,7 @@ Rectangle {
 
     Canvas {
         visible: header.homeOpen && metrics.dark && header.width >= 700
-        width: Math.min(330, header.width * 0.31)
+        width: Math.min(310, header.width * 0.31)
         height: parent.height
         x: parent.width * 0.44
         onWidthChanged: requestPaint()
@@ -112,8 +112,8 @@ Rectangle {
     }
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: metrics.gap * 2
-        anchors.rightMargin: metrics.gap * 2
+        anchors.leftMargin: header.homeOpen ? 19 : metrics.gap * 2
+        anchors.rightMargin: header.homeOpen ? 19 : metrics.gap * 2
         spacing: metrics.gap
         IndustrialButton {
             id: homeButton
@@ -127,7 +127,7 @@ Rectangle {
             Layout.fillWidth: true
             text: header.homeOpen ? "继电器智能校验装置" : ""
             color: metrics.text
-            font.pixelSize: header.homeOpen && header.width >= 720 ? metrics.titleSize + 7 : metrics.titleSize + 3
+            font.pixelSize: header.homeOpen ? Math.max(20, Math.min(34, header.width * 0.02)) : metrics.titleSize + 3
             font.bold: true
             elide: Text.ElideRight
         }

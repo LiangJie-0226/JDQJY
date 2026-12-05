@@ -11,10 +11,13 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QThread>
+#include <QScopedValueRollback>
+#include <QUuid>
 
 /** @brief 数据库文件名（不含路径）。 */
 static const QString kDbFile = QStringLiteral("jdqjy.db");
 static const QString kConnectionName = QStringLiteral("RelayTesterHost.MainDatabase");
+static thread_local Database *readConnection = nullptr;
 
 Database::Database(QObject *parent)
     : Database(kConnectionName, parent)
@@ -43,8 +46,21 @@ Database::~Database()
  */
 Database *Database::instance()
 {
+    if (readConnection)
+        return readConnection;
     static Database *db = new Database; // NOLINT(cppcoreguidelines-owning-memory)
     return db;
+}
+
+bool Database::withReadOnlyConnection(const QString &path, const std::function<void()> &read)
+{
+    Database database(QUuid::createUuid().toString());
+    if (!database.openReadOnly(path) || !database.transaction())
+        return false;
+    // 统计和分页共用一个读事务，归档或试验写入时仍得到同一份快照。
+    QScopedValueRollback<Database *> scope(readConnection, &database);
+    read();
+    return database.commit();
 }
 
 /**

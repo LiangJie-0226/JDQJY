@@ -136,35 +136,37 @@ Rectangle {
         }
     }
 
-    component PreviewRow: RowLayout {
+    component PreviewRow: Item {
         id: detail
         required property string label
         property string value: ""
         property bool enabledStatus: false
+        readonly property real labelWidth: Math.min(width * 0.45, Math.max(94, width * 0.21))
+        implicitHeight: Math.ceil(Math.max(labelCell.contentHeight, valueCell.contentHeight)) + 2 * metrics.gap
         Layout.fillWidth: true
-        spacing: 0
 
-        Frame {
-            Layout.fillHeight: true
-            Layout.preferredWidth: Math.max(94, detail.width * 0.21)
-            Layout.maximumWidth: detail.width * 0.45
+        Caption {
+            id: labelCell
+            width: detail.labelWidth
+            height: detail.height
             padding: metrics.gap
+            verticalAlignment: Text.AlignVCenter
+            text: detail.label
+            wrapMode: Text.WrapAnywhere
             background: Rectangle { color: metrics.card; border.color: metrics.border }
-            contentItem: Caption { text: detail.label; wrapMode: Text.WrapAnywhere }
         }
-        Frame {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.minimumWidth: 0
+        Label {
+            id: valueCell
+            x: detail.labelWidth
+            width: detail.width - x
+            height: detail.height
             padding: metrics.gap
+            verticalAlignment: Text.AlignVCenter
+            text: (detail.enabledStatus ? "●  " : "") + (detail.value.trim() || "—")
+            color: metrics.text
+            font.pixelSize: metrics.bodySize
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             background: Rectangle { color: metrics.surface; border.color: metrics.border }
-            contentItem: Label {
-                text: (detail.enabledStatus ? "●  " : "") + (detail.value.trim() || "—")
-                horizontalAlignment: Text.AlignLeft
-                color: metrics.text
-                font.pixelSize: metrics.bodySize
-                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-            }
         }
     }
 

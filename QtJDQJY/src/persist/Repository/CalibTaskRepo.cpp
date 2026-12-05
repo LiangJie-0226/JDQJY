@@ -24,10 +24,24 @@ bool CalibTaskRepo::insert(CalibTask *task)
     if (task->id().isEmpty())
         task->setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
     if (task->taskNo().isEmpty()) {
-        task->setTaskNo(
-            QStringLiteral("JDQ-%1-%2")
-                .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddHHmmsszzz")),
-                     task->id().left(8).toUpper()));
+        auto *db = Database::instance();
+        const QString day = QDate::currentDate().toString(QStringLiteral("yyyyMMdd"));
+        const QString prefix = QStringLiteral("JDQ-") + day + QLatin1Char('-');
+        // 单条 SQL 分配流水号。删除或归档历史任务后仍保留当天的最大编号。
+        auto sequence = db->prepare(
+            "INSERT INTO task_daily_sequence(day,last_number) "
+            "VALUES (?,(SELECT COALESCE(MAX(CAST(substr(task_no,14) AS INTEGER)),0)+1 "
+            "FROM calib_task WHERE task_no GLOB ? "
+            "AND substr(task_no,14) NOT GLOB '*[^0-9]*')) "
+            "ON CONFLICT(day) DO UPDATE SET last_number=MAX(last_number+1,excluded.last_number) "
+            "RETURNING last_number");
+        sequence.addBindValue(day);
+        sequence.addBindValue(prefix + QStringLiteral("[0-9][0-9][0-9]*"));
+        if (!sequence.exec() || !sequence.next())
+            return false;
+        const qlonglong number = sequence.value(0).toLongLong();
+        sequence.finish();
+        task->setTaskNo(prefix + QStringLiteral("%1").arg(number, 3, 10, QLatin1Char('0')));
     }
 
     return DaoHelper::execUpdate(

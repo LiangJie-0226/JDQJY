@@ -659,11 +659,15 @@ void MainWindow::previewBatchReportRetry(const QString &subTaskId)
         else {
             frozen=TaskRecoveryStore::loadProfile(id,&profile);
             if (!frozen) reason = tr("缺少原试验的冻结配置");
+            else if ((profile.caseRule.mode != RelayCaseRule::Mode::Aging
+                     || row.completedCycleCount >= row.plannedCycleCount))
+                reason = tr("此工位没有待续试的老化轮次");
             profile.dutSerial=row.relaySn;
             if(reason.isEmpty() && (!profile.isValid() || profile.dutSerial.trimmed().isEmpty())) reason=tr("型号、案例或序列号不完整");
         }
         rows.append(QVariantMap{{"id",id},{"slot",row.slot+1},{"model",row.modelCodeSnapshot},
             {"serial",row.relaySn},{"rounds",profile.caseRule.cycleCount},
+            {"result",row.result},{"finished",row.finishedAt.toString(QStringLiteral("yyyy/MM/dd HH:mm:ss"))},
             {"available",reason.isEmpty()},{"reason",reason.isEmpty() ? (frozen ? tr("使用原冻结参数") : tr("旧报告：使用当前配置，请核对")) : reason}});
     }
     m_retryBatchId=origin.calibTaskId;
@@ -690,6 +694,10 @@ void MainWindow::confirmBatchReportRetry(const QVariant &selection)
             error = tr("缺少原试验的冻结配置");
             fail(tr("工位%1参数不可用：%2").arg(row.slot+1).arg(error)); return;
         }
+        if ((profile.caseRule.mode != RelayCaseRule::Mode::Aging
+                       || row.completedCycleCount >= row.plannedCycleCount)) {
+            fail(tr("工位%1没有待续试的老化轮次").arg(row.slot + 1)); return;
+        }
         profile.dutSerial=row.relaySn;
         if(!profiles.isEmpty() && !RelayTestWorkflowService::retryProfilesCompatible(profiles.first(),profile)) {
             fail(tr("所选工位的电压、时序或执行计划不兼容，请取消对应工位后分批试验")); return;
@@ -699,9 +707,9 @@ void MainWindow::confirmBatchReportRetry(const QVariant &selection)
         slotIndices.append(row.slot); profiles.append(profile);
     }
     QString error;
-    if(!m_taskExec->prepareBatchReportRetry(slotIndices,profiles,&error,originalReports)) { fail(error); return; }
+    if(!m_taskExec->prepareBatchReportRetry(slotIndices, profiles, &error, originalReports)) { fail(error); return; }
     m_retryBatchId.clear(); QMetaObject::invokeMethod(page,"closeBatchRetry"); switchView(0);
-    showStatusMessage(tr("已载入%1个工位；开始后老化续跑剩余轮次，其他类型替换原指标").arg(slotIndices.size()),20000);
+    showStatusMessage(tr("已载入%1个工位，开始后续试剩余轮次").arg(slotIndices.size()), 20000);
 }
 
 void MainWindow::prepareReportRetry(const QString &subTaskId)

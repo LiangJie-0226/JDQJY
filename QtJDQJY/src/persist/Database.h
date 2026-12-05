@@ -14,6 +14,7 @@
 #include <QSqlQuery>
 #include <QString>
 #include <QThread>
+#include <functional>
 
 class Database : public QObject
 {
@@ -28,6 +29,8 @@ public:
     QString filePath() const;
     /** @brief 获取 Database 单例实例。 */
     static Database *instance();
+    /** @brief 在当前线程为现有仓储提供独立的只读连接。 */
+    static bool withReadOnlyConnection(const QString &path, const std::function<void()> &read);
 
     /**
      * @brief 打开 SQLite 数据库文件。

@@ -166,6 +166,8 @@ Rectangle {
                         Layout.minimumWidth: 0
                         Layout.preferredHeight: metrics.controlHeight
                         placeholderText: "搜索案例"
+                        clearable: true
+                        onCleared: page.submitSearch()
                         onAccepted: page.submitSearch()
                     }
                     Action {

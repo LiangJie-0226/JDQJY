@@ -11,6 +11,7 @@
 #include "persist/Database.h"
 
 #include <QSqlQuery>
+#include <QRegularExpression>
 #include <QSqlRecord>
 #include <QVariant>
 #include <QDateTime>
@@ -18,6 +19,12 @@
 
 // ========== 文件级 helper ==========
 namespace {
+
+// 只采用板卡确认并写入快照的进度，测量记录出现某个轮号时该轮可能仍未完成。
+#define CONFIRMED_CYCLE_COUNT \
+    "MIN(MAX(st.planned_cycle_count,st.cycle_count),MAX(st.cycle_count," \
+    "COALESCE((SELECT completed_rounds FROM task_execution_snapshot " \
+    "WHERE sub_task_id=st.sub_task_id),0)))"
 
 // nullIfNeg / nullIfInvalid 见 persist/DaoHelper.h
 using DaoHelper::nullIfNeg;
@@ -117,9 +124,9 @@ HistoryWhereClause buildHistoryWhere(const QString &relaySn,
         clause.binds << DaoHelper::likeOf(taskNo);
     }
     if (!reportNo.isEmpty()) {
-        clause.conds << QStringLiteral("(st.report_no LIKE ? OR st.relay_sn LIKE ? OR ct.task_no LIKE ?)");
+        clause.conds << QStringLiteral("(st.report_no LIKE ? OR ct.task_no LIKE ?)");
         const QString pattern = DaoHelper::likeOf(reportNo);
-        clause.binds << pattern << pattern << pattern;
+        clause.binds << pattern << pattern;
     }
     if (!modelKeyword.isEmpty()) {
         clause.conds << QStringLiteral(
@@ -176,9 +183,17 @@ QString SubTaskRepo::insert(SubTask *task)
     task->setId(id);
     if (!task->createdAt().isValid()) task->setCreatedAt(QDateTime::currentDateTime());
     if (task->reportNo().isEmpty()) {
-        task->setReportNo(QStringLiteral("RPT-%1-%2")
-                              .arg(task->createdAt().toString(QStringLiteral("yyyyMMdd-HHmmss")),
-                                   id.left(8).toUpper()));
+        auto parent = Database::instance()->prepare("SELECT task_no FROM calib_task WHERE calib_task_id=?");
+        parent.addBindValue(task->calibTaskId());
+        if (!parent.exec() || !parent.next())
+            return {};
+        const QString batchNo = parent.value(0).toString();
+        if (QRegularExpression(QStringLiteral("^JDQ-[0-9]{8}-[0-9]{3,}$")).match(batchNo).hasMatch())
+            task->setReportNo(QStringLiteral("%1-%2").arg(batchNo).arg(task->slot() + 1, 2, 10, QLatin1Char('0')));
+        else
+            task->setReportNo(QStringLiteral("RPT-%1-%2")
+                                  .arg(task->createdAt().toString(QStringLiteral("yyyyMMdd-HHmmss")),
+                                       id.left(8).toUpper()));
     }
     // sub_task.calib_task_id 是已启用的强制外键，调用方必须先建立 calib_task。
 
@@ -325,7 +340,7 @@ QList<SubTaskHistoryRow> SubTaskRepo::findHistoryPage(
         " st.test_case_name_snap,st.test_case_version_snap,"
         " ct.operator AS operator_name,st.relay_sn,st.slot,st.result,"
         " ct.status AS calib_status,"
-        " st.planned_cycle_count,st.cycle_count,st.pass_count,st.fail_count,"
+        " st.planned_cycle_count," CONFIRMED_CYCLE_COUNT " AS cycle_count,st.pass_count,st.fail_count,"
         " st.started_at,st.finished_at,COALESCE(ab.archive_path,'') AS archive_path"
         " FROM sub_task AS st"
         " JOIN calib_task AS ct ON ct.calib_task_id=st.calib_task_id"
@@ -425,13 +440,14 @@ bool SubTaskRepo::findHistoryById(const QString &subTaskId,
         " st.test_case_name_snap,st.test_case_version_snap,"
         " ct.operator AS operator_name,st.relay_sn,st.slot,st.result,"
         " ct.status AS calib_status,"
-        " st.planned_cycle_count,st.cycle_count,st.pass_count,st.fail_count,"
+        " st.planned_cycle_count,%1 AS cycle_count,st.pass_count,st.fail_count,"
         " st.started_at,st.finished_at"
         " FROM sub_task AS st"
         " JOIN calib_task AS ct ON ct.calib_task_id=st.calib_task_id"
         " LEFT JOIN relay_template AS rt ON rt.relay_template_id=st.relay_template_id"
         " LEFT JOIN test_case AS tc ON tc.test_case_id=st.test_case_id"
-        " WHERE st.sub_task_id = ?"));
+        " WHERE st.sub_task_id = ?").arg(source ? QStringLiteral("st.cycle_count")
+                                              : QStringLiteral(CONFIRMED_CYCLE_COUNT)));
     q.addBindValue(subTaskId);
     if (!q.exec()) {
         DaoHelper::logQueryError(QStringLiteral("FIND_SUB_TASK_HISTORY_BY_ID"),
@@ -534,7 +550,10 @@ bool SubTaskRepo::markAborted(const QString &id)
         return false;
     return DaoHelper::execUpdate(
         Database::instance(),
-        "UPDATE sub_task SET result='ABORTED', finished_at=CURRENT_TIMESTAMP"
+        "UPDATE sub_task AS st SET result='ABORTED', finished_at=CURRENT_TIMESTAMP,"
+        " cycle_count=" CONFIRMED_CYCLE_COUNT
         " WHERE sub_task_id=? AND result='PENDING'",
         {id});
 }
+
+#undef CONFIRMED_CYCLE_COUNT

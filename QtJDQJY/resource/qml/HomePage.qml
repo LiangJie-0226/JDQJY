@@ -10,6 +10,8 @@ ScrollView {
     property bool touchMode: false
     property bool settingsAllowed: false
     property var stationSummary: []
+    readonly property int pageInset: Math.round(Math.max(12, Math.min(availableWidth * 0.02, 32)))
+    readonly property bool desktop: availableWidth > 880
     readonly property bool compact: metrics.compactViewport(availableWidth, availableHeight)
     readonly property bool shortNarrow: availableWidth > 620 && availableWidth <= 880 && availableHeight < 540
     signal pageRequested(int index)
@@ -17,32 +19,37 @@ ScrollView {
     contentWidth: availableWidth
     contentHeight: dashboard.height
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-    ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+    ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+    clip: true
 
     ColumnLayout {
         id: dashboard
-        width: Math.max(0, Math.min(1660, home.availableWidth - 2 * metrics.gap))
+        width: Math.max(0, home.availableWidth - 2 * home.pageInset)
         x: Math.max(0, (home.availableWidth - width) / 2)
-        height: launcher.wide ? Math.max(implicitHeight, home.availableHeight) : implicitHeight
+        height: Math.max(home.availableHeight, launcher.implicitHeight + 2 * home.pageInset
+                         + (statusPanel.visible ? statusPanel.implicitHeight + spacing : 0))
         spacing: home.shortNarrow ? 8 : Math.round(Math.max(12, Math.min(home.availableWidth * 0.014, 24)))
-        Item { id: topInset; Layout.preferredHeight: metrics.gap }
+        Item { Layout.preferredHeight: Math.max(0, home.pageInset - dashboard.spacing) }
         IndustrialPanel {
             id: statusPanel
             Layout.fillWidth: true
             Layout.fillHeight: false
             Layout.maximumHeight: implicitHeight
+            padding: home.availableHeight < 560 ? 10 : 20
+            background: Rectangle { radius: 10; color: metrics.surface; border.color: metrics.border }
             touchMode: home.touchMode
             visible: home.stationSummary.length > 0
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
+                Layout.bottomMargin: home.availableHeight < 560 ? 0 : 6
                 Label {
                     Layout.fillWidth: true
                     text: "工位状态"
                     color: metrics.text
                     font.bold: true
-                    font.pixelSize: metrics.bodySize
+                    font.pixelSize: home.availableHeight < 560 ? 16 : 20
                 }
                 Label {
                     text: "在线 " + home.stationSummary.filter(station => station.stateKey !== "offline").length
@@ -56,9 +63,11 @@ ScrollView {
                     objectName: "homeStationStrip"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    spacing: 6
-                    readonly property int columns: home.availableWidth > 1100 ? 8
-                                                   : width >= (home.touchMode ? 352 : 300) ? 4 : 2
+                    spacing: 8
+                    readonly property int tileHeight: home.availableHeight < 560 ? 50 : 76
+                    readonly property int rowCount: Math.ceil(home.stationSummary.length / columns)
+                    Layout.preferredHeight: rowCount * tileHeight + Math.max(0, rowCount - 1) * spacing
+                    readonly property int columns: home.desktop ? 8 : width >= 300 ? 4 : 2
                     Repeater {
                         model: home.stationSummary
                         IndustrialSurface {
@@ -66,17 +75,17 @@ ScrollView {
                             required property var modelData
                             objectName: "homeStationTile"
                             width: Math.floor((stations.width - (stations.columns - 1) * stations.spacing) / stations.columns)
-                            height: home.availableHeight < 560 ? 44 : 60
+                            height: stations.tileHeight
                             touchMode: home.touchMode
                             inset: false
                             Column {
                                 anchors.centerIn: parent
-                                spacing: 1
+                                spacing: home.availableHeight < 560 ? 3 : 6
                                 Label {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     text: String(station.modelData.slotIndex + 1).padStart(2, "0")
                                     color: metrics.text
-                                    font.pixelSize: metrics.bodySize
+                                    font.pixelSize: home.availableHeight < 560 ? 16 : 19
                                     font.bold: true
                                 }
                                 StationBadge {
@@ -93,20 +102,18 @@ ScrollView {
         Item {
             id: launcher
             Layout.fillWidth: true
-            Layout.fillHeight: wide
-            readonly property int fittingColumns: Math.max(1, Math.floor((dashboard.width + columnSpacing)
-                                                         / (metrics.bodySize * 15 + columnSpacing)))
-            // 宽屏第一行三卡、第二行两卡；窄屏主入口横跨一行。
-            readonly property int columns: home.availableWidth > 880 && fittingColumns >= 3 ? 6 : home.availableWidth > 620 ? 2 : 1
-            implicitHeight: wide ? 2 * cardHeight + rowSpacing : primaryHeight + Math.ceil(4 / columns) * (cardHeight + rowSpacing)
-            readonly property int primaryHeight: home.shortNarrow ? (home.touchMode ? 108 : 92) : home.touchMode ? 176 : 144
+            Layout.fillHeight: true
+            readonly property bool wide: home.desktop
+            readonly property int columns: wide ? 3 : home.availableWidth > 520 ? 2 : 1
+            readonly property int rowCount: wide ? 2 : Math.ceil(4 / columns)
+            readonly property int primaryHeight: home.shortNarrow ? 108 : home.availableHeight < 560 ? 132 : 144
             readonly property int rowSpacing: dashboard.spacing
             readonly property int columnSpacing: dashboard.spacing
-            readonly property bool wide: columns === 6
-            readonly property int cardHeight: wide ? Math.max(home.touchMode ? 124 : 104,
-                Math.floor((home.availableHeight - topInset.Layout.preferredHeight
-                            - (statusPanel.visible ? statusPanel.implicitHeight : 0)
-                            - bottomInset.Layout.preferredHeight - (statusPanel.visible ? 3 : 2) * dashboard.spacing - launcher.rowSpacing) / 2)) : home.shortNarrow ? (home.touchMode ? 72 : 64) : (home.touchMode ? 96 : 76)
+            readonly property int minimumCardHeight: home.touchMode ? 102 : 94
+            implicitHeight: wide ? rowCount * minimumCardHeight + (rowCount - 1) * rowSpacing
+                                 : primaryHeight + rowCount * (minimumCardHeight + rowSpacing)
+            readonly property real cardHeight: wide ? (height - rowSpacing) / 2
+                : (height - primaryHeight - rowCount * rowSpacing) / rowCount
 
             Repeater {
                 model: [
@@ -124,20 +131,21 @@ ScrollView {
                     enabled: index !== 4 || home.settingsAllowed
                     readonly property bool primary: index === 0
                     readonly property bool compactPrimary: primary && width >= 220 && height < 210
-                    readonly property bool horizontalContent: compactPrimary || !primary && (!launcher.wide || height < 160)
+                    readonly property bool horizontalContent: !primary || compactPrimary
                     objectName: "homeLauncher" + index
-                    readonly property int row: launcher.wide ? Math.floor(index / 3)
-                        : primary ? 0 : 1 + Math.floor((index - 1) / launcher.columns)
-                    readonly property int column: launcher.wide ? (row === 0 ? index : index - 3)
-                        : primary ? 0 : (index - 1) % launcher.columns
-                    readonly property int rowColumns: launcher.wide ? (row === 0 ? 3 : 2)
-                        : primary ? 1 : launcher.columns
-                    width: Math.max(0, (launcher.width - (rowColumns - 1) * launcher.columnSpacing) / rowColumns)
-                    height: primary && !launcher.wide ? launcher.primaryHeight : launcher.cardHeight
-                    x: column * (width + launcher.columnSpacing)
-                    y: launcher.wide ? row * (launcher.cardHeight + launcher.rowSpacing)
-                        : primary ? 0 : launcher.primaryHeight + row * launcher.rowSpacing + (row - 1) * launcher.cardHeight
-                    padding: home.compact ? 10 : 16
+                    readonly property int row: primary ? 0 : launcher.wide ? Math.floor((index - 1) / 2)
+                        : Math.floor((index - 1) / launcher.columns)
+                    readonly property int column: primary ? 0 : launcher.wide ? 1 + (index - 1) % 2
+                        : (index - 1) % launcher.columns
+                    readonly property real columnWidth: (launcher.width - (launcher.columns - 1) * launcher.columnSpacing) / launcher.columns
+                    width: primary && !launcher.wide ? launcher.width : columnWidth
+                    height: primary ? (launcher.wide ? launcher.height : launcher.primaryHeight) : launcher.cardHeight
+                    x: column * (columnWidth + launcher.columnSpacing)
+                    y: primary ? 0 : launcher.wide ? row * (launcher.cardHeight + launcher.rowSpacing)
+                        : launcher.primaryHeight + launcher.rowSpacing + row * (launcher.cardHeight + launcher.rowSpacing)
+                    padding: home.compact ? 12 : 18
+                    topPadding: primary && launcher.wide ? Math.max(padding, height * 0.07) : padding
+                    bottomPadding: primary && launcher.wide ? Math.max(padding, height * 0.13) : padding
                     Accessible.name: text
                     Accessible.description: enabled ? modelData.detail : "需要管理员权限"
                     onClicked: home.pageRequested(index)
@@ -170,15 +178,16 @@ ScrollView {
                     }
                     contentItem: GridLayout {
                         columns: tile.horizontalContent ? 2 : 1
-                        columnSpacing: metrics.gap
-                        rowSpacing: 6
+                        columnSpacing: 12
+                        rowSpacing: tile.primary && launcher.wide ? Math.max(6, (tile.availableHeight - 215) / 3) : 6
                         width: tile.availableWidth
                         Image {
                             source: "../icons/" + tile.modelData.icon
                             sourceSize.width: 96
                             sourceSize.height: 96
                             readonly property real glyphSize: tile.primary && launcher.wide
-                                ? 50 : launcher.wide ? 40 : 32
+                                ? Math.max(42, Math.min(80, home.availableWidth * 0.05, tile.height * 0.22))
+                                : launcher.wide ? 50 : 36
                             Layout.row: 0
                             Layout.column: 0
                             Layout.rowSpan: tile.compactPrimary ? 2 : 1
@@ -201,14 +210,14 @@ ScrollView {
                                 Layout.fillWidth: true
                                 text: tile.text
                                 color: tile.enabled ? metrics.text : metrics.secondaryText
-                                font.pixelSize: metrics.titleSize + (home.compact ? 1 : 4)
+                                font.pixelSize: home.compact ? 20 : 25
                                 font.bold: true
                                 horizontalAlignment: tile.horizontalContent ? Text.AlignLeft : Text.AlignHCenter
                                 elide: Text.ElideRight
                             }
                             Label {
                                 Layout.fillWidth: true
-                                visible: tile.height >= 155 || !tile.horizontalContent
+                                visible: tile.height >= 112
                                 text: tile.modelData.detail + (tile.enabled ? "" : "\n需要管理员权限")
                                 color: metrics.secondaryText
                                 font.pixelSize: metrics.captionSize
@@ -222,7 +231,9 @@ ScrollView {
                             Layout.column: tile.compactPrimary ? 1 : 0
                             Layout.alignment: tile.compactPrimary ? Qt.AlignLeft : Qt.AlignHCenter
                             padding: metrics.controlPadding
-                            Layout.minimumHeight: metrics.controlHeight
+                            leftPadding: 14
+                            rightPadding: 14
+                            Layout.minimumHeight: home.touchMode ? metrics.controlHeight : 42
                             verticalAlignment: Text.AlignVCenter
                             text: "进入工作台"
                             font.pixelSize: metrics.bodySize
@@ -237,6 +248,6 @@ ScrollView {
                 }
             }
         }
-        Item { id: bottomInset; Layout.preferredHeight: metrics.gap }
+        Item { Layout.preferredHeight: Math.max(0, home.pageInset - dashboard.spacing) }
     }
 }

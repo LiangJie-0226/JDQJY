@@ -71,6 +71,27 @@ Rectangle {
         }
     }
 
+    component StopCell: Label {
+        id: cell
+        property bool heading: false
+        property bool lastColumn: false
+        height: stopPopup.rowHeight
+        leftPadding: metrics.gap
+        rightPadding: metrics.gap
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+        color: heading ? metrics.secondaryText : metrics.text
+        font.bold: heading
+        font.pixelSize: metrics.bodySize
+        background: Rectangle {
+            color: cell.heading ? metrics.card : metrics.surface
+            Rectangle { width: 1; height: parent.height; color: metrics.border }
+            Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: metrics.border; visible: cell.lastColumn }
+            Rectangle { width: parent.width; height: 1; color: metrics.border; visible: cell.heading }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: metrics.border }
+        }
+    }
+
     Popup {
         id: stopPopup
         objectName: "stopTestPopup"
@@ -83,7 +104,9 @@ Rectangle {
         padding: 2 * metrics.gap
         Overlay.modal: Rectangle { color: "#9908111f" }
         background: IndustrialSurface { touchMode: page.touchMode; color: metrics.surface }
-        width: Math.min(560, Math.max(0, parent.width - 24))
+        readonly property var columnWidths: [0.14, 0.17, 0.45, 0.24]
+        readonly property int rowHeight: page.touchMode ? 52 : 44
+        width: Math.min(720, Math.max(0, parent.width - 24))
         height: Math.min(stopContent.implicitHeight + topPadding + bottomPadding,
                          Math.max(0, parent.height - 24))
         onClosed: if (page.stopDialogOpen) page.stopDialogOpen = false
@@ -105,19 +128,54 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: metrics.controlHeight
-                Layout.preferredHeight: page.stopDialogRows.length * (metrics.controlHeight + 4)
+                Layout.preferredHeight: (page.stopDialogRows.length + 1) * stopPopup.rowHeight
                 clip: true
-                spacing: 4
                 model: page.stopDialogRows
                 ScrollBar.vertical: ScrollBar {}
-                delegate: IndustrialCheckBox {
-                    required property var modelData
-                    objectName: "stopTestCheck"
+                header: Row {
                     width: stopList.width
-                    touchMode: page.touchMode
-                    text: modelData.label
-                    checked: page.stopSelectedSlots.indexOf(modelData.slot) >= 0
-                    onToggled: page.toggleStopSlot(modelData.slot, checked)
+                    Repeater {
+                        model: ["选择", "工位", "DUT 序列号", "已完成轮次"]
+                        delegate: StopCell {
+                            required property int index
+                            required property string modelData
+                            width: stopList.width * stopPopup.columnWidths[index]
+                            text: modelData
+                            heading: true
+                            lastColumn: index === 3
+                        }
+                    }
+                }
+                delegate: Row {
+                    id: stationRow
+                    required property var modelData
+                    width: stopList.width
+                    StopCell {
+                        width: stationRow.width * stopPopup.columnWidths[0]
+                        IndustrialCheckBox {
+                            objectName: "stopTestCheck"
+                            x: metrics.gap
+                            anchors.verticalCenter: parent.verticalCenter
+                            touchMode: page.touchMode
+                            Accessible.name: "选择工位 " + (stationRow.modelData.slot + 1)
+                            checked: page.stopSelectedSlots.includes(stationRow.modelData.slot)
+                            onToggled: page.toggleStopSlot(stationRow.modelData.slot, checked)
+                        }
+                    }
+                    Repeater {
+                        model: [
+                            "工位 " + String(stationRow.modelData.slot + 1).padStart(2, "0"),
+                            stationRow.modelData.serial || "—",
+                            stationRow.modelData.completed + " / " + stationRow.modelData.planned
+                        ]
+                        delegate: StopCell {
+                            required property int index
+                            required property string modelData
+                            width: stationRow.width * stopPopup.columnWidths[index + 1]
+                            text: modelData
+                            lastColumn: index === 2
+                        }
+                    }
                 }
             }
             RowLayout {

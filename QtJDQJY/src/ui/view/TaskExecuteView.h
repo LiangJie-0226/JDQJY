@@ -188,6 +188,7 @@ private:
     void showTaskMetrics(int slotIndex);
 
     void refreshOverview();
+    void refreshStationProgress(int slot);
     void setStationStatus(int slot, const QString &status);
 
     /**
@@ -221,6 +222,8 @@ private:
 
     QSet<int> m_reportRetrySlots; ///< 非空时多工位启动仅包含用户确认的复测工位。
     QSet<int> m_stopRequestedSlots; ///< 已下发人工停止、等待下位机收尾的工位。
+    QSet<int> m_pendingStationProgress; ///< 等待在本轮事件循环结束后刷新进度的工位。
+    bool m_stationProgressScheduled = false;
     RelayTestProfileService *m_profileService = nullptr; ///< 数据库任务配置服务
     RelayTestWorkflowService *m_workflow = nullptr; ///< 试验流程服务，由主窗口注入
     TaskMetricService *m_metricService = nullptr; ///< 工作台/报告共用指标详情服务

@@ -1,4 +1,4 @@
-# 作者 Liangjie，日期 2026-12-02
+﻿# 作者 Liangjie，日期 2026-12-02
 # 唯一 Windows 打包入口：Jammy ARM64 内源码编译 Qt 6.10.2，匹配现有香橙派系统。
 [CmdletBinding()]
 param(
